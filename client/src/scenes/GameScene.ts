@@ -1,29 +1,36 @@
 import Phaser from 'phaser';
 import {
-  Obstacle,
+  type GameMap,
+  type Pilot,
+  type PlayerInput,
+  type Prop,
+  PropKind,
   SIM_DT,
   Terrain,
   World,
   generateMap,
+  inBush,
   mapPixelHeight,
   mapPixelWidth,
   pilotSpeedFactor,
   randomSeed,
+  terrainAtPoint,
   tileCenter,
   tileIndex,
-  worldToTile,
-  type GameMap,
-  type Pilot,
-  type PlayerInput,
 } from '@mech/shared';
 import { KeyboardMouseInput } from '../input/actions.ts';
 import { Fx } from '../render/fx.ts';
 import { Minimap } from '../render/minimap.ts';
-import { TEAM_COLORS, groundTileIndex, obstacleTileIndex } from '../render/paint.ts';
+import { groundTileIndex } from '../render/paint.ts';
+import { TEAM_COLORS } from '../render/sprites.ts';
+import { DEPTH_GROUND, DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, GUN_HEIGHT, depthFor } from '../render/view.ts';
+import { SPRITE_ORIGINS } from './BootScene.ts';
 
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
 const ZOOM_ON_FOOT = 2.5;
+/** Canopies you are standing behind become this see-through. */
+const CANOPY_FADE_ALPHA = 0.4;
 
 const TERRAIN_NAMES: Record<number, string> = {
   [Terrain.Grass]: 'Grass',
@@ -35,7 +42,20 @@ const TERRAIN_NAMES: Record<number, string> = {
   [Terrain.Rock]: 'Hangar pad',
 };
 
+const PROP_TEXTURE: Record<number, string> = {
+  [PropKind.Tree]: 'tree',
+  [PropKind.Rock]: 'rock',
+  [PropKind.Bush]: 'bush',
+};
+
 const hexToNumber = (hex: string) => parseInt(hex.slice(1), 16);
+
+/** Places a sprite so its ground contact point sits at (x, y). */
+function placeUpright(image: Phaser.GameObjects.Image, key: string): Phaser.GameObjects.Image {
+  const o = SPRITE_ORIGINS.get(key);
+  if (o) image.setOrigin(o.x, o.y);
+  return image;
+}
 
 /** Phase 1 playground: a pilot exploring a generated jungle map with practice targets. */
 export class GameScene extends Phaser.Scene {
@@ -47,7 +67,10 @@ export class GameScene extends Phaser.Scene {
   private minimap!: Minimap;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
 
-  private playerSprite!: Phaser.GameObjects.Image;
+  private pilotBody!: Phaser.GameObjects.Image;
+  private pilotGun!: Phaser.GameObjects.Image;
+  private propSprites = new Map<number, Phaser.GameObjects.Image>();
+  private fadedProps = new Set<Phaser.GameObjects.Image>();
   private targetSprites = new Map<number, Phaser.GameObjects.Image>();
   private worldOverlay!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Graphics;
@@ -77,27 +100,32 @@ export class GameScene extends Phaser.Scene {
     this.lastFrameAt = 0;
     this.hits = 0;
     this.knockdowns = 0;
+    this.propSprites.clear();
+    this.fadedProps.clear();
     this.targetSprites.clear();
 
     const worldObjects: Phaser.GameObjects.GameObject[] = [];
-    worldObjects.push(...this.buildTilemap());
+    worldObjects.push(this.buildGround());
     worldObjects.push(...this.buildHangars());
+    worldObjects.push(...this.buildProps());
 
     for (const t of this.world.targets) {
-      const sprite = this.add.image(t.x, t.y, 'target').setDepth(20);
+      const sprite = placeUpright(this.add.image(t.x, t.y, 'target'), 'target').setDepth(depthFor(t.y));
       this.targetSprites.set(t.id, sprite);
       worldObjects.push(sprite);
     }
-    this.playerSprite = this.add.image(this.player.x, this.player.y, `pilot${this.player.slot}`).setOrigin(12 / 28, 0.5).setDepth(30);
-    this.worldOverlay = this.add.graphics().setDepth(40);
+    const bodyKey = `pilot${this.player.slot}_0`;
+    this.pilotBody = placeUpright(this.add.image(this.player.x, this.player.y, bodyKey), bodyKey);
+    this.pilotGun = placeUpright(this.add.image(this.player.x, this.player.y, 'gun'), 'gun');
+    this.worldOverlay = this.add.graphics().setDepth(DEPTH_OVERLAY);
     this.fx = new Fx(this);
-    worldObjects.push(this.playerSprite, this.worldOverlay, this.fx.graphics);
+    worldObjects.push(this.pilotBody, this.pilotGun, this.worldOverlay, this.fx.graphics);
 
     // Main camera follows the pilot around a map much bigger than the screen.
     const cam = this.cameras.main;
     cam.setBounds(0, 0, mapPixelWidth(this.map), mapPixelHeight(this.map));
     cam.setZoom(this.zoom);
-    cam.startFollow(this.playerSprite, true, 0.12, 0.12);
+    cam.startFollow(this.pilotBody, true, 0.12, 0.12, 0, 0);
     cam.setBackgroundColor('#0b130d');
 
     // A second, unzoomed camera draws the HUD on top.
@@ -107,7 +135,13 @@ export class GameScene extends Phaser.Scene {
     this.infoText = this.add.text(16, 14, '', { ...textStyle, fontSize: '15px' }).setShadow(1, 1, '#000', 2);
     this.statusText = this.add.text(16, 0, '', textStyle).setShadow(1, 1, '#000', 2);
     this.helpText = this.add
-      .text(16, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '13px', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 10, y: 8 } })
+      .text(16, 0, '', {
+        ...textStyle,
+        fontFamily: 'Consolas, Menlo, monospace',
+        fontSize: '13px',
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        padding: { x: 10, y: 8 },
+      })
       .setLineSpacing(3);
     const hudObjects = [...this.minimap.objects, this.hud, this.infoText, this.statusText, this.helpText];
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
@@ -123,7 +157,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(): void {
-    const actions = this.controls.read(this.player.x, this.player.y);
+    const actions = this.controls.read(this.player.x, this.player.y - GUN_HEIGHT);
     if (actions.newMap) {
       this.scene.restart({ seed: randomSeed() });
       return;
@@ -151,35 +185,42 @@ export class GameScene extends Phaser.Scene {
       if (event.type === 'destroyed' && event.targetId !== this.player.id) this.knockdowns++;
     }
 
-    this.syncSprites();
+    this.syncPilot();
+    this.syncTargets();
+    this.fadeCanopiesNear(this.player);
     this.fx.update(dt, this.world.bullets);
     this.drawHud();
   }
 
-  private buildTilemap(): Phaser.GameObjects.GameObject[] {
+  private buildGround(): Phaser.GameObjects.GameObject {
     const m = this.map;
     const tilemap = this.make.tilemap({ tileWidth: m.tileSize, tileHeight: m.tileSize, width: m.width, height: m.height });
     const tileset = tilemap.addTilesetImage('tiles', 'tiles', m.tileSize, m.tileSize, 1, 2)!;
     const ground = tilemap.createBlankLayer('ground', tileset)!;
-    const obstacles = tilemap.createBlankLayer('obstacles', tileset)!;
-    const groundRows: number[][] = [];
-    const obstacleRows: number[][] = [];
+    const rows: number[][] = [];
     for (let y = 0; y < m.height; y++) {
-      const g: number[] = [];
-      const o: number[] = [];
+      const row: number[] = [];
       for (let x = 0; x < m.width; x++) {
         const i = tileIndex(m, x, y);
-        g.push(groundTileIndex(m.terrain[i], m.variant[i]));
-        o.push(m.obstacle[i] === Obstacle.None ? -1 : obstacleTileIndex(m.obstacle[i], m.variant[i]));
+        row.push(groundTileIndex(m.terrain[i], m.variant[i]));
       }
-      groundRows.push(g);
-      obstacleRows.push(o);
+      rows.push(row);
     }
-    ground.putTilesAt(groundRows, 0, 0);
-    obstacles.putTilesAt(obstacleRows, 0, 0);
-    ground.setDepth(0);
-    obstacles.setDepth(10);
-    return [ground, obstacles];
+    ground.putTilesAt(rows, 0, 0);
+    ground.setDepth(DEPTH_GROUND);
+    return ground;
+  }
+
+  /** Trees, rocks and bushes as upright sprites, drawn front-to-back by their ground position. */
+  private buildProps(): Phaser.GameObjects.GameObject[] {
+    const objects: Phaser.GameObjects.GameObject[] = [];
+    for (const p of this.map.props) {
+      const key = `${PROP_TEXTURE[p.kind]}${p.variant}`;
+      const image = placeUpright(this.add.image(p.x, p.y, key), key).setScale(p.scale).setDepth(depthFor(p.y));
+      this.propSprites.set(p.id, image);
+      objects.push(image);
+    }
+    return objects;
   }
 
   /** Hangar pads with 5 empty mech bays each (mechs arrive in Phase 2). */
@@ -190,49 +231,89 @@ export class GameScene extends Phaser.Scene {
       const color = hexToNumber(TEAM_COLORS[slot]);
       const cx = tileCenter(s.tx, ts);
       const cy = tileCenter(s.ty, ts);
-      const g = this.add.graphics().setDepth(5);
+      const g = this.add.graphics().setDepth(DEPTH_GROUND_MARKINGS);
       g.lineStyle(2, color, 0.85).strokeRect(cx - 5.5 * ts, cy - 5.5 * ts, 11 * ts, 11 * ts);
       for (let bay = 0; bay < 5; bay++) {
         const bx = cx - 5 * ts + bay * 2 * ts + 2;
         g.lineStyle(1, 0xe8e2c8, 0.45).strokeRect(bx, cy - 5 * ts + 2, 2 * ts - 4, 3 * ts);
       }
       const label = this.add
-        .text(cx, cy + 4.2 * ts, `HANGAR ${slot + 1}`, { fontFamily: 'Segoe UI, Roboto, sans-serif', fontSize: '8px', color: TEAM_COLORS[slot], fontStyle: 'bold' })
+        .text(cx, cy + 4.2 * ts, `HANGAR ${slot + 1}`, {
+          fontFamily: 'Segoe UI, Roboto, sans-serif',
+          fontSize: '8px',
+          color: TEAM_COLORS[slot],
+          fontStyle: 'bold',
+        })
         .setOrigin(0.5)
         .setResolution(4)
-        .setDepth(6);
+        .setDepth(DEPTH_GROUND_MARKINGS);
       objects.push(g, label);
     });
     return objects;
   }
 
-  private syncSprites(): void {
+  private syncPilot(): void {
     const p = this.player;
-    const swimming = this.isOn(p.x, p.y, Terrain.DeepWater);
-    this.playerSprite.setVisible(p.alive).setPosition(p.x, p.y).setRotation(p.angle);
-    const bob = p.moving ? 1 + Math.sin(this.time.now * 0.025) * 0.05 : 1;
-    this.playerSprite.setScale(swimming ? 0.8 : bob).setAlpha(swimming ? 0.75 : 1);
+    const swimming = terrainAtPoint(this.map, p.x, p.y) === Terrain.DeepWater;
+    const facingLeft = Math.cos(p.angle) < 0;
+    const step = p.moving ? Math.floor(this.time.now / 140) % 2 : 0;
+    const bodyKey = `pilot${p.slot}_${step}`;
+    const sink = swimming ? 7 : 0;
+
+    this.pilotBody
+      .setTexture(bodyKey)
+      .setVisible(p.alive)
+      .setPosition(p.x, p.y + sink)
+      .setFlipX(facingLeft)
+      .setDepth(depthFor(p.y));
+    // While swimming only the head and shoulders show above the water.
+    if (swimming) this.pilotBody.setCrop(0, 0, 18, 13);
+    else this.pilotBody.setCrop();
+
+    // The gun is held at the shoulder and points at the mouse. When aiming up it is behind the body.
+    const aimingUp = Math.sin(p.angle) < -0.3;
+    this.pilotGun
+      .setVisible(p.alive)
+      .setPosition(p.x + (facingLeft ? -1 : 1), p.y - GUN_HEIGHT + sink * 0.6)
+      .setRotation(p.angle)
+      .setFlipY(facingLeft)
+      .setDepth(depthFor(p.y) + (aimingUp ? -0.01 : 0.01));
 
     const g = this.worldOverlay;
     g.clear();
     if (swimming && p.alive) {
-      g.lineStyle(1, 0xcdefff, 0.5).strokeCircle(p.x, p.y, 7 + Math.sin(this.time.now * 0.01) * 1.2);
+      g.lineStyle(1, 0xcdefff, 0.55).strokeEllipse(p.x, p.y + 1, 16 + Math.sin(this.time.now * 0.01) * 2, 6);
     }
+  }
+
+  private syncTargets(): void {
+    const g = this.worldOverlay;
     for (const t of this.world.targets) {
       const sprite = this.targetSprites.get(t.id)!;
       sprite.setVisible(t.alive);
       if (t.alive && t.hp < t.maxHp) {
         const w = 16;
-        g.fillStyle(0x000000, 0.6).fillRect(t.x - w / 2 - 1, t.y - 15, w + 2, 4);
-        g.fillStyle(0xe5484d, 1).fillRect(t.x - w / 2, t.y - 14, (w * t.hp) / t.maxHp, 2);
+        g.fillStyle(0x000000, 0.6).fillRect(t.x - w / 2 - 1, t.y - 27, w + 2, 4);
+        g.fillStyle(0xe5484d, 1).fillRect(t.x - w / 2, t.y - 26, (w * t.hp) / t.maxHp, 2);
       }
     }
   }
 
-  private isOn(x: number, y: number, terrain: number): boolean {
-    const tx = worldToTile(x, this.map.tileSize);
-    const ty = worldToTile(y, this.map.tileSize);
-    return this.map.terrain[tileIndex(this.map, tx, ty)] === terrain;
+  /** Makes trees and big rocks see-through while the pilot is behind them, so they never hide you. */
+  private fadeCanopiesNear(who: { x: number; y: number; alive: boolean }): void {
+    const nowFaded = new Set<Phaser.GameObjects.Image>();
+    if (who.alive) {
+      this.map.propIndex.forEachIn(who.x - 60, who.y, who.x + 60, who.y + 130, (prop: Prop) => {
+        if (prop.kind === PropKind.Bush) return;
+        const behind = who.y < prop.y && who.y > prop.y - prop.height - 6;
+        if (!behind || Math.abs(who.x - prop.x) > prop.spread + 4) return;
+        const sprite = this.propSprites.get(prop.id);
+        if (sprite) nowFaded.add(sprite);
+      });
+    }
+    for (const s of this.fadedProps) if (!nowFaded.has(s)) s.setAlpha(1);
+    for (const s of nowFaded) s.setAlpha(CANOPY_FADE_ALPHA);
+    this.fadedProps = nowFaded;
   }
 
   private layout(): void {
@@ -250,7 +331,6 @@ export class GameScene extends Phaser.Scene {
 
     this.infoText.setText(`MECH ARENA  ·  Jungle  ·  Map seed ${this.map.seed}`);
 
-    // health bar
     const g = this.hud;
     g.clear();
     const barW = 220;
@@ -260,11 +340,8 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0x3a3f36, 1).fillRect(barX, barY, barW, 14);
     g.fillStyle(p.hp > 50 ? 0x5bbf5a : p.hp > 25 ? 0xf5a524 : 0xe5484d, 1).fillRect(barX, barY, (barW * p.hp) / p.maxHp, 14);
 
-    const tx = worldToTile(p.x, this.map.tileSize);
-    const ty = worldToTile(p.y, this.map.tileSize);
-    const i = tileIndex(this.map, tx, ty);
-    let ground = TERRAIN_NAMES[this.map.terrain[i]] ?? '';
-    if (this.map.obstacle[i] === Obstacle.Bush) ground += ' + bushes';
+    let ground = TERRAIN_NAMES[terrainAtPoint(this.map, p.x, p.y)] ?? '';
+    if (inBush(this.map, p.x, p.y)) ground += ' + bushes';
     const speed = Math.round(pilotSpeedFactor(this.map, p.x, p.y) * 100);
     const fps = Math.round(this.game.loop.actualFps);
     this.statusText.setText(
@@ -282,18 +359,21 @@ export class GameScene extends Phaser.Scene {
         'H               hide this help',
         '',
         'Shoot the practice targets around your hangar.',
-        'Water and mud slow you down; trees and rocks block',
-        'movement and bullets. Mechs park in the hangar bays',
-        'in the next step.',
+        'Tree trunks and rocks block movement and bullets;',
+        'leaves turn see-through when you walk behind them.',
+        'Water, mud and bushes slow you down.',
       ].join('\n'),
     );
 
-    const view = cam.worldView;
     this.minimap.draw(
-      view,
+      cam.worldView,
       p.alive ? { x: p.x, y: p.y, color: hexToNumber(TEAM_COLORS[p.slot]) } : null,
       this.world.targets.filter((t) => t.alive),
-      this.map.spawns.map((s, slot) => ({ x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize), color: hexToNumber(TEAM_COLORS[slot]) })),
+      this.map.spawns.map((s, slot) => ({
+        x: tileCenter(s.tx, this.map.tileSize),
+        y: tileCenter(s.ty, this.map.tileSize),
+        color: hexToNumber(TEAM_COLORS[slot]),
+      })),
     );
   }
 }

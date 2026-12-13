@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { Obstacle, Terrain, type GameMap } from '@mech/shared';
+import { PropKind, Terrain, type GameMap } from '@mech/shared';
 
 const COLORS: Record<number, [number, number, number]> = {
   [Terrain.Grass]: [70, 112, 48],
@@ -30,14 +30,21 @@ export class Minimap {
     const ctx = tex.getContext();
     const img = ctx.createImageData(map.width, map.height);
     for (let i = 0; i < map.width * map.height; i++) {
-      let [r, g, b] = COLORS[map.terrain[i]] ?? [0, 0, 0];
-      const o = map.obstacle[i];
-      if (o === Obstacle.Tree) [r, g, b] = [30, 70, 28];
-      else if (o === Obstacle.Boulder) [r, g, b] = [150, 148, 140];
-      else if (o === Obstacle.Bush) [r, g, b] = [r * 0.85, g * 1.05, b * 0.85];
+      const [r, g, b] = COLORS[map.terrain[i]] ?? [0, 0, 0];
       img.data.set([r, g, b, 255], i * 4);
     }
     ctx.putImageData(img, 0, 0);
+    // Props, drawn at their real size (1 minimap pixel = 1 tile).
+    const k = 1 / map.tileSize;
+    for (const p of map.props) {
+      if (p.kind === PropKind.Bush) ctx.fillStyle = 'rgba(70,120,50,0.8)';
+      else if (p.kind === PropKind.Tree) ctx.fillStyle = 'rgba(22,58,22,0.95)';
+      else ctx.fillStyle = 'rgba(160,158,150,0.95)';
+      const r = Math.max(0.6, (p.kind === PropKind.Rock ? p.spread * 0.8 : p.spread) * k);
+      ctx.beginPath();
+      ctx.arc(p.x * k, p.y * k, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     tex.refresh();
     this.frame = scene.add.graphics();
     this.image = scene.add.image(0, 0, key).setOrigin(0, 0).setAlpha(0.92);

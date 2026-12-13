@@ -1,4 +1,4 @@
-import { type GameMap, Obstacle, Terrain, isSolidTile, mapPixelHeight, mapPixelWidth, worldToTile } from './map/types.ts';
+import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from './map/types.ts';
 
 export interface Vec2 {
   x: number;
@@ -6,8 +6,8 @@ export interface Vec2 {
 }
 
 /**
- * Moves a circle by (dx, dy), sliding along trees, boulders and the map edge.
- * Large moves are split into small steps so fast movers can't tunnel through tiles.
+ * Moves a circle by (dx, dy), sliding around tree trunks, rocks and the map edge.
+ * Large moves are split into small steps so fast movers can't tunnel through anything.
  */
 export function moveCircle(map: GameMap, x: number, y: number, radius: number, dx: number, dy: number): Vec2 {
   const distance = Math.hypot(dx, dy);
@@ -15,52 +15,30 @@ export function moveCircle(map: GameMap, x: number, y: number, radius: number, d
   const sx = dx / steps;
   const sy = dy / steps;
   let p: Vec2 = { x, y };
-  for (let s = 0; s < steps; s++) {
-    p = resolveOverlaps(map, p.x + sx, p.y + sy, radius);
-  }
+  for (let s = 0; s < steps; s++) p = resolveOverlaps(map, p.x + sx, p.y + sy, radius);
   return p;
 }
 
-/** Pushes a circle out of any solid tiles it overlaps and keeps it inside the map. */
+/** Pushes a circle out of any solid props it overlaps and keeps it inside the map. */
 export function resolveOverlaps(map: GameMap, x: number, y: number, radius: number): Vec2 {
-  const ts = map.tileSize;
   for (let iteration = 0; iteration < 4; iteration++) {
     let moved = false;
-    const minTx = worldToTile(x - radius, ts);
-    const maxTx = worldToTile(x + radius, ts);
-    const minTy = worldToTile(y - radius, ts);
-    const maxTy = worldToTile(y + radius, ts);
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        if (!isSolidTile(map, tx, ty)) continue;
-        const left = tx * ts;
-        const top = ty * ts;
-        const nearestX = Math.max(left, Math.min(x, left + ts));
-        const nearestY = Math.max(top, Math.min(y, top + ts));
-        const ox = x - nearestX;
-        const oy = y - nearestY;
-        const d2 = ox * ox + oy * oy;
-        if (d2 >= radius * radius) continue;
-        if (d2 > 1e-9) {
-          const d = Math.sqrt(d2);
-          const push = radius - d;
-          x += (ox / d) * push;
-          y += (oy / d) * push;
-        } else {
-          // Centre is inside the tile: push out along the shortest axis.
-          const exits = [
-            { dx: left - radius - x, dy: 0 },
-            { dx: left + ts + radius - x, dy: 0 },
-            { dx: 0, dy: top - radius - y },
-            { dx: 0, dy: top + ts + radius - y },
-          ];
-          exits.sort((a, b) => Math.abs(a.dx + a.dy) - Math.abs(b.dx + b.dy));
-          x += exits[0].dx;
-          y += exits[0].dy;
-        }
-        moved = true;
+    map.propIndex.forEachIn(x - radius, y - radius, x + radius, y + radius, (p) => {
+      if (p.radius <= 0) return;
+      const min = radius + p.radius;
+      const ox = x - p.x;
+      const oy = y - p.y;
+      const d2 = ox * ox + oy * oy;
+      if (d2 >= min * min) return;
+      const d = Math.sqrt(d2);
+      if (d > 1e-6) {
+        x = p.x + (ox / d) * min;
+        y = p.y + (oy / d) * min;
+      } else {
+        x = p.x + min;
       }
-    }
+      moved = true;
+    });
     if (!moved) break;
   }
   x = Math.max(radius, Math.min(mapPixelWidth(map) - radius, x));
@@ -68,29 +46,13 @@ export function resolveOverlaps(map: GameMap, x: number, y: number, radius: numb
   return { x, y };
 }
 
-/** True if a circle overlaps any solid tile. */
+/** True if a circle overlaps any solid prop. */
 export function circleHitsSolid(map: GameMap, x: number, y: number, radius: number): boolean {
-  const ts = map.tileSize;
-  for (let ty = worldToTile(y - radius, ts); ty <= worldToTile(y + radius, ts); ty++) {
-    for (let tx = worldToTile(x - radius, ts); tx <= worldToTile(x + radius, ts); tx++) {
-      if (!isSolidTile(map, tx, ty)) continue;
-      const nx = Math.max(tx * ts, Math.min(x, tx * ts + ts));
-      const ny = Math.max(ty * ts, Math.min(y, ty * ts + ts));
-      if ((x - nx) ** 2 + (y - ny) ** 2 < radius * radius - 1e-6) return true;
-    }
-  }
-  return false;
-}
-
-/** Speed multiplier for a pilot on foot standing at (x, y). */
-export function pilotSpeedFactor(map: GameMap, x: number, y: number): number {
-  const tx = worldToTile(x, map.tileSize);
-  const ty = worldToTile(y, map.tileSize);
-  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return 1;
-  const i = ty * map.width + tx;
-  let factor = TERRAIN_SPEED_PILOT[map.terrain[i]] ?? 1;
-  if (map.obstacle[i] === Obstacle.Bush) factor *= 0.8;
-  return factor;
+  let hit = false;
+  map.propIndex.forEachIn(x - radius, y - radius, x + radius, y + radius, (p) => {
+    if (p.radius > 0 && Math.hypot(x - p.x, y - p.y) < radius + p.radius - 1e-6) hit = true;
+  });
+  return hit;
 }
 
 export const TERRAIN_SPEED_PILOT: Record<number, number> = {
@@ -102,6 +64,32 @@ export const TERRAIN_SPEED_PILOT: Record<number, number> = {
   [Terrain.Mud]: 0.6,
   [Terrain.Sand]: 0.8,
 };
+
+/** Speed multiplier for a pilot on foot standing at (x, y): terrain, slowed further inside bushes. */
+export function pilotSpeedFactor(map: GameMap, x: number, y: number): number {
+  let factor = TERRAIN_SPEED_PILOT[terrainAtPoint(map, x, y)] ?? 1;
+  if (inBush(map, x, y)) factor *= 0.8;
+  return factor;
+}
+
+export function inBush(map: GameMap, x: number, y: number): boolean {
+  let found = false;
+  map.propIndex.forEachIn(x, y, x, y, (p) => {
+    if (p.kind === PropKind.Bush && Math.hypot(x - p.x, y - p.y) < p.spread * 0.8) found = true;
+  });
+  return found;
+}
+
+/** First solid prop hit along a segment, with the fraction 0..1 along it, or null. */
+export function traceProps(map: GameMap, x0: number, y0: number, x1: number, y1: number): { prop: Prop; t: number } | null {
+  let best: { prop: Prop; t: number } | null = null;
+  map.propIndex.forEachIn(x0, y0, x1, y1, (p) => {
+    if (p.radius <= 0) return;
+    const t = segmentCircleHit(x0, y0, x1, y1, p.x, p.y, p.radius);
+    if (t >= 0 && (!best || t < best.t)) best = { prop: p, t };
+  });
+  return best;
+}
 
 /**
  * Distance along segment (x0,y0)->(x1,y1) at which it first touches a circle,

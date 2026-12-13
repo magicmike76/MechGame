@@ -1,20 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { type GameMap, Obstacle, type PlayerInput, SIM_DT, SIDEARM, World } from '../src/index.ts';
+import { PropKind, type PlayerInput, SIM_DT, SIDEARM, World } from '../src/index.ts';
+import { addProp, emptyMap } from './helpers.ts';
 
-function openMap(): GameMap {
-  const w = 40;
-  const h = 40;
-  return {
-    seed: 42,
-    environment: 'jungle',
-    width: w,
-    height: h,
-    tileSize: 16,
-    terrain: new Uint8Array(w * h),
-    obstacle: new Uint8Array(w * h),
-    variant: new Uint8Array(w * h),
-    spawns: [{ tx: 5, ty: 5 }, { tx: 30, ty: 5 }, { tx: 5, ty: 30 }, { tx: 30, ty: 30 }],
-  };
+function openMap() {
+  const map = emptyMap(40, 40, 42);
+  map.spawns = [{ tx: 5, ty: 5 }, { tx: 30, ty: 5 }, { tx: 5, ty: 30 }, { tx: 30, ty: 30 }];
+  return map;
 }
 
 const run = (world: World, input: Map<number, PlayerInput>, seconds: number) => {
@@ -46,15 +37,14 @@ describe('World', () => {
     expect(victim.alive).toBe(true);
   });
 
-  it('bullets stop at trees', () => {
+  it('bullets stop at tree trunks', () => {
     const map = openMap();
     const world = new World(map);
     const shooter = world.addPilot(0, 'A');
     const victim = world.addPilot(1, 'B');
     victim.x = shooter.x + 150;
     victim.y = shooter.y;
-    const wallTx = Math.floor((shooter.x + 60) / 16);
-    for (let y = 0; y < map.height; y++) map.obstacle[y * map.width + wallTx] = Obstacle.Tree;
+    addProp(map, PropKind.Tree, shooter.x + 60, shooter.y, 1);
     run(world, new Map([[shooter.id, { moveX: 0, moveY: 0, aimAngle: 0, fire: true }]]), 1);
     expect(victim.hp).toBe(victim.maxHp);
     expect(world.drainEvents().some((e) => e.type === 'impact' && e.surface === 'tree')).toBe(true);

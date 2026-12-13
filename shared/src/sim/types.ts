@@ -52,7 +52,7 @@ export interface TrainingTarget {
 
 export type GameEvent =
   | { type: 'shot'; ownerId: number; x: number; y: number; angle: number }
-  | { type: 'impact'; x: number; y: number; surface: 'tree' | 'boulder' | 'edge' | 'water' | 'ground' }
+  | { type: 'impact'; x: number; y: number; surface: 'tree' | 'rock' | 'edge' | 'water' | 'ground' }
   | { type: 'hit'; targetId: number; x: number; y: number; damage: number }
   | { type: 'destroyed'; targetId: number; x: number; y: number }
   | { type: 'respawn'; targetId: number };

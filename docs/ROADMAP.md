@@ -6,6 +6,7 @@ Each phase ends with something playable in the browser. Phases are built in orde
 |---|---|---|
 | 0 ✅ | **Project setup** | Repo, TypeScript + Vite + Phaser skeleton, `client/ server/ shared/` folders, runs at `npm run dev` |
 | 1 ✅ | **Pilot on a big map** | Pilot walks around a scrolling map larger than the screen, camera follow, minimap, shooting, collisions with trees/rocks/water |
+| 1b ✅ | **Map & view rework** | Three-quarter camera view with upright, depth-sorted sprites; trees/rocks/bushes as grouped props of varied sizes; only trunks and rock bases block |
 | 2 | **Mechs & the hangar** | Per-player roster of 5 mechs in the hangar with destroyed-mech cooldowns; walk up + press E to enter; eject; mech movement, weapons, armor, jetpack for Scout/Striker |
 | 3 | **Combat & damage** | Projectiles, rockets, explosions, HP bars, mech destruction → pilot ejects, pilot death & respawn, HUD |
 | 4 | **Environments** | Jungle, Desert, Swamp map generators; terrain slowdown (sand/mud/water); destructible shrubs/trees |

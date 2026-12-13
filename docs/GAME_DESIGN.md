@@ -16,6 +16,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | Map tile | ~8 ft | 16 px |
 
 - 1 px ≈ 0.5 ft. Pilots look tiny next to mechs, which sells the scale.
+- **Camera: three-quarter view.** The ground is seen from above, but pilots, mechs, trees and rocks are drawn standing upright, so their sides and height show. Things lower on the screen are drawn in front of things higher up. Trees and large rocks turn see-through while a pilot or mech is behind them. Bullets fly at gun height and are drawn raised above the ground.
 - The camera follows the local player and **zooms out when piloting a mech** (more ground to see at speed) and **zooms in when on foot**.
 - Maps are larger than the screen (proposal: 200×200 tiles = 3200×3200 px). A minimap sits in the corner.
 
@@ -85,7 +86,11 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 
 ## 6. Environments / Maps
 
-All environments share the same tile system: a terrain layer (affects speed), obstacles (block movement and bullets), and decoration.
+All environments share the same structure: a tile-based **ground layer** (affects speed) plus freely placed **props** (trees, rocks, bushes) with individual sizes.
+
+- **Props come in many sizes** (saplings to big jungle trees, pebbles to large boulders) and are **grouped like in nature**: tree groves with the largest trees in the middle and bushes around the edge, rock outcrops with one big rock and smaller ones piled around it, bush thickets, plus a few loose trees and stones.
+- **Only the trunk or rock base blocks movement and bullets.** Canopies don't block, so the map stays open (about 1% of the jungle is blocked). Bushes and pebbles slow pilots but never block.
+- Density is set by a small table per environment (`JUNGLE_DENSITY` in `shared/src/map/jungle.ts`).
 
 | Terrain | Effect |
 |---|---|
@@ -96,7 +101,7 @@ All environments share the same tile system: a terrain layer (affects speed), ob
 | Mud | −50% mechs (Titan immune?) |
 | Road/rock floor | +10% speed |
 
-**Jungle**: dense trees (block shots, small ones destructible), rocks, rivers, and lakes. Lots of cover and short sight lines.
+**Jungle**: tree groves (incl. palms), mossy rock outcrops, bush thickets, rivers, lakes and mud. Plenty of cover without being a maze.
 **Desert**: mostly open, with dunes of deep sand, mesas/rock formations, and a few ruins. Long sight lines favor rockets.
 **Swamp**: wet everywhere (a mild slow on all ground), big mud pools, shrubs (destructible, block vision), and murky water. Possibly fog that reduces visibility.
 

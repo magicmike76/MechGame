@@ -13,14 +13,31 @@ export const Terrain = {
 export type TerrainId = (typeof Terrain)[keyof typeof Terrain];
 export const TERRAIN_COUNT = 7;
 
-/** Thing standing on a tile. Trees and boulders block movement and bullets. */
-export const Obstacle = {
-  None: 0,
-  Tree: 1,
-  Boulder: 2,
-  Bush: 3, // walkable, slows pilots slightly, bullets pass through
+/** Objects standing on the map. Each has its own position and size (not tied to tiles). */
+export const PropKind = {
+  Tree: 0,
+  Rock: 1,
+  Bush: 2,
 } as const;
-export type ObstacleId = (typeof Obstacle)[keyof typeof Obstacle];
+export type PropKindId = (typeof PropKind)[keyof typeof PropKind];
+
+export interface Prop {
+  id: number;
+  kind: PropKindId;
+  /** Position of the base on the ground (px). */
+  x: number;
+  y: number;
+  /** Collision footprint radius (px). Tree trunk or rock base. 0 means you can walk through it (bushes). */
+  radius: number;
+  /** Visual size multiplier (1 = the standard-size art). */
+  scale: number;
+  /** Which art variant to draw. */
+  variant: number;
+  /** Visual height above the ground (px), for depth effects such as canopy fading. */
+  height: number;
+  /** Visual half-width (px): canopy or bush radius, rock half-width. */
+  spread: number;
+}
 
 export type Environment = 'jungle' | 'desert' | 'swamp';
 
@@ -36,11 +53,67 @@ export interface GameMap {
   height: number; // tiles
   tileSize: number; // px
   terrain: Uint8Array;
-  obstacle: Uint8Array;
   /** Visual variant 0-3 per tile, so the ground doesn't look like a repeating grid. */
   variant: Uint8Array;
+  props: Prop[];
+  /** Spatial index of props, for fast "what is near here" lookups. */
+  propIndex: PropIndex;
   /** Hangar / spawn location per player slot (tile coordinates of the pad centre). */
   spawns: TilePoint[];
+}
+
+/** Buckets props into square cells so collision checks only look at nearby props. */
+export class PropIndex {
+  readonly cellSize = 64;
+  readonly cols: number;
+  readonly rows: number;
+  private readonly cells: Prop[][];
+  /** Largest reach of any prop (radius or spread), used to widen queries. */
+  private maxReach = 0;
+
+  constructor(pixelWidth: number, pixelHeight: number) {
+    this.cols = Math.max(1, Math.ceil(pixelWidth / this.cellSize));
+    this.rows = Math.max(1, Math.ceil(pixelHeight / this.cellSize));
+    this.cells = Array.from({ length: this.cols * this.rows }, () => []);
+  }
+
+  add(prop: Prop): void {
+    this.cells[this.cellOf(prop.x, prop.y)].push(prop);
+    this.maxReach = Math.max(this.maxReach, prop.radius, prop.spread);
+  }
+
+  remove(prop: Prop): void {
+    const cell = this.cells[this.cellOf(prop.x, prop.y)];
+    const i = cell.indexOf(prop);
+    if (i >= 0) cell.splice(i, 1);
+  }
+
+  /** Calls fn for every prop whose base could be within the rectangle (widened by the largest prop). */
+  forEachIn(x0: number, y0: number, x1: number, y1: number, fn: (p: Prop) => void): void {
+    const pad = this.maxReach;
+    const cx0 = Math.max(0, Math.floor((Math.min(x0, x1) - pad) / this.cellSize));
+    const cy0 = Math.max(0, Math.floor((Math.min(y0, y1) - pad) / this.cellSize));
+    const cx1 = Math.min(this.cols - 1, Math.floor((Math.max(x0, x1) + pad) / this.cellSize));
+    const cy1 = Math.min(this.rows - 1, Math.floor((Math.max(y0, y1) + pad) / this.cellSize));
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (const p of this.cells[cy * this.cols + cx]) fn(p);
+      }
+    }
+  }
+
+  private cellOf(x: number, y: number): number {
+    const cx = Math.min(this.cols - 1, Math.max(0, Math.floor(x / this.cellSize)));
+    const cy = Math.min(this.rows - 1, Math.max(0, Math.floor(y / this.cellSize)));
+    return cy * this.cols + cx;
+  }
+}
+
+/** Collects props near a point. */
+export function propsNear(map: GameMap, x: number, y: number, range: number): Prop[] {
+  const out: Prop[] = [];
+  map.propIndex.forEachIn(x - range, y - range, x + range, y + range, (p) => out.push(p));
+  return out;
 }
 
 export function tileIndex(map: GameMap, tx: number, ty: number): number {
@@ -55,20 +128,11 @@ export function terrainAt(map: GameMap, tx: number, ty: number): TerrainId {
   return map.terrain[tileIndex(map, tx, ty)] as TerrainId;
 }
 
-export function obstacleAt(map: GameMap, tx: number, ty: number): ObstacleId {
-  return map.obstacle[tileIndex(map, tx, ty)] as ObstacleId;
-}
-
-/** True if a walker cannot enter this tile. Outside the map counts as solid. */
-export function isSolidTile(map: GameMap, tx: number, ty: number): boolean {
-  if (!inBounds(map, tx, ty)) return true;
-  const o = map.obstacle[tileIndex(map, tx, ty)];
-  return o === Obstacle.Tree || o === Obstacle.Boulder;
-}
-
-/** True if bullets stop at this tile. */
-export function blocksBullets(map: GameMap, tx: number, ty: number): boolean {
-  return isSolidTile(map, tx, ty);
+/** Terrain under a world position (px). Outside the map counts as grass. */
+export function terrainAtPoint(map: GameMap, x: number, y: number): TerrainId {
+  const tx = worldToTile(x, map.tileSize);
+  const ty = worldToTile(y, map.tileSize);
+  return inBounds(map, tx, ty) ? terrainAt(map, tx, ty) : Terrain.Grass;
 }
 
 export function worldToTile(px: number, tileSize = TILE_SIZE): number {

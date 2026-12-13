@@ -1,6 +1,6 @@
 import { PILOT, SIDEARM, TRAINING_TARGET } from '../constants.ts';
-import { type GameMap, Obstacle, Terrain, blocksBullets, inBounds, tileCenter, tileIndex, worldToTile } from '../map/types.ts';
-import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit } from '../physics.ts';
+import { type GameMap, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
+import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
 import type { Bullet, GameEvent, Pilot, PlayerInput, TrainingTarget } from './types.ts';
 
@@ -150,7 +150,7 @@ export class World {
 
       // Earliest of: wall hit, target hit.
       let hitT = 2;
-      let wall = this.traceWall(x0, y0, x1, y1);
+      const wall = this.traceWall(x0, y0, x1, y1);
       if (wall) hitT = wall.t;
 
       let victim: { kind: 'pilot' | 'target'; id: number; t: number } | null = null;
@@ -186,42 +186,34 @@ export class World {
       b.x = x1;
       b.y = y1;
       if (b.life <= 0) {
-        const tx = worldToTile(b.x, this.map.tileSize);
-        const ty = worldToTile(b.y, this.map.tileSize);
-        let surface: 'water' | 'ground' = 'ground';
-        if (inBounds(this.map, tx, ty)) {
-          const t = this.map.terrain[tileIndex(this.map, tx, ty)];
-          if (t === Terrain.ShallowWater || t === Terrain.DeepWater) surface = 'water';
-        }
+        const t = terrainAtPoint(this.map, b.x, b.y);
+        const surface = t === Terrain.ShallowWater || t === Terrain.DeepWater ? 'water' : 'ground';
         this.events.push({ type: 'impact', x: b.x, y: b.y, surface });
         this.bullets.splice(i, 1);
       }
     }
   }
 
-  /** Walks along a bullet's path in small steps and returns the first solid tile hit. */
+  /** First trunk, rock or map edge hit along a bullet's path this tick. */
   private traceWall(
     x0: number,
     y0: number,
     x1: number,
     y1: number,
-  ): { t: number; x: number; y: number; surface: 'tree' | 'boulder' | 'edge' } | null {
-    const len = Math.hypot(x1 - x0, y1 - y0);
-    const samples = Math.max(1, Math.ceil(len / 3));
-    for (let s = 1; s <= samples; s++) {
-      const t = s / samples;
-      const x = x0 + (x1 - x0) * t;
-      const y = y0 + (y1 - y0) * t;
-      const tx = worldToTile(x, this.map.tileSize);
-      const ty = worldToTile(y, this.map.tileSize);
-      if (!blocksBullets(this.map, tx, ty)) continue;
-      let surface: 'tree' | 'boulder' | 'edge' = 'edge';
-      if (inBounds(this.map, tx, ty)) {
-        surface = this.map.obstacle[tileIndex(this.map, tx, ty)] === Obstacle.Tree ? 'tree' : 'boulder';
-      }
-      return { t, x, y, surface };
+  ): { t: number; x: number; y: number; surface: 'tree' | 'rock' | 'edge' } | null {
+    let best: { t: number; surface: 'tree' | 'rock' | 'edge' } | null = null;
+    const hit = traceProps(this.map, x0, y0, x1, y1);
+    if (hit) best = { t: hit.t, surface: hit.prop.kind === PropKind.Tree ? 'tree' : 'rock' };
+    const W = mapPixelWidth(this.map);
+    const H = mapPixelHeight(this.map);
+    if (x1 < 0 || y1 < 0 || x1 > W || y1 > H) {
+      const tx = x1 < 0 ? x0 / (x0 - x1) : x1 > W ? (W - x0) / (x1 - x0) : 1;
+      const ty = y1 < 0 ? y0 / (y0 - y1) : y1 > H ? (H - y0) / (y1 - y0) : 1;
+      const t = Math.min(tx, ty);
+      if (!best || t < best.t) best = { t, surface: 'edge' };
     }
-    return null;
+    if (!best) return null;
+    return { ...best, x: x0 + (x1 - x0) * best.t, y: y0 + (y1 - y0) * best.t };
   }
 
   private applyDamage(kind: 'pilot' | 'target', id: number, damage: number, x: number, y: number): void {

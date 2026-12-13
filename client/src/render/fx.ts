@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { Bullet, GameEvent } from '@mech/shared';
+import { DEPTH_OVERLAY, GUN_HEIGHT } from './view.ts';
 
 interface Particle {
   x: number;
@@ -19,35 +20,37 @@ export class Fx {
   private particles: Particle[] = [];
 
   constructor(scene: Phaser.Scene) {
-    this.graphics = scene.add.graphics().setDepth(50);
+    this.graphics = scene.add.graphics().setDepth(DEPTH_OVERLAY);
   }
 
+  /** Bullets fly at gun height, so their effects are drawn raised above the ground position. */
   handle(event: GameEvent): void {
+    const up = GUN_HEIGHT;
     switch (event.type) {
       case 'shot':
-        this.burst(event.x, event.y, 0xfff1a8, 3, 40, 0.06, 1.6, event.angle, 0.6);
+        this.burst(event.x, event.y - up, 0xfff1a8, 3, 40, 0.06, 1.6, event.angle, 0.6);
         break;
       case 'impact':
         if (event.surface === 'water') {
           this.ring(event.x, event.y, 0xbfe8ff);
           this.burst(event.x, event.y, 0xd8f3ff, 4, 30, 0.3, 1);
         } else if (event.surface === 'tree') {
-          this.burst(event.x, event.y, 0x6aa84f, 5, 50, 0.35, 1.2);
-          this.burst(event.x, event.y, 0x8b6b3e, 3, 40, 0.3, 1);
-        } else if (event.surface === 'boulder' || event.surface === 'edge') {
-          this.burst(event.x, event.y, 0xffe08a, 4, 80, 0.15, 0.8);
-          this.burst(event.x, event.y, 0xa9a79f, 4, 35, 0.35, 1.2);
+          this.burst(event.x, event.y - up, 0x8b6b3e, 5, 45, 0.35, 1.1);
+          this.burst(event.x, event.y - up - 14, 0x6aa84f, 3, 25, 0.5, 1.2);
+        } else if (event.surface === 'rock' || event.surface === 'edge') {
+          this.burst(event.x, event.y - up, 0xffe08a, 4, 80, 0.15, 0.8);
+          this.burst(event.x, event.y - up, 0xa9a79f, 4, 35, 0.35, 1.2);
         } else {
           this.burst(event.x, event.y, 0x7d6a4a, 4, 30, 0.3, 1);
         }
         break;
       case 'hit':
-        this.burst(event.x, event.y, 0xffffff, 3, 60, 0.12, 1);
-        this.burst(event.x, event.y, 0xd9534f, 5, 45, 0.3, 1.2);
+        this.burst(event.x, event.y - up, 0xffffff, 3, 60, 0.12, 1);
+        this.burst(event.x, event.y - up, 0xd9534f, 5, 45, 0.3, 1.2);
         break;
       case 'destroyed':
         this.ring(event.x, event.y, 0xffc46b, 1.0);
-        this.burst(event.x, event.y, 0xd9a066, 14, 70, 0.6, 1.8);
+        this.burst(event.x, event.y - up, 0xd9a066, 14, 70, 0.6, 1.8);
         break;
       case 'respawn':
         break;
@@ -61,7 +64,7 @@ export class Fx {
     for (const b of bullets) {
       const tail = 0.018;
       g.lineStyle(1.4, 0xfff3b0, 0.9);
-      g.lineBetween(b.x - b.vx * tail, b.y - b.vy * tail, b.x, b.y);
+      g.lineBetween(b.x - b.vx * tail, b.y - b.vy * tail - GUN_HEIGHT, b.x, b.y - GUN_HEIGHT);
     }
     // particles
     for (let i = this.particles.length - 1; i >= 0; i--) {

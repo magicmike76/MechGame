@@ -1,0 +1,19 @@
+import type { PropKindId } from './types.ts';
+import { PropKind } from './types.ts';
+
+/**
+ * Size rules for props. "scale" is the visual size multiplier; everything else derives from it,
+ * so the art, collision and depth effects stay consistent.
+ *
+ * Scale reference: 1 px ≈ 0.5 ft. A 6 ft pilot is ~12 px tall.
+ */
+export const PROP_SHAPES: Record<PropKindId, { spread: number; height: number; radius: (scale: number) => number }> = {
+  // Tree at scale 1: canopy 40 px wide (20 ft), 52 px tall (26 ft). Only the trunk blocks.
+  [PropKind.Tree]: { spread: 20, height: 52, radius: (s) => 2.2 + 2.6 * s },
+  // Rock at scale 1: 32 px wide (16 ft). Tiny pebbles (scale < 0.35) don't block.
+  [PropKind.Rock]: { spread: 16, height: 18, radius: (s) => (s < 0.35 ? 0 : 13.5 * s) },
+  // Bushes slow pilots down but never block.
+  [PropKind.Bush]: { spread: 8, height: 10, radius: () => 0 },
+};
+
+export const VARIANTS_PER_PROP = 4;

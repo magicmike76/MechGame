@@ -1,5 +1,10 @@
 import Phaser from 'phaser';
-import { TEAM_COLORS, paintPilot, paintTarget, paintTileset } from '../render/paint.ts';
+import { VARIANTS_PER_PROP } from '@mech/shared';
+import { paintTileset } from '../render/paint.ts';
+import { type SpriteArt, TEAM_COLORS, paintBush, paintGun, paintPilot, paintRock, paintTarget, paintTree } from '../render/sprites.ts';
+
+/** Where each sprite's ground contact point is, by texture key. */
+export const SPRITE_ORIGINS = new Map<string, { x: number; y: number }>();
 
 /** Creates all placeholder textures once, then starts the game. */
 export class BootScene extends Phaser.Scene {
@@ -9,8 +14,21 @@ export class BootScene extends Phaser.Scene {
 
   create(): void {
     this.textures.addCanvas('tiles', paintTileset());
-    TEAM_COLORS.forEach((color, slot) => this.textures.addCanvas(`pilot${slot}`, paintPilot(color)));
-    this.textures.addCanvas('target', paintTarget());
+    const add = (key: string, art: SpriteArt) => {
+      this.textures.addCanvas(key, art.canvas);
+      SPRITE_ORIGINS.set(key, { x: art.originX, y: art.originY });
+    };
+    for (let v = 0; v < VARIANTS_PER_PROP; v++) {
+      add(`tree${v}`, paintTree(v));
+      add(`rock${v}`, paintRock(v));
+      add(`bush${v}`, paintBush(v));
+    }
+    TEAM_COLORS.forEach((color, slot) => {
+      add(`pilot${slot}_0`, paintPilot(color, 0));
+      add(`pilot${slot}_1`, paintPilot(color, 1));
+    });
+    add('gun', paintGun());
+    add('target', paintTarget());
     this.scene.start('game');
   }
 }

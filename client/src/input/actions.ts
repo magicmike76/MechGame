@@ -25,13 +25,14 @@ export class KeyboardMouseInput {
     });
   }
 
-  read(pilotX: number, pilotY: number): FrameActions {
+  /** aimFromX/Y: where the gun is on screen-space world coords (the pilot's shoulder, not their feet). */
+  read(aimFromX: number, aimFromY: number): FrameActions {
     const k = this.keys;
     const moveX = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
     const moveY = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
     const pointer = this.scene.input.activePointer;
     const world = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
-    const aimAngle = Math.atan2(world.y - pilotY, world.x - pilotX);
+    const aimAngle = Math.atan2(world.y - aimFromY, world.x - aimFromX);
     const zoom = Math.sign(this.wheel);
     this.wheel = 0;
     return {
