@@ -4,3 +4,44 @@ Top-down, web-based mech battle game: pilots run into mechs and fight in Deathma
 
 - Design: [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md)
 - Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
+
+## Play it on your computer
+
+You need [Node.js](https://nodejs.org) version 20 or newer (the "LTS" download is fine).
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173 in your browser.
+
+### Controls (current build)
+
+| Key | Action |
+|---|---|
+| WASD / Arrow keys | Move |
+| Mouse | Aim |
+| Left click | Shoot |
+| Mouse wheel | Zoom in/out |
+| N | New random map |
+| H | Show/hide help |
+
+Each map is generated from a **seed**, shown in the top-left corner and in the address bar (`?seed=12345`). Open the same address to replay the same map.
+
+## Project layout
+
+```
+shared/   Game rules with no graphics: map generators, movement & collision, simulation.
+          The same code will run on the multiplayer server later.
+client/   The browser game (Phaser 3): rendering, input, HUD, minimap, effects.
+docs/     Design document and roadmap.
+```
+
+## Other commands
+
+```bash
+npm test            # run the automated tests for the game rules
+npm run typecheck   # check the TypeScript code for errors
+npm run build       # build a production version into client/dist
+```

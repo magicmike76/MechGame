@@ -25,7 +25,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - Sidearm: fast fire, low damage. It kills pilots in 2–3 hits and does ~1% chip damage to mechs.
 - **Mech Bay / Hangar**: each team's spawn has a row of 5 parked mechs. Walk up to one, press **E**, and the pilot climbs in (short animation). This is the mech-selection screen, done inside the world instead of in a menu.
 - **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
-- **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. Proposal: cooldown grows with mech size (Scout 20 s, Striker 30 s, Warden 45 s, Breaker 60 s, Titan 90 s), tuned in playtesting. Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
+- **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. **The cooldown is the same for every mech type** (default 30 s, one setting that can be tuned in playtesting). Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
 - **Mech destroyed**: the pilot is ejected with low health. They can run back to the hangar or get picked off. This makes on-foot combat matter.
 - **Pilot killed**: respawns at the team hangar after a delay (proposal: 5 s).
 
@@ -154,7 +154,7 @@ mech-arena/
 | 7 | Controls | Keyboard + mouse first. Input layer built so gamepad support can be added |
 | 8 | Identity | Nickname + room code. Stats history per nickname, optional save, Top 10 leaderboard |
 | 9 | Maps | Procedurally generated, different every match, per environment |
-| 10 | Extra mechs | Each player has a roster of all 5 mechs but controls one. No drones. A destroyed mech goes on a per-player cooldown before it can be picked again |
+| 10 | Extra mechs | Each player has a roster of all 5 mechs but controls one. No drones. A destroyed mech goes on a per-player cooldown (same length for all types) before it can be picked again |
 
 ### Notes on decisions
 - **Art**: development starts with placeholder shapes so gameplay can be built and tested immediately. Painted semi-realistic sprites (mechs, pilots, terrain, effects) replace them in Phase 11. Every sprite is drawn top-down and loaded through one asset manifest, so swapping art doesn't touch game code.

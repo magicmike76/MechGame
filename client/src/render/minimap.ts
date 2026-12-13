@@ -1,0 +1,77 @@
+import Phaser from 'phaser';
+import { Obstacle, Terrain, type GameMap } from '@mech/shared';
+
+const COLORS: Record<number, [number, number, number]> = {
+  [Terrain.Grass]: [70, 112, 48],
+  [Terrain.Dirt]: [112, 90, 58],
+  [Terrain.ShallowWater]: [66, 134, 140],
+  [Terrain.DeepWater]: [34, 78, 112],
+  [Terrain.Mud]: [80, 64, 42],
+  [Terrain.Sand]: [200, 174, 116],
+  [Terrain.Rock]: [125, 126, 120],
+};
+
+/** Corner minimap: the whole map at 1 pixel per tile, with player, target and view markers. */
+export class Minimap {
+  readonly image: Phaser.GameObjects.Image;
+  readonly overlay: Phaser.GameObjects.Graphics;
+  readonly frame: Phaser.GameObjects.Graphics;
+  size = 180;
+  x = 0;
+  y = 0;
+
+  constructor(
+    scene: Phaser.Scene,
+    private readonly map: GameMap,
+  ) {
+    const key = 'minimap';
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const tex = scene.textures.createCanvas(key, map.width, map.height)!;
+    const ctx = tex.getContext();
+    const img = ctx.createImageData(map.width, map.height);
+    for (let i = 0; i < map.width * map.height; i++) {
+      let [r, g, b] = COLORS[map.terrain[i]] ?? [0, 0, 0];
+      const o = map.obstacle[i];
+      if (o === Obstacle.Tree) [r, g, b] = [30, 70, 28];
+      else if (o === Obstacle.Boulder) [r, g, b] = [150, 148, 140];
+      else if (o === Obstacle.Bush) [r, g, b] = [r * 0.85, g * 1.05, b * 0.85];
+      img.data.set([r, g, b, 255], i * 4);
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.refresh();
+    this.frame = scene.add.graphics();
+    this.image = scene.add.image(0, 0, key).setOrigin(0, 0).setAlpha(0.92);
+    this.overlay = scene.add.graphics();
+  }
+
+  get objects(): Phaser.GameObjects.GameObject[] {
+    return [this.frame, this.image, this.overlay];
+  }
+
+  layout(screenWidth: number): void {
+    this.size = Math.round(Math.min(200, Math.max(130, screenWidth * 0.14)));
+    this.x = screenWidth - this.size - 14;
+    this.y = 14;
+    this.image.setPosition(this.x, this.y).setDisplaySize(this.size, this.size);
+    this.frame.clear();
+    this.frame.fillStyle(0x000000, 0.55).fillRoundedRect(this.x - 5, this.y - 5, this.size + 10, this.size + 10, 6);
+    this.frame.lineStyle(1, 0xc9d6b8, 0.6).strokeRoundedRect(this.x - 5, this.y - 5, this.size + 10, this.size + 10, 6);
+  }
+
+  draw(view: Phaser.Geom.Rectangle, player: { x: number; y: number; color: number } | null, targets: { x: number; y: number }[], hangars: { x: number; y: number; color: number }[]): void {
+    const s = this.size / (this.map.width * this.map.tileSize);
+    const g = this.overlay;
+    g.clear();
+    for (const h of hangars) {
+      g.fillStyle(h.color, 0.9).fillRect(this.x + h.x * s - 3, this.y + h.y * s - 3, 6, 6);
+      g.lineStyle(1, 0x000000, 0.8).strokeRect(this.x + h.x * s - 3, this.y + h.y * s - 3, 6, 6);
+    }
+    g.fillStyle(0xff5a4f, 1);
+    for (const t of targets) g.fillCircle(this.x + t.x * s, this.y + t.y * s, 1.3);
+    g.lineStyle(1, 0xffffff, 0.8).strokeRect(this.x + view.x * s, this.y + view.y * s, view.width * s, view.height * s);
+    if (player) {
+      g.fillStyle(0x000000, 1).fillCircle(this.x + player.x * s, this.y + player.y * s, 3.4);
+      g.fillStyle(player.color, 1).fillCircle(this.x + player.x * s, this.y + player.y * s, 2.4);
+    }
+  }
+}

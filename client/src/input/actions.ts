@@ -1,0 +1,44 @@
+import Phaser from 'phaser';
+import type { PlayerInput } from '@mech/shared';
+
+/**
+ * All controls go through this action map. Keyboard + mouse is the first input source.
+ * A gamepad source can be added later that fills in the same actions.
+ */
+export interface FrameActions {
+  input: PlayerInput;
+  zoom: number; // -1 zoom out, +1 zoom in, 0 none
+  newMap: boolean;
+  toggleHelp: boolean;
+}
+
+export class KeyboardMouseInput {
+  private readonly keys: Record<string, Phaser.Input.Keyboard.Key>;
+  private wheel = 0;
+
+  constructor(private readonly scene: Phaser.Scene) {
+    const kb = scene.input.keyboard!;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,H,SPACE,E') as Record<string, Phaser.Input.Keyboard.Key>;
+    scene.input.mouse?.disableContextMenu();
+    scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
+      this.wheel += dy > 0 ? -1 : 1;
+    });
+  }
+
+  read(pilotX: number, pilotY: number): FrameActions {
+    const k = this.keys;
+    const moveX = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
+    const moveY = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
+    const pointer = this.scene.input.activePointer;
+    const world = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const aimAngle = Math.atan2(world.y - pilotY, world.x - pilotX);
+    const zoom = Math.sign(this.wheel);
+    this.wheel = 0;
+    return {
+      input: { moveX, moveY, aimAngle, fire: pointer.leftButtonDown() },
+      zoom,
+      newMap: Phaser.Input.Keyboard.JustDown(k.N),
+      toggleHelp: Phaser.Input.Keyboard.JustDown(k.H),
+    };
+  }
+}
