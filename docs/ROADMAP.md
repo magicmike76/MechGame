@@ -1,0 +1,21 @@
+# Mech Arena — Development Roadmap
+
+Each phase ends with something playable in the browser. Phases are built in order, and each one is a checkpoint for review and feedback.
+
+| Phase | Name | Goal / Deliverable |
+|---|---|---|
+| 0 | **Project setup** | Repo, TypeScript + Vite + Phaser skeleton, `client/ server/ shared/` folders, runs at `npm run dev` |
+| 1 | **Pilot on a big map** | Pilot walks around a scrolling map larger than the screen, camera follow, minimap, shooting, collisions with trees/rocks/water |
+| 2 | **Mechs & the hangar** | 5 mech types parked in a hangar; walk up + press E to enter; eject; mech movement, weapons, armor, jetpack for Scout/Striker |
+| 3 | **Combat & damage** | Projectiles, rockets, explosions, HP bars, mech destruction → pilot ejects, pilot death & respawn, HUD |
+| 4 | **Environments** | Jungle, Desert, Swamp map generators; terrain slowdown (sand/mud/water); destructible shrubs/trees |
+| 5 | **AI bots** | Pathfinding + behavior states; bots pick mechs, hunt, collect pickups; difficulty levels |
+| 6 | **Deathmatch** | Match flow: lobby → countdown → timer → scoreboard → results. First complete 1-player game |
+| 7 | **Pickups & upgrades** | Weapon crates, upgrade cores, repair kits, pilot pickups |
+| 8 | **Capture the Flag** | Teams, bases, flags, carry/drop/return/capture rules, timer |
+| 9 | **Base Defense** | Base cores, credits, build terminals, turrets, traps, walls, upgrades |
+| 10 | **Online multiplayer** | Colyseus server, lobby with room codes, join open slots, bots fill empty slots, prediction/interpolation |
+| 11 | **Polish** | Real art & animations, sound/music, menus, settings, balance tuning |
+| 12 | **Deploy** | Host client + server online so friends can join from other computers |
+
+Note: multiplayer is Phase 10, but the simulation lives in `shared/` from day one and is driven only by player *inputs*. That keeps the later move to a server straightforward.
