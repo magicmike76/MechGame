@@ -55,4 +55,7 @@ export type GameEvent =
   | { type: 'impact'; x: number; y: number; surface: 'tree' | 'rock' | 'edge' | 'water' | 'ground' }
   | { type: 'hit'; targetId: number; x: number; y: number; damage: number }
   | { type: 'destroyed'; targetId: number; x: number; y: number }
-  | { type: 'respawn'; targetId: number };
+  | { type: 'respawn'; targetId: number }
+  | { type: 'propHit'; propId: number; x: number; y: number }
+  /** A tree was shot down. angle = direction it falls (away from the shot). */
+  | { type: 'propDestroyed'; propId: number; x: number; y: number; angle: number };

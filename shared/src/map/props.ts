@@ -7,13 +7,18 @@ import { PropKind } from './types.ts';
  *
  * Scale reference: 1 px ≈ 0.5 ft. A 6 ft pilot is ~12 px tall.
  */
-export const PROP_SHAPES: Record<PropKindId, { spread: number; height: number; radius: (scale: number) => number }> = {
+export const PROP_SHAPES: Record<
+  PropKindId,
+  { spread: number; height: number; radius: (scale: number) => number; hp: (scale: number) => number }
+> = {
   // Tree at scale 1: canopy 40 px wide (20 ft), 52 px tall (26 ft). Only the trunk blocks.
-  [PropKind.Tree]: { spread: 20, height: 52, radius: (s) => 2.2 + 2.6 * s },
+  // Trees can be shot down: a small tree takes 2 pistol hits, a big one about 8.
+  [PropKind.Tree]: { spread: 20, height: 52, radius: (s) => 2.2 + 2.6 * s, hp: (s) => Math.round(120 * Math.pow(s, 1.5)) },
   // Rock at scale 1: 32 px wide (16 ft). Tiny pebbles (scale < 0.35) don't block.
-  [PropKind.Rock]: { spread: 16, height: 18, radius: (s) => (s < 0.35 ? 0 : 13.5 * s) },
+  // Rocks can never be destroyed.
+  [PropKind.Rock]: { spread: 16, height: 18, radius: (s) => (s < 0.35 ? 0 : 13.5 * s), hp: () => 0 },
   // Bushes slow pilots down but never block.
-  [PropKind.Bush]: { spread: 8, height: 10, radius: () => 0 },
+  [PropKind.Bush]: { spread: 8, height: 10, radius: () => 0, hp: () => 0 },
 };
 
 export const VARIANTS_PER_PROP = 4;

@@ -17,6 +17,7 @@ export class Minimap {
   readonly overlay: Phaser.GameObjects.Graphics;
   readonly frame: Phaser.GameObjects.Graphics;
   size = 180;
+  private readonly texture: Phaser.Textures.CanvasTexture;
   x = 0;
   y = 0;
 
@@ -24,9 +25,23 @@ export class Minimap {
     scene: Phaser.Scene,
     private readonly map: GameMap,
   ) {
+    this.texture = Minimap.createTexture(scene, map);
+    this.paint();
+    this.frame = scene.add.graphics();
+    this.image = scene.add.image(0, 0, 'minimap').setOrigin(0, 0).setAlpha(0.92);
+    this.overlay = scene.add.graphics();
+  }
+
+  private static createTexture(scene: Phaser.Scene, map: GameMap): Phaser.Textures.CanvasTexture {
     const key = 'minimap';
     if (scene.textures.exists(key)) scene.textures.remove(key);
-    const tex = scene.textures.createCanvas(key, map.width, map.height)!;
+    return scene.textures.createCanvas(key, map.width, map.height)!;
+  }
+
+  /** Redraws the map picture (call after trees are destroyed). */
+  paint(): void {
+    const map = this.map;
+    const tex = this.texture;
     const ctx = tex.getContext();
     const img = ctx.createImageData(map.width, map.height);
     for (let i = 0; i < map.width * map.height; i++) {
@@ -46,9 +61,6 @@ export class Minimap {
       ctx.fill();
     }
     tex.refresh();
-    this.frame = scene.add.graphics();
-    this.image = scene.add.image(0, 0, key).setOrigin(0, 0).setAlpha(0.92);
-    this.overlay = scene.add.graphics();
   }
 
   get objects(): Phaser.GameObjects.GameObject[] {

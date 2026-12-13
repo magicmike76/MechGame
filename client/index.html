@@ -12,6 +12,22 @@
         background: #0b130d;
         overflow: hidden;
       }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #dfe8d2;
+        font: 600 20px 'Segoe UI', Roboto, sans-serif;
+        letter-spacing: 0.05em;
+        background: #0b130d;
+        pointer-events: none;
+        transition: opacity 0.3s;
+      }
+      #loading.hidden {
+        opacity: 0;
+      }
       #game {
         width: 100vw;
         height: 100vh;
@@ -21,6 +37,7 @@
   </head>
   <body>
     <div id="game"></div>
+    <div id="loading">Generating jungle…</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

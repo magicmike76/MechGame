@@ -37,6 +37,22 @@ export interface Prop {
   height: number;
   /** Visual half-width (px): canopy or bush radius, rock half-width. */
   spread: number;
+  /** Health for destructible props (trees). 0 means indestructible (rocks, bushes). */
+  maxHp: number;
+}
+
+/**
+ * Smooth random offsets applied when looking up the ground type at a point, so boundaries
+ * between grass, water and mud are natural curves instead of tile squares. Gameplay and
+ * rendering use the same lookup, so what you see is what you walk on.
+ */
+export interface TerrainWarp {
+  /** Grid spacing in px. */
+  cell: number;
+  cols: number;
+  rows: number;
+  dx: Float32Array;
+  dy: Float32Array;
 }
 
 export type Environment = 'jungle' | 'desert' | 'swamp';
@@ -55,6 +71,9 @@ export interface GameMap {
   terrain: Uint8Array;
   /** Visual variant 0-3 per tile, so the ground doesn't look like a repeating grid. */
   variant: Uint8Array;
+  /** Ground height 0..1 per tile, used for hill shading. */
+  elevation: Float32Array;
+  warp: TerrainWarp;
   props: Prop[];
   /** Spatial index of props, for fast "what is near here" lookups. */
   propIndex: PropIndex;
@@ -128,10 +147,29 @@ export function terrainAt(map: GameMap, tx: number, ty: number): TerrainId {
   return map.terrain[tileIndex(map, tx, ty)] as TerrainId;
 }
 
-/** Terrain under a world position (px). Outside the map counts as grass. */
+/** Smooth warp offset at a world position (bilinear between warp grid points). */
+export function warpAt(map: GameMap, x: number, y: number): [number, number] {
+  const w = map.warp;
+  const fx = Math.max(0, Math.min(w.cols - 1.001, x / w.cell));
+  const fy = Math.max(0, Math.min(w.rows - 1.001, y / w.cell));
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  const ax = fx - ix;
+  const ay = fy - iy;
+  const i = iy * w.cols + ix;
+  const lerp2 = (arr: Float32Array) => {
+    const top = arr[i] + (arr[i + 1] - arr[i]) * ax;
+    const bottom = arr[i + w.cols] + (arr[i + w.cols + 1] - arr[i + w.cols]) * ax;
+    return top + (bottom - top) * ay;
+  };
+  return [lerp2(w.dx), lerp2(w.dy)];
+}
+
+/** Ground type under a world position (px), with natural curved boundaries. Outside the map counts as grass. */
 export function terrainAtPoint(map: GameMap, x: number, y: number): TerrainId {
-  const tx = worldToTile(x, map.tileSize);
-  const ty = worldToTile(y, map.tileSize);
+  const [dx, dy] = warpAt(map, x, y);
+  const tx = worldToTile(x + dx, map.tileSize);
+  const ty = worldToTile(y + dy, map.tileSize);
   return inBounds(map, tx, ty) ? terrainAt(map, tx, ty) : Terrain.Grass;
 }
 

@@ -13,4 +13,5 @@ export const depthFor = (y: number) => y;
 /** Draw order for things that are always on top (effects, health bars). */
 export const DEPTH_OVERLAY = 1_000_000;
 export const DEPTH_GROUND = -100;
+export const DEPTH_WATER_FX = -90;
 export const DEPTH_GROUND_MARKINGS = -50;

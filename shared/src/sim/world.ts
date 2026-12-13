@@ -1,5 +1,6 @@
 import { PILOT, SIDEARM, TRAINING_TARGET } from '../constants.ts';
-import { type GameMap, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
+import { removeProp } from '../map/connectivity.ts';
+import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
 import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
 import type { Bullet, GameEvent, Pilot, PlayerInput, TrainingTarget } from './types.ts';
@@ -16,6 +17,8 @@ export class World {
   time = 0;
 
   private events: GameEvent[] = [];
+  /** Remaining health of damaged trees (undamaged trees aren't listed). */
+  private readonly propHp = new Map<number, number>();
   private nextId = 1;
   private readonly rng: Rng;
 
@@ -180,6 +183,7 @@ export class World {
       }
       if (wall) {
         this.events.push({ type: 'impact', x: wall.x, y: wall.y, surface: wall.surface });
+        if (wall.prop) this.damageProp(wall.prop, b.damage, Math.atan2(b.vy, b.vx));
         this.bullets.splice(i, 1);
         continue;
       }
@@ -200,20 +204,39 @@ export class World {
     y0: number,
     x1: number,
     y1: number,
-  ): { t: number; x: number; y: number; surface: 'tree' | 'rock' | 'edge' } | null {
-    let best: { t: number; surface: 'tree' | 'rock' | 'edge' } | null = null;
+  ): { t: number; x: number; y: number; surface: 'tree' | 'rock' | 'edge'; prop?: Prop } | null {
+    let best: { t: number; surface: 'tree' | 'rock' | 'edge'; prop?: Prop } | null = null;
     const hit = traceProps(this.map, x0, y0, x1, y1);
-    if (hit) best = { t: hit.t, surface: hit.prop.kind === PropKind.Tree ? 'tree' : 'rock' };
+    if (hit) best = { t: hit.t, surface: hit.prop.kind === PropKind.Tree ? 'tree' : 'rock', prop: hit.prop };
     const W = mapPixelWidth(this.map);
     const H = mapPixelHeight(this.map);
     if (x1 < 0 || y1 < 0 || x1 > W || y1 > H) {
       const tx = x1 < 0 ? x0 / (x0 - x1) : x1 > W ? (W - x0) / (x1 - x0) : 1;
       const ty = y1 < 0 ? y0 / (y0 - y1) : y1 > H ? (H - y0) / (y1 - y0) : 1;
       const t = Math.min(tx, ty);
-      if (!best || t < best.t) best = { t, surface: 'edge' };
+      if (!best || t < best.t) best = { t, surface: 'edge', prop: undefined };
     }
     if (!best) return null;
     return { ...best, x: x0 + (x1 - x0) * best.t, y: y0 + (y1 - y0) * best.t };
+  }
+
+  /** Damages a tree; when its health runs out it falls and no longer blocks anything. Rocks are indestructible. */
+  damageProp(prop: Prop, damage: number, fromAngle: number): void {
+    if (prop.maxHp <= 0) return;
+    const hp = (this.propHp.get(prop.id) ?? prop.maxHp) - damage;
+    if (hp > 0) {
+      this.propHp.set(prop.id, hp);
+      this.events.push({ type: 'propHit', propId: prop.id, x: prop.x, y: prop.y });
+      return;
+    }
+    this.propHp.delete(prop.id);
+    removeProp(this.map, prop);
+    this.events.push({ type: 'propDestroyed', propId: prop.id, x: prop.x, y: prop.y, angle: fromAngle });
+  }
+
+  /** Remaining health of a prop (its max if undamaged). */
+  propHealth(prop: Prop): number {
+    return this.propHp.get(prop.id) ?? prop.maxHp;
   }
 
   private applyDamage(kind: 'pilot' | 'target', id: number, damage: number, x: number, y: number): void {

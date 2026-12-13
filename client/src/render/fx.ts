@@ -53,7 +53,9 @@ export class Fx {
         this.burst(event.x, event.y - up, 0xd9a066, 14, 70, 0.6, 1.8);
         break;
       case 'respawn':
-        break;
+      case 'propHit':
+      case 'propDestroyed':
+        break; // handled by the scene, which knows the tree's size
     }
   }
 
@@ -87,6 +89,30 @@ export class Fx {
         g.fillCircle(p.x, p.y, p.size * (0.5 + k * 0.5));
       }
     }
+  }
+
+  /** Leaves fluttering down from a canopy at the given height above (x, y). */
+  leaves(x: number, y: number, height: number, count: number, spread: number): void {
+    for (let i = 0; i < count; i++) {
+      const life = 0.6 + Math.random() * 0.8;
+      this.particles.push({
+        x: x + (Math.random() * 2 - 1) * spread,
+        y: y - height * (0.5 + Math.random() * 0.5),
+        vx: (Math.random() * 2 - 1) * 20,
+        vy: 25 + Math.random() * 30,
+        life,
+        maxLife: life,
+        color: Math.random() < 0.5 ? 0x4f8a35 : 0x77a84a,
+        size: 1.2 + Math.random(),
+        ring: false,
+      });
+    }
+  }
+
+  /** Wood chips and dust at the base when a tree breaks. */
+  splinters(x: number, y: number): void {
+    this.burst(x, y - 4, 0xc9a777, 10, 70, 0.5, 1.2);
+    this.burst(x, y - 2, 0x8b7355, 8, 40, 0.8, 2.2);
   }
 
   private burst(

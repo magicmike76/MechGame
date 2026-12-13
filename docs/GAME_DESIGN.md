@@ -89,6 +89,8 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 All environments share the same structure: a tile-based **ground layer** (affects speed) plus freely placed **props** (trees, rocks, bushes) with individual sizes.
 
 - **Props come in many sizes** (saplings to big jungle trees, pebbles to large boulders) and are **grouped like in nature**: tree groves with the largest trees in the middle and bushes around the edge, rock outcrops with one big rock and smaller ones piled around it, bush thickets, plus a few loose trees and stones.
+- **Trees can be shot down.** Health grows with size (a small tree takes ~2 pistol hits, a big one ~8; mech weapons much fewer). A destroyed tree topples away from the shooter and leaves a stump that doesn't block. **Rocks can never be destroyed.**
+- **Ground with depth:** hill shading from the terrain's elevation, curved natural boundaries, earth banks dropping into water, shoreline foam, water darkening with depth, animated ripples, and upright grass tufts, reeds, ferns and flowers.
 - **Only the trunk or rock base blocks movement and bullets.** Canopies don't block, so the map stays open (about 1% of the jungle is blocked). Bushes and pebbles slow pilots but never block.
 - Density is set by a small table per environment (`JUNGLE_DENSITY` in `shared/src/map/jungle.ts`).
 

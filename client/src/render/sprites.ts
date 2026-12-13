@@ -1,5 +1,4 @@
 import { Rng } from '@mech/shared';
-import { shade } from './paint.ts';
 
 /**
  * Upright placeholder art for the three-quarter view, painted in code.
@@ -344,5 +343,132 @@ export function paintTarget(): SpriteArt {
     ctx.ellipse(bx, cy, 7.5 - i * 1.55, 8.2 - i * 1.7, 0, 0, Math.PI * 2);
     ctx.fill();
   });
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+export function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (s: number) => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * f)));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+
+/** What's left after a tree is shot down. Standard size matches a scale-1 tree. */
+export function paintStump(): SpriteArt {
+  const W = 20;
+  const H = 16;
+  const bx = 10;
+  const by = 12;
+  const [c, ctx] = makeCanvas(W, H);
+  groundShadow(ctx, bx + 2, by, 7, 2.5, 0.35);
+  const side = ctx.createLinearGradient(bx - 4, 0, bx + 4, 0);
+  side.addColorStop(0, '#3b2a1a');
+  side.addColorStop(0.5, '#6e5134');
+  side.addColorStop(1, '#2e2014');
+  ctx.fillStyle = side;
+  ctx.beginPath();
+  ctx.moveTo(bx - 5, by);
+  ctx.lineTo(bx - 3.6, by - 5);
+  ctx.lineTo(bx + 3.6, by - 6);
+  ctx.lineTo(bx + 5, by);
+  ctx.closePath();
+  ctx.fill();
+  // splintered top showing light wood
+  ctx.fillStyle = '#c9a777';
+  ctx.beginPath();
+  ctx.ellipse(bx, by - 5.5, 3.6, 1.4, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e2c79b';
+  ctx.beginPath();
+  ctx.moveTo(bx - 2, by - 6);
+  ctx.lineTo(bx - 0.5, by - 9);
+  ctx.lineTo(bx + 0.8, by - 6.2);
+  ctx.closePath();
+  ctx.fill();
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+/** Reeds growing at the water's edge. */
+export function paintReeds(variant: number): SpriteArt {
+  const W = 16;
+  const H = 22;
+  const bx = 8;
+  const by = 20;
+  const [c, ctx] = makeCanvas(W, H);
+  const rng = new Rng(8100 + variant);
+  const stems = rng.int(5, 8);
+  for (let i = 0; i < stems; i++) {
+    const x = bx + rng.float(-4, 4);
+    const h = rng.float(9, 17);
+    const lean = rng.float(-2.5, 2.5);
+    const g = ctx.createLinearGradient(0, by, 0, by - h);
+    g.addColorStop(0, '#2f4a25');
+    g.addColorStop(1, '#9db35e');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, by);
+    ctx.quadraticCurveTo(x + lean * 0.2, by - h * 0.6, x + lean, by - h);
+    ctx.stroke();
+    if (rng.chance(0.4)) {
+      ctx.fillStyle = '#6b4a2a';
+      ctx.fillRect(x + lean - 0.8, by - h - 1, 1.6, 3.5); // cattail
+    }
+  }
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+/** Low fern for the jungle floor. */
+export function paintFern(variant: number): SpriteArt {
+  const W = 22;
+  const H = 14;
+  const bx = 11;
+  const by = 12;
+  const [c, ctx] = makeCanvas(W, H);
+  const rng = new Rng(8300 + variant);
+  groundShadow(ctx, bx + 1, by, 7, 2, 0.28);
+  const fronds = rng.int(5, 7);
+  for (let f = 0; f < fronds; f++) {
+    const a = Math.PI + (f / (fronds - 1)) * Math.PI + rng.float(-0.15, 0.15);
+    const len = rng.float(6, 9);
+    const ex = bx + Math.cos(a) * len;
+    const ey = by + Math.sin(a) * len * 0.75;
+    ctx.strokeStyle = f % 2 ? '#3d7a2e' : '#4f9139';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo((bx + ex) / 2, Math.min(by, ey) - 3, ex, ey);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(170,215,120,0.5)';
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  }
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+/** A small clump of wild flowers. */
+export function paintFlowers(variant: number): SpriteArt {
+  const W = 14;
+  const H = 12;
+  const bx = 7;
+  const by = 10;
+  const [c, ctx] = makeCanvas(W, H);
+  const rng = new Rng(8500 + variant);
+  const colors = [['#f2d04b', '#f7e98a'], ['#e8607d', '#f6a3b5'], ['#f2f2f2', '#ffffff'], ['#b07be0', '#d3b2f2']][variant % 4];
+  for (let i = 0; i < 5; i++) {
+    const x = bx + rng.float(-4.5, 4.5);
+    const h = rng.float(3, 7);
+    ctx.strokeStyle = '#3e6a2a';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x, by);
+    ctx.lineTo(x + rng.float(-1, 1), by - h);
+    ctx.stroke();
+    ctx.fillStyle = colors[0];
+    ctx.beginPath();
+    ctx.arc(x, by - h, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(x - 0.5, by - h - 0.6, 0.8, 0.8);
+  }
   return { canvas: c, originX: bx / W, originY: by / H };
 }

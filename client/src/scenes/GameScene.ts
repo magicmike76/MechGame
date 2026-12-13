@@ -16,14 +16,14 @@ import {
   randomSeed,
   terrainAtPoint,
   tileCenter,
-  tileIndex,
 } from '@mech/shared';
 import { KeyboardMouseInput } from '../input/actions.ts';
 import { Fx } from '../render/fx.ts';
 import { Minimap } from '../render/minimap.ts';
-import { groundTileIndex } from '../render/paint.ts';
+import { placeDecor } from '../render/decor.ts';
+import { GroundRenderer } from '../render/ground.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
-import { DEPTH_GROUND, DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, GUN_HEIGHT, depthFor } from '../render/view.ts';
+import { DEPTH_GROUND_MARKINGS, DEPTH_WATER_FX, DEPTH_OVERLAY, GUN_HEIGHT, depthFor } from '../render/view.ts';
 import { SPRITE_ORIGINS } from './BootScene.ts';
 
 const ZOOM_MIN = 1;
@@ -73,6 +73,8 @@ export class GameScene extends Phaser.Scene {
   private fadedProps = new Set<Phaser.GameObjects.Image>();
   private targetSprites = new Map<number, Phaser.GameObjects.Image>();
   private worldOverlay!: Phaser.GameObjects.Graphics;
+  private waterFx!: Phaser.GameObjects.Graphics;
+  private minimapDirty = false;
   private hud!: Phaser.GameObjects.Graphics;
   private infoText!: Phaser.GameObjects.Text;
   private helpText!: Phaser.GameObjects.Text;
@@ -105,9 +107,14 @@ export class GameScene extends Phaser.Scene {
     this.targetSprites.clear();
 
     const worldObjects: Phaser.GameObjects.GameObject[] = [];
-    worldObjects.push(this.buildGround());
+    worldObjects.push(...new GroundRenderer(this, this.map).build());
+    this.waterFx = this.add.graphics().setDepth(DEPTH_WATER_FX);
+    worldObjects.push(this.waterFx);
     worldObjects.push(...this.buildHangars());
     worldObjects.push(...this.buildProps());
+    for (const d of placeDecor(this.map)) {
+      worldObjects.push(placeUpright(this.add.image(d.x, d.y, d.key), d.key).setScale(d.scale).setDepth(depthFor(d.y)));
+    }
 
     for (const t of this.world.targets) {
       const sprite = placeUpright(this.add.image(t.x, t.y, 'target'), 'target').setDepth(depthFor(t.y));
@@ -152,6 +159,7 @@ export class GameScene extends Phaser.Scene {
     // Exposed for automated play-tests and debugging in the browser console.
     (window as unknown as { mechArena: unknown }).mechArena = { world: this.world, player: this.player, scene: this };
     this.layout();
+    document.getElementById('loading')?.classList.add('hidden');
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
   }
@@ -159,7 +167,10 @@ export class GameScene extends Phaser.Scene {
   update(): void {
     const actions = this.controls.read(this.player.x, this.player.y - GUN_HEIGHT);
     if (actions.newMap) {
-      this.scene.restart({ seed: randomSeed() });
+      // Show the "generating" message first, then build the new map on the next frames.
+      document.getElementById('loading')?.classList.remove('hidden');
+      this.scene.pause();
+      setTimeout(() => this.scene.restart({ seed: randomSeed() }), 50);
       return;
     }
     if (actions.toggleHelp) this.showHelp = !this.showHelp;
@@ -181,6 +192,8 @@ export class GameScene extends Phaser.Scene {
     }
     for (const event of this.world.drainEvents()) {
       this.fx.handle(event);
+      if (event.type === 'propHit') this.shakeTree(event.propId);
+      if (event.type === 'propDestroyed') this.fellTree(event.propId, event.angle);
       if (event.type === 'hit' && event.targetId !== this.player.id) this.hits++;
       if (event.type === 'destroyed' && event.targetId !== this.player.id) this.knockdowns++;
     }
@@ -189,26 +202,12 @@ export class GameScene extends Phaser.Scene {
     this.syncTargets();
     this.fadeCanopiesNear(this.player);
     this.fx.update(dt, this.world.bullets);
-    this.drawHud();
-  }
-
-  private buildGround(): Phaser.GameObjects.GameObject {
-    const m = this.map;
-    const tilemap = this.make.tilemap({ tileWidth: m.tileSize, tileHeight: m.tileSize, width: m.width, height: m.height });
-    const tileset = tilemap.addTilesetImage('tiles', 'tiles', m.tileSize, m.tileSize, 1, 2)!;
-    const ground = tilemap.createBlankLayer('ground', tileset)!;
-    const rows: number[][] = [];
-    for (let y = 0; y < m.height; y++) {
-      const row: number[] = [];
-      for (let x = 0; x < m.width; x++) {
-        const i = tileIndex(m, x, y);
-        row.push(groundTileIndex(m.terrain[i], m.variant[i]));
-      }
-      rows.push(row);
+    this.drawWater();
+    if (this.minimapDirty) {
+      this.minimap.paint();
+      this.minimapDirty = false;
     }
-    ground.putTilesAt(rows, 0, 0);
-    ground.setDepth(DEPTH_GROUND);
-    return ground;
+    this.drawHud();
   }
 
   /** Trees, rocks and bushes as upright sprites, drawn front-to-back by their ground position. */
@@ -250,6 +249,89 @@ export class GameScene extends Phaser.Scene {
       objects.push(g, label);
     });
     return objects;
+  }
+
+  /** A hit tree shudders and drops a few leaves. */
+  private shakeTree(propId: number): void {
+    const sprite = this.propSprites.get(propId);
+    const prop = this.map.props.find((p) => p.id === propId);
+    if (!sprite || !prop) return;
+    this.tweens.killTweensOf(sprite);
+    sprite.x = prop.x;
+    this.tweens.add({ targets: sprite, x: prop.x + 1.5, duration: 45, yoyo: true, repeat: 1 });
+    this.fx.leaves(prop.x, prop.y, prop.height * 0.8, 4, prop.spread * 0.6);
+  }
+
+  /** A destroyed tree topples over (away from the shooter), leaving a stump. */
+  private fellTree(propId: number, angle: number): void {
+    const sprite = this.propSprites.get(propId);
+    if (!sprite) return;
+    this.propSprites.delete(propId);
+    this.fadedProps.delete(sprite);
+    this.tweens.killTweensOf(sprite);
+    const scale = sprite.scaleX;
+    const x = sprite.x;
+    const y = sprite.y;
+    this.fx.splinters(x, y);
+    this.fx.leaves(x, y, 40 * scale, 16, 18 * scale);
+    const stump = placeUpright(this.add.image(x, y, 'stump'), 'stump').setScale(scale).setDepth(depthFor(y) - 0.5);
+    this.uiCamera.ignore(stump);
+    sprite.setAlpha(1);
+    const sideways = Math.abs(Math.cos(angle)) > 0.35;
+    if (sideways) {
+      this.tweens.add({
+        targets: sprite,
+        rotation: Math.sign(Math.cos(angle)) * 1.45,
+        duration: 750,
+        ease: 'Quad.easeIn',
+        onComplete: () => {
+          this.fx.leaves(x + Math.sign(Math.cos(angle)) * 30 * scale, y + 4, 6, 12, 14 * scale);
+          this.tweens.add({ targets: sprite, alpha: 0, duration: 700, delay: 400, onComplete: () => sprite.destroy() });
+        },
+      });
+    } else {
+      // Falling toward or away from the camera: it shrinks down into the ground plane.
+      this.tweens.add({
+        targets: sprite,
+        scaleY: scale * 0.15,
+        y: y + (Math.sin(angle) > 0 ? 10 : -4),
+        duration: 650,
+        ease: 'Quad.easeIn',
+        onComplete: () => this.tweens.add({ targets: sprite, alpha: 0, duration: 700, delay: 400, onComplete: () => sprite.destroy() }),
+      });
+    }
+    this.minimapDirty = true;
+  }
+
+  /** Small moving glints on open water. */
+  private drawWater(): void {
+    const g = this.waterFx;
+    g.clear();
+    const view = this.cameras.main.worldView;
+    const ts = this.map.tileSize;
+    const m = this.map;
+    const tx0 = Math.max(1, Math.floor(view.x / ts));
+    const ty0 = Math.max(1, Math.floor(view.y / ts));
+    const tx1 = Math.min(m.width - 2, Math.ceil(view.right / ts));
+    const ty1 = Math.min(m.height - 2, Math.ceil(view.bottom / ts));
+    const t = this.time.now * 0.001;
+    const water = (x: number, y: number) => {
+      const v = m.terrain[y * m.width + x];
+      return v === Terrain.ShallowWater || v === Terrain.DeepWater;
+    };
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        if (!water(tx, ty) || !water(tx - 1, ty) || !water(tx + 1, ty) || !water(tx, ty - 1) || !water(tx, ty + 1)) continue;
+        const h = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+        const phase = t * (0.7 + (h % 7) * 0.08) + (h % 628) / 100;
+        const a = Math.sin(phase);
+        if (a <= 0.2) continue;
+        const x = tx * ts + (h % 11) + Math.sin(phase * 0.5) * 3;
+        const y = ty * ts + ((h >> 5) % 13);
+        g.lineStyle(1, 0xe2f6ff, (a - 0.2) * 0.45);
+        g.lineBetween(x, y, x + 4 + (h % 3), y);
+      }
+    }
   }
 
   private syncPilot(): void {

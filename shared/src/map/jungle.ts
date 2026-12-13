@@ -32,6 +32,8 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
     tileSize: TILE_SIZE,
     terrain: new Uint8Array(n),
     variant: new Uint8Array(n),
+    elevation: new Float32Array(n),
+    warp: { cell: 8, cols: 0, rows: 0, dx: new Float32Array(0), dy: new Float32Array(0) },
     props: [],
     propIndex: new PropIndex(width * TILE_SIZE, height * TILE_SIZE),
     spawns: [],
@@ -49,6 +51,7 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
       else if (m > 0.66 && e < 0.48) t = Terrain.Mud;
       else if (m < 0.33) t = Terrain.Dirt;
       map.terrain[i] = t;
+      map.elevation[i] = e;
       map.variant[i] = rng.int(0, 3);
     }
   }
@@ -58,7 +61,7 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
   for (let r = 0; r < riverCount; r++) carveRiver(map, rng);
 
   // 4. Hangar pads: one per player slot, near the corners, with a clearing around them.
-  const inset = Math.round(Math.min(width, height) * 0.12);
+  const inset = Math.round(Math.min(width, height) * 0.13);
   const corners: TilePoint[] = [
     { tx: inset, ty: inset },
     { tx: width - 1 - inset, ty: height - 1 - inset },
@@ -72,18 +75,24 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
     map.spawns.push(spawn);
   }
 
-  // 5. Trees, rocks and bushes, grouped the way they are in nature.
+  // 5. Natural curved boundaries between ground types (kept straight around hangar pads).
+  buildWarp(map, new ValueNoise(rng), new ValueNoise(rng));
+
+  // 6. Trees, rocks and bushes, grouped the way they are in nature.
   placeProps(map, rng, forest, rocks);
 
-  // 6. Fairness: every hangar must be reachable from every other.
+  // 7. Fairness: every hangar must be reachable from every other.
   ensureSpawnsConnected(map);
   return map;
 }
 
+/** Hangar pad size in tiles (half-width / half-height). Wide enough for 5 parked mechs. */
+export const HANGAR_PAD = { halfWidth: 9, halfHeight: 6 };
+const HANGAR_CLEAR_TILES = 13;
+
 /** Hangar pad: rock floor in the middle, a ring of open grass around it. */
 function clearHangarArea(map: GameMap, c: TilePoint): void {
-  const padRadius = 5;
-  const clearRadius = 10;
+  const clearRadius = HANGAR_CLEAR_TILES;
   for (let oy = -clearRadius; oy <= clearRadius; oy++) {
     for (let ox = -clearRadius; ox <= clearRadius; ox++) {
       const tx = c.tx + ox;
@@ -92,7 +101,7 @@ function clearHangarArea(map: GameMap, c: TilePoint): void {
       const d2 = ox * ox + oy * oy;
       if (d2 > clearRadius * clearRadius) continue;
       const i = tileIndex(map, tx, ty);
-      if (Math.abs(ox) <= padRadius && Math.abs(oy) <= padRadius) map.terrain[i] = Terrain.Rock;
+      if (Math.abs(ox) <= HANGAR_PAD.halfWidth && Math.abs(oy) <= HANGAR_PAD.halfHeight) map.terrain[i] = Terrain.Rock;
       else map.terrain[i] = Terrain.Grass;
     }
   }
@@ -148,7 +157,7 @@ function stampWater(map: GameMap, cx: number, cy: number, halfWidth: number): vo
   }
 }
 
-const HANGAR_CLEAR_PX = 10 * TILE_SIZE;
+const HANGAR_CLEAR_PX = HANGAR_CLEAR_TILES * TILE_SIZE;
 
 /**
  * How much stuff a jungle map gets (counts are for a standard 200x200-tile map).
@@ -181,6 +190,7 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
       radius: shape.radius(scale),
       spread: shape.spread * scale,
       height: shape.height * scale,
+      maxHp: shape.hp(scale),
       variant: rng.int(0, VARIANTS_PER_PROP - 1),
     };
     if (!canPlace(map, prop, W, H)) return null;
@@ -294,4 +304,29 @@ function canPlace(map: GameMap, p: Prop, W: number, H: number): boolean {
     }
   });
   return ok;
+}
+
+/** Smooth noise offsets (up to ~7 px) that bend ground boundaries; fades to zero near hangars. */
+function buildWarp(map: GameMap, nx: ValueNoise, ny: ValueNoise): void {
+  const cell = map.warp.cell;
+  const cols = Math.ceil((map.width * map.tileSize) / cell) + 2;
+  const rows = Math.ceil((map.height * map.tileSize) / cell) + 2;
+  const dx = new Float32Array(cols * rows);
+  const dy = new Float32Array(cols * rows);
+  const amp = 7.5;
+  const quiet = (HANGAR_CLEAR_TILES + 1) * map.tileSize;
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = i * cell;
+      const y = j * cell;
+      let fade = 1;
+      for (const s of map.spawns) {
+        const d = Math.hypot(x - tileCenter(s.tx, map.tileSize), y - tileCenter(s.ty, map.tileSize));
+        fade = Math.min(fade, Math.max(0, Math.min(1, (d - quiet) / 48)));
+      }
+      dx[j * cols + i] = (nx.fbm(x * 0.045, y * 0.045, 2) - 0.5) * 2 * amp * fade;
+      dy[j * cols + i] = (ny.fbm(x * 0.045, y * 0.045, 2) - 0.5) * 2 * amp * fade;
+    }
+  }
+  map.warp = { cell, cols, rows, dx, dy };
 }

@@ -45,8 +45,39 @@ describe('World', () => {
     victim.x = shooter.x + 150;
     victim.y = shooter.y;
     addProp(map, PropKind.Tree, shooter.x + 60, shooter.y, 1);
-    run(world, new Map([[shooter.id, { moveX: 0, moveY: 0, aimAngle: 0, fire: true }]]), 1);
+    // two shots: not enough to bring this tree down
+    run(world, new Map([[shooter.id, { moveX: 0, moveY: 0, aimAngle: 0, fire: true }]]), SIDEARM.fireInterval * 1.5);
+    run(world, new Map(), 1);
     expect(victim.hp).toBe(victim.maxHp);
     expect(world.drainEvents().some((e) => e.type === 'impact' && e.surface === 'tree')).toBe(true);
+  });
+});
+
+describe('destructible trees', () => {
+  it('a tree breaks after enough hits and then lets bullets and walkers through', () => {
+    const map = openMap();
+    const world = new World(map);
+    const shooter = world.addPilot(0, 'A');
+    const tree = addProp(map, PropKind.Tree, shooter.x + 80, shooter.y, 0.6);
+    const hitsNeeded = Math.ceil(tree.maxHp / SIDEARM.damage);
+    expect(hitsNeeded).toBe(2);
+    run(world, new Map([[shooter.id, { moveX: 0, moveY: 0, aimAngle: 0, fire: true }]]), SIDEARM.fireInterval * hitsNeeded + 0.3);
+    const events = world.drainEvents();
+    expect(events.some((e) => e.type === 'propDestroyed' && e.propId === tree.id)).toBe(true);
+    expect(map.props).not.toContain(tree);
+    // now the pilot can walk straight through where the trunk was
+    const x0 = shooter.x;
+    run(world, new Map([[shooter.id, { moveX: 1, moveY: 0, aimAngle: 0, fire: false }]]), 1.2);
+    expect(shooter.x).toBeGreaterThan(x0 + 100);
+  });
+
+  it('big trees take more hits, rocks never break', () => {
+    const map = openMap();
+    const world = new World(map);
+    const big = addProp(map, PropKind.Tree, 300, 300, 1.7);
+    const rock = addProp(map, PropKind.Rock, 400, 300, 1.2);
+    expect(Math.ceil(big.maxHp / SIDEARM.damage)).toBeGreaterThanOrEqual(7);
+    for (let i = 0; i < 100; i++) world.damageProp(rock, 1000, 0);
+    expect(map.props).toContain(rock);
   });
 });
