@@ -7,5 +7,6 @@ export * from './map/props.ts';
 export * from './map/connectivity.ts';
 export * from './map/jungle.ts';
 export * from './map/generate.ts';
+export * from './mechs/defs.ts';
 export * from './sim/types.ts';
 export { World } from './sim/world.ts';

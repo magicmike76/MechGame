@@ -77,7 +77,13 @@ export class Minimap {
     this.frame.lineStyle(1, 0xc9d6b8, 0.6).strokeRoundedRect(this.x - 5, this.y - 5, this.size + 10, this.size + 10, 6);
   }
 
-  draw(view: Phaser.Geom.Rectangle, player: { x: number; y: number; color: number } | null, targets: { x: number; y: number }[], hangars: { x: number; y: number; color: number }[]): void {
+  draw(
+    view: Phaser.Geom.Rectangle,
+    player: { x: number; y: number; color: number } | null,
+    targets: { x: number; y: number }[],
+    hangars: { x: number; y: number; color: number }[],
+    mechs: { x: number; y: number; color: number; mine: boolean }[] = [],
+  ): void {
     const s = this.size / (this.map.width * this.map.tileSize);
     const g = this.overlay;
     g.clear();
@@ -87,6 +93,11 @@ export class Minimap {
     }
     g.fillStyle(0xff5a4f, 1);
     for (const t of targets) g.fillCircle(this.x + t.x * s, this.y + t.y * s, 1.3);
+    for (const m of mechs) {
+      const size = m.mine ? 5 : 3;
+      g.fillStyle(0x000000, 1).fillRect(this.x + m.x * s - size / 2 - 1, this.y + m.y * s - size / 2 - 1, size + 2, size + 2);
+      g.fillStyle(m.mine ? 0xffffff : m.color, 1).fillRect(this.x + m.x * s - size / 2, this.y + m.y * s - size / 2, size, size);
+    }
     g.lineStyle(1, 0xffffff, 0.8).strokeRect(this.x + view.x * s, this.y + view.y * s, view.width * s, view.height * s);
     if (player) {
       g.fillStyle(0x000000, 1).fillCircle(this.x + player.x * s, this.y + player.y * s, 3.4);

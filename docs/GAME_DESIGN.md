@@ -40,7 +40,20 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Flamethrower / laser | Grenade launcher | Stomp (knockback + damages pilots nearby) |
 | 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Can crush shrubs/small trees, immune to mud slow |
 
-- Small mechs are fast and fragile; big mechs are slow tanks. Speed, turn rate, hitbox size, and armor all scale with height.
+- Small mechs are fast and fragile; big mechs are slow tanks.
+- **Current numbers** (in `shared/src/mechs/defs.ts`, tuned in playtesting):
+
+| Mech | Height | Armour | Speed (px/s) | Primary (LMB) | Secondary (RMB) | Special |
+|---|---|---|---|---|---|---|
+| Scout | 20 ft | 300 | 165 | Twin machine guns | — | Jetpack (3 s fuel) |
+| Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
+| Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Flattens bushes |
+| Breaker | 42 ft | 820 | 85 | Flamethrower (burns trees fast) | Grenade launcher (lobbed) | Pushes trees over |
+| Titan | 50 ft | 1150 | 62 | Rocket salvo (4 rockets) | Heavy cannon | Crushes trees, ignores mud |
+
+- Rockets and grenades come down where you aim; bullets and shells fly on until they hit something.
+- Walking mechs can't enter deep water; jetpack mechs can fly over it (if fuel runs out over deep water the mech scrambles to the nearest shore and takes a little damage).
+- The Warden's shield and the Breaker's stomp (Section 3 specials) are planned for a later step. Speed, turn rate, hitbox size, and armor all scale with height.
 - **Jetpack**: hold Space to rise. While airborne the mech ignores terrain slowdown and water, and only anti-air weapons (missiles, flak) hit it at full damage; other weapons do reduced damage (proposal, tune in playtesting). It drains a fuel bar. **A mech carrying a flag cannot fly.**
 - Mechs have two weapon slots (primary/secondary) plus a special ability.
 

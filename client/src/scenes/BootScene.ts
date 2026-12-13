@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { VARIANTS_PER_PROP } from '@mech/shared';
+import { MECH_ORDER, VARIANTS_PER_PROP } from '@mech/shared';
+import { WALK_FRAMES, paintMechArm, paintMechBody, paintScorch, paintShadow } from '../render/mechArt.ts';
 import {
   type SpriteArt,
   TEAM_COLORS,
@@ -44,6 +45,14 @@ export class BootScene extends Phaser.Scene {
     add('gun', paintGun());
     add('target', paintTarget());
     add('stump', paintStump());
+    add('shadow', paintShadow());
+    add('scorch', paintScorch());
+    TEAM_COLORS.forEach((color, slot) => {
+      for (const classId of MECH_ORDER) {
+        for (let f = 0; f < WALK_FRAMES; f++) add(`mech_${classId}_${slot}_${f}`, paintMechBody(classId, color, f));
+        add(`arm_${classId}_${slot}`, paintMechArm(classId, color));
+      }
+    });
     this.scene.start('game');
   }
 }

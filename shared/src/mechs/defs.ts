@@ -1,0 +1,189 @@
+import { Terrain } from '../map/types.ts';
+
+/**
+ * The five mechs, smallest/fastest to largest/toughest.
+ * Scale: 1 px ≈ 0.5 ft, so a 20 ft mech is 40 px tall. "radius" is the footprint on the ground.
+ */
+export type MechClassId = 'scout' | 'striker' | 'warden' | 'breaker' | 'titan';
+
+export type ProjectileKind = 'bullet' | 'shell' | 'rocket' | 'flame' | 'grenade';
+
+export interface WeaponDef {
+  name: string;
+  kind: ProjectileKind;
+  damage: number;
+  /** Seconds between trigger pulls (between salvos). */
+  interval: number;
+  speed: number;
+  range: number;
+  /** Random spread in radians. */
+  spread: number;
+  /** Explosion radius (0 = no explosion). */
+  splash: number;
+  /** Projectiles per shot (shotgun pellets, flame puffs). */
+  pellets: number;
+  /** Shots per trigger pull, fired one after another (rocket salvos). */
+  salvo: number;
+  salvoGap: number;
+  /** Extra damage against trees (flames burn them quickly). */
+  treeMultiplier: number;
+  /** Where the barrel is: distance in front of the mech, and height above the ground (px). */
+  mount: { forward: number; height: number };
+}
+
+export interface JetpackDef {
+  maxAltitude: number; // px
+  fuel: number; // seconds of thrust
+  riseSpeed: number; // px/s
+  regenDelay: number; // seconds on the ground before refuelling starts
+  regenRate: number; // fuel seconds regained per second
+}
+
+export interface MechDef {
+  id: MechClassId;
+  name: string;
+  role: string;
+  heightFt: number;
+  /** Visual height in px. */
+  height: number;
+  radius: number;
+  maxHp: number;
+  speed: number;
+  /** How quickly it reaches full speed (higher = snappier). */
+  acceleration: number;
+  /** Damage per second dealt to a tree it walks into: big mechs push trees over. */
+  crush: number;
+  /** Walks over bushes, flattening them. */
+  flattensBushes: boolean;
+  mudImmune: boolean;
+  jetpack?: JetpackDef;
+  primary: WeaponDef;
+  secondary?: WeaponDef;
+  /** Camera zoom while piloting (bigger mechs see more of the map). */
+  zoom: number;
+}
+
+const weapon = (w: Partial<WeaponDef> & Pick<WeaponDef, 'name' | 'kind' | 'damage' | 'interval' | 'speed' | 'range' | 'mount'>): WeaponDef => ({
+  spread: 0.03,
+  splash: 0,
+  pellets: 1,
+  salvo: 1,
+  salvoGap: 0,
+  treeMultiplier: 1,
+  ...w,
+});
+
+export const MECHS: Record<MechClassId, MechDef> = {
+  scout: {
+    id: 'scout',
+    name: 'Scout',
+    role: 'Fast and light. Twin machine guns and a jetpack.',
+    heightFt: 20,
+    height: 40,
+    radius: 10,
+    maxHp: 300,
+    speed: 165,
+    acceleration: 7,
+    crush: 10,
+    flattensBushes: false,
+    mudImmune: false,
+    jetpack: { maxAltitude: 34, fuel: 3, riseSpeed: 70, regenDelay: 1, regenRate: 0.6 },
+    primary: weapon({ name: 'Twin machine guns', kind: 'bullet', damage: 8, interval: 0.075, speed: 720, range: 480, spread: 0.05, mount: { forward: 10, height: 24 } }),
+    zoom: 2.0,
+  },
+  striker: {
+    id: 'striker',
+    name: 'Striker',
+    role: 'Quick skirmisher. Heavy machine gun, missile pod, short jetpack.',
+    heightFt: 28,
+    height: 56,
+    radius: 13,
+    maxHp: 420,
+    speed: 135,
+    acceleration: 5.5,
+    crush: 20,
+    flattensBushes: false,
+    mudImmune: false,
+    jetpack: { maxAltitude: 26, fuel: 2, riseSpeed: 55, regenDelay: 1.2, regenRate: 0.45 },
+    primary: weapon({ name: 'Heavy machine gun', kind: 'bullet', damage: 13, interval: 0.1, speed: 700, range: 520, spread: 0.04, mount: { forward: 12, height: 32 } }),
+    secondary: weapon({ name: 'Light missiles', kind: 'rocket', damage: 34, interval: 1.8, speed: 380, range: 620, spread: 0.06, splash: 28, salvo: 2, salvoGap: 0.15, mount: { forward: 4, height: 48 } }),
+    zoom: 1.8,
+  },
+  warden: {
+    id: 'warden',
+    name: 'Warden',
+    role: 'Balanced all-rounder. Autocannon and a close-range shotgun.',
+    heightFt: 35,
+    height: 70,
+    radius: 16,
+    maxHp: 620,
+    speed: 105,
+    acceleration: 4,
+    crush: 60,
+    flattensBushes: true,
+    mudImmune: false,
+    primary: weapon({ name: 'Autocannon', kind: 'shell', damage: 30, interval: 0.32, speed: 620, range: 560, spread: 0.02, splash: 12, mount: { forward: 16, height: 40 } }),
+    secondary: weapon({ name: 'Shotgun burst', kind: 'bullet', damage: 10, interval: 1, speed: 600, range: 230, spread: 0.3, pellets: 7, mount: { forward: 16, height: 40 } }),
+    zoom: 1.6,
+  },
+  breaker: {
+    id: 'breaker',
+    name: 'Breaker',
+    role: 'Heavy brawler. Flamethrower and grenade launcher. Pushes trees over.',
+    heightFt: 42,
+    height: 84,
+    radius: 20,
+    maxHp: 820,
+    speed: 85,
+    acceleration: 3,
+    crush: 160,
+    flattensBushes: true,
+    mudImmune: false,
+    primary: weapon({ name: 'Flamethrower', kind: 'flame', damage: 5, interval: 0.045, speed: 240, range: 160, spread: 0.22, pellets: 2, treeMultiplier: 4, mount: { forward: 20, height: 44 } }),
+    secondary: weapon({ name: 'Grenade launcher', kind: 'grenade', damage: 70, interval: 1.4, speed: 330, range: 420, spread: 0.02, splash: 42, mount: { forward: 6, height: 70 } }),
+    zoom: 1.45,
+  },
+  titan: {
+    id: 'titan',
+    name: 'Titan',
+    role: 'Slow walking fortress. Rocket salvos and a heavy cannon. Crushes trees, ignores mud.',
+    heightFt: 50,
+    height: 100,
+    radius: 25,
+    maxHp: 1150,
+    speed: 62,
+    acceleration: 2.2,
+    crush: 500,
+    flattensBushes: true,
+    mudImmune: true,
+    primary: weapon({ name: 'Rocket salvo', kind: 'rocket', damage: 46, interval: 2.4, speed: 400, range: 720, spread: 0.07, splash: 36, salvo: 4, salvoGap: 0.12, mount: { forward: 8, height: 84 } }),
+    secondary: weapon({ name: 'Heavy cannon', kind: 'shell', damage: 95, interval: 1.6, speed: 780, range: 680, spread: 0.005, splash: 24, mount: { forward: 26, height: 56 } }),
+    zoom: 1.3,
+  },
+};
+
+/** Hangar bay order, left to right. */
+export const MECH_ORDER: MechClassId[] = ['scout', 'striker', 'warden', 'breaker', 'titan'];
+
+/** A destroyed mech can be picked again by that player after this many seconds (same for every type). */
+export const MECH_COOLDOWN_SECONDS = 30;
+
+/** Time to climb into a mech. */
+export const BOARDING_SECONDS = 0.6;
+
+/** How close a pilot must be to a mech's edge to climb in. */
+export const BOARD_REACH = 16;
+
+/** HP a pilot has after their mech is destroyed and they're thrown out. */
+export const EJECT_HP = 25;
+
+/** Movement speed multipliers for mechs (deep water is impassable unless flying). */
+export const TERRAIN_SPEED_MECH: Record<number, number> = {
+  [Terrain.Grass]: 1,
+  [Terrain.Dirt]: 1,
+  [Terrain.Rock]: 1.05,
+  [Terrain.ShallowWater]: 0.75,
+  [Terrain.DeepWater]: 1, // only reachable while flying
+  [Terrain.Mud]: 0.6,
+  [Terrain.Sand]: 0.65,
+};

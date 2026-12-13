@@ -1,14 +1,24 @@
+import type { MechClassId, MechDef, ProjectileKind, WeaponDef } from '../mechs/defs.ts';
+
 /** What a player wants to do this tick. Produced by keyboard/mouse (or gamepad, or AI). */
 export interface PlayerInput {
   /** Movement direction, each axis -1..1. */
   moveX: number;
   moveY: number;
-  /** Facing / aim direction in radians (0 = right, clockwise in screen space). */
+  /** Aim direction on the ground, in radians (0 = right, clockwise in screen space). */
   aimAngle: number;
+  /** Distance on the ground to the aim point (lobbed grenades land there). */
+  aimDistance: number;
   fire: boolean;
+  /** Secondary weapon (right mouse button). */
+  fire2: boolean;
+  /** Jetpack thrust (held). */
+  jet: boolean;
+  /** Enter / exit a mech. True only on the tick the key was pressed. */
+  interact: boolean;
 }
 
-export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, fire: false };
+export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false };
 
 export interface Pilot {
   id: number;
@@ -25,17 +35,66 @@ export interface Pilot {
   fireCooldown: number;
   /** True while the pilot is moving (used for the walk animation). */
   moving: boolean;
+  /** The mech this pilot is driving, if any. */
+  mechId: number | null;
+  /** Climbing into a mech: which one and how long is left. */
+  boarding: { mechId: number; remaining: number } | null;
+}
+
+export interface Mech {
+  id: number;
+  classId: MechClassId;
+  def: MechDef;
+  /** Hangar this mech belongs to, and which bay it parks in. */
+  homeSlot: number;
+  bay: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Direction the legs face (follows movement). */
+  facing: number;
+  /** Direction the weapons point. */
+  aim: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  pilotId: number | null;
+  /** A pilot is climbing in. */
+  reservedBy: number | null;
+  /** Height above the ground while using the jetpack. */
+  altitude: number;
+  fuel: number;
+  fuelRegenWait: number;
+  primaryCooldown: number;
+  secondaryCooldown: number;
+  /** Remaining shots of salvos in progress. */
+  salvos: { weapon: WeaponDef; remaining: number; timer: number; aimDistance: number }[];
+  moving: boolean;
+  /** Walk cycle distance, for leg animation. */
+  stride: number;
 }
 
 export interface Bullet {
   id: number;
   ownerId: number;
+  /** Mech that fired it (it can't hit itself). */
+  ownerMechId: number | null;
+  kind: ProjectileKind;
   x: number;
   y: number;
   vx: number;
   vy: number;
   life: number;
   damage: number;
+  splash: number;
+  /** Damage multiplier against trees and against mechs. */
+  treeMultiplier: number;
+  mechMultiplier: number;
+  /** Drawn height: starts at the barrel and drops toward the aim point. */
+  startHeight: number;
+  aimDistance: number;
+  traveled: number;
 }
 
 /** Practice dummy near the hangar so shooting can be tried before there are enemies. */
@@ -51,11 +110,16 @@ export interface TrainingTarget {
 }
 
 export type GameEvent =
-  | { type: 'shot'; ownerId: number; x: number; y: number; angle: number }
-  | { type: 'impact'; x: number; y: number; surface: 'tree' | 'rock' | 'edge' | 'water' | 'ground' }
+  | { type: 'shot'; ownerId: number; x: number; y: number; angle: number; kind: ProjectileKind; height: number }
+  | { type: 'impact'; x: number; y: number; surface: 'tree' | 'rock' | 'edge' | 'water' | 'ground' | 'mech'; height: number }
   | { type: 'hit'; targetId: number; x: number; y: number; damage: number }
   | { type: 'destroyed'; targetId: number; x: number; y: number }
   | { type: 'respawn'; targetId: number }
+  | { type: 'explosion'; x: number; y: number; radius: number }
   | { type: 'propHit'; propId: number; x: number; y: number }
-  /** A tree was shot down. angle = direction it falls (away from the shot). */
-  | { type: 'propDestroyed'; propId: number; x: number; y: number; angle: number };
+  /** A tree was shot down or a bush flattened. angle = direction it falls (away from the cause). */
+  | { type: 'propDestroyed'; propId: number; x: number; y: number; angle: number }
+  | { type: 'boarded'; pilotId: number; mechId: number }
+  | { type: 'exited'; pilotId: number; mechId: number }
+  | { type: 'mechDestroyed'; mechId: number; x: number; y: number; pilotId: number | null }
+  | { type: 'mechReady'; mechId: number };
