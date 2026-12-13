@@ -1,8 +1,8 @@
-# Mech Arena — Game Design Document (Draft v0.1)
+# Mech Arena — Game Design Document (Draft v0.2)
 
 Working title: **Mech Arena**. It's a top-down, web-based battle game. Small pilots run around a large map, climb into mechs, and fight in three modes for up to four players, human or AI.
 
-Items marked **[DECIDE]** are open questions for the project owner.
+Items marked **[DECIDE]** are still open. Decisions made by the project owner are listed in Section 10.
 
 ---
 
@@ -24,7 +24,7 @@ Items marked **[DECIDE]** are open questions for the project owner.
 - WASD to move, mouse to aim, left click to shoot a small sidearm.
 - Sidearm: fast fire, low damage. It kills pilots in 2–3 hits and does ~1% chip damage to mechs.
 - **Mech Bay / Hangar**: each team's spawn has a row of 5 parked mechs. Walk up to one, press **E**, and the pilot climbs in (short animation). This is the mech-selection screen, done inside the world instead of in a menu.
-- **Eject**: press E inside a mech to hop out. Proposal: an empty mech stays on the field and anyone can steal it **[DECIDE]**.
+- **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
 - **Mech destroyed**: the pilot is ejected with low health. They can run back to the hangar or get picked off. This makes on-foot combat matter.
 - **Pilot killed**: respawns at the team hangar after a delay (proposal: 5 s).
 
@@ -39,7 +39,7 @@ Items marked **[DECIDE]** are open questions for the project owner.
 | 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Can crush shrubs/small trees, immune to mud slow |
 
 - Small mechs are fast and fragile; big mechs are slow tanks. Speed, turn rate, hitbox size, and armor all scale with height.
-- **Jetpack**: hold Space to rise. While airborne the mech ignores terrain slowdown and water, and only flying-capable weapons can hit it at full damage **[DECIDE]**. It drains a fuel bar.
+- **Jetpack**: hold Space to rise. While airborne the mech ignores terrain slowdown and water, and only anti-air weapons (missiles, flak) hit it at full damage; other weapons do reduced damage (proposal, tune in playtesting). It drains a fuel bar. **A mech carrying a flag cannot fly.**
 - Mechs have two weapon slots (primary/secondary) plus a special ability.
 
 ## 4. Weapon Pickups & Leveling
@@ -51,24 +51,24 @@ Weapon crates and upgrade cores spawn around the map on timers.
 - **Repair kits**: restore mech HP.
 - **Pilot pickups**: a better sidearm, a med kit, a sticky bomb that hurts mechs (so on-foot play has a way to fight back).
 
-Option A (simple): upgrades last until the mech is destroyed.
-Option B (deeper): an XP/level system per match. Kills and objectives give XP and levels unlock perks.
-**[DECIDE]** Recommendation: start with A, add B later.
+**Decided: both systems.**
+- **Mech upgrades** (from pickups) stay on that mech until it is destroyed, then they are lost.
+- **Pilot XP & perks**: kills, captures, and objectives earn XP during a match. Each pilot level unlocks a perk choice (e.g. faster hangar entry, +10% mech armor, faster jetpack refuel, better sidearm). Assumption: XP and perks belong to the *pilot* and last for the whole match, even when the mech is destroyed. They reset at the start of the next match.
 
 ## 5. Game Modes
 
 All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any empty slot can be filled by AI.
 
 ### 5.1 Deathmatch (timed)
-- Free-for-all (or 2v2 **[DECIDE]**).
-- Destroy a mech: +100 points. Kill a pilot: +25. Death: no penalty (or −25 **[DECIDE]**).
+- Any team setup across the 4 slots: free-for-all (1v1v1v1), 2v2, 3v1, 2v1v1, etc. The host assigns teams in the lobby.
+- Destroy a mech: +100 points. Kill a pilot: +25. Death: no penalty (proposal). Team score is the sum of its members' scores.
 - Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death.
 
 ### 5.2 Capture the Flag (timed)
 - 2 teams (2v2, 1v1, or 1v3 with AI). Each team has a base with a flag.
 - Touch the enemy flag to pick it up. Bring it to your own flag (which must be at home) to score.
-- The carrier is slowed (and can't use a jetpack **[DECIDE]**). If the carrier dies, the flag drops. A teammate touching a dropped flag returns it home. An untouched dropped flag auto-returns after 30 s.
-- Question: can a pilot on foot carry the flag? **[DECIDE]** (It makes stealthy on-foot runs a cool tactic.)
+- The carrier is slowed (and **cannot use a jetpack**). If the carrier dies, the flag drops. A teammate touching a dropped flag returns it home. An untouched dropped flag auto-returns after 30 s.
+- **Only mechs can carry a flag.** Pilots on foot cannot pick it up.
 - Win by first to N captures (default 3) or most captures when the timer ends (default 15 min).
 
 ### 5.3 Base Defense (no timer)
@@ -80,7 +80,7 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
   - **Walls / gates**.
   - **Core upgrades**: armor, regen shield.
 - Each item can be upgraded through levels 1→3.
-- With no timer, matches could run long. Option: after 20 min, "overtime" starts and the core's shield weakens **[DECIDE]**.
+- **No timer and no overtime.** A match ends only when a base core is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
 
 ## 6. Environments / Maps
 
@@ -103,7 +103,7 @@ Map creation options:
 - Hand-made maps (designed in the free **Tiled** editor), or
 - Procedurally generated from a seed per environment, or
 - Both: hand-made base layouts with procedural decoration.
-**[DECIDE]** Recommendation: procedural first (fast to get variety), hand-made later for competitive maps.
+**Decided: fully procedural.** Every match generates a fresh layout for the chosen environment, with new obstacle, barrier, water/mud/sand, and pickup positions, so no two games play the same. Generation is seeded: in multiplayer the server picks the seed and all clients build the same map. The generator guarantees fairness rules (all bases/hangars reachable, roughly mirrored resources for teams, no spawn blocked).
 
 ## 7. Players, AI & Multiplayer
 
@@ -140,15 +140,25 @@ mech-arena/
   docs/          Design docs
 ```
 
-## 10. Open Questions Summary
+## 10. Decisions Log
 
-1. Can a mech be stolen after its pilot ejects?
-2. Deathmatch: free-for-all only, or teams too?
-3. Can pilots on foot carry the CTF flag? Can a flag carrier use a jetpack?
-4. Base Defense: overtime mechanic to prevent endless games?
-5. Leveling: simple pickup upgrades (A) or match XP/perks (B)?
-6. Art style: clean vector/neon, pixel art, or semi-realistic painted sprites?
-7. Controls: keyboard + mouse only, or also gamepad?
-8. Accounts/login: just a nickname + room code, or real accounts with saved stats?
-9. Map creation: procedural, hand-made, or both?
-10. Is one mech per player at a time okay, or can a team have more mechs than players (e.g. AI-driven drones)?
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Abandoned mechs | Any pilot can take an empty mech |
+| 2 | Deathmatch teams | Any combination: FFA, 2v2, 3v1, 2v1v1… |
+| 3 | Flag carrying | Mechs only, no pilots on foot. Carrier cannot jetpack |
+| 4 | Base Defense end | No timer or overtime. Ends on core destroyed or host ends game |
+| 5 | Progression | Mech upgrades until mech destroyed, plus pilot XP/levels/perks per match |
+| 6 | Art style | Painted, semi-realistic sprites |
+| 7 | Controls | Keyboard + mouse first. Input layer built so gamepad support can be added |
+| 8 | Identity | Nickname + room code. Stats history per nickname, optional save, Top 10 leaderboard |
+| 9 | Maps | Procedurally generated, different every match, per environment |
+
+### Notes on decisions
+- **Art**: development starts with placeholder shapes so gameplay can be built and tested immediately. Painted semi-realistic sprites (mechs, pilots, terrain, effects) replace them in Phase 11. Every sprite is drawn top-down and loaded through one asset manifest, so swapping art doesn't touch game code.
+- **Controls**: all input goes through an action map (move, aim, fire, secondary, special, enter/exit, jetpack). Gamepad becomes another source for the same actions.
+- **Leaderboard**: nicknames aren't accounts, so anyone can type any name. The server stores match results per nickname (kills, deaths, wins, captures, bases destroyed) if the player ticks "save my stats". The Top 10 board is shown on the main menu. A simple PIN per nickname can be added later if impersonation becomes a problem.
+
+## 11. Still Open
+- Can a team have more mechs than players (e.g. AI-driven drones or turrets that walk)? Not needed for the first phases.
+- Exact numbers (damage, speed, XP curve, perk list) are tuned during playtesting.
