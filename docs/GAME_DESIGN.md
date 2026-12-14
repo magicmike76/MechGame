@@ -145,7 +145,22 @@ Map creation options:
 ## 7. Players, AI & Multiplayer
 
 - 4 player slots. In single player, the human takes slot 1 and AI fills the other 3.
-- **AI bots**: a state machine (Go-to-hangar → Pick mech → Seek pickups / Hunt / Capture flag / Defend / Retreat when damaged) plus A* pathfinding on the tile grid. Difficulty levels: Easy / Normal / Hard.
+- **AI bots** ✅ (`shared/src/ai/`): they produce the same inputs a human does, so they follow the same rules.
+  - **Behaviours** (shown in the Tab scoreboard): on foot they *get a mech* (own hangar first, each bot has a favourite type), *grab a health pod* when hurt, *head home* (double-tap) when stranded, or *guard the hangar* when every mech is on cooldown. In a mech they *fight* (hold a good range, circle, shoot, dodge), *hunt* enemies they can't see yet, *retreat* to a pod or their hangar when badly hurt, *repair* on their pad, or *roam* (picking up pods).
+  - **Pathfinding**: A* on the tile grid, using how much room each spot has (a Titan needs a wider gap than a pilot) and how slow its ground is, so bots walk round groves, outcrops and lakes. Routes update when trees are cut down.
+  - **Difficulty** (keys **1 / 2 / 3**, or `?bots=easy|normal|hard`):
+
+| | Easy (default) | Normal | Hard |
+|---|---|---|---|
+| Aim | shaky | steadier | sharp |
+| Leads moving targets | no | half | fully |
+| Reaction to a new target | 1.3 s | 0.8 s | 0.45 s |
+| Notices enemies at / hunts up to | 650 / 900 px | 760 / 1500 px | 860 / 2600 px |
+| Retreats to heal at | 25% armour | 35% | 40% |
+| Dodges when hit | no | no | yes |
+| Uses secondary weapon | sometimes | often | almost always |
+
+  - Later: capture-the-flag and base-defence roles, teamwork.
 - **Online multiplayer**:
   - A host creates a **lobby**, which gets a room code. Others join from another computer with the code and pick an open slot. The host can fill empty slots with bots.
   - **Authoritative server** (Node.js + WebSockets) runs the game simulation. Browsers send inputs and receive state, so cheating is hard and the game stays in sync.

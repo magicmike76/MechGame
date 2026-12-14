@@ -1,33 +1,64 @@
+import { PILOT } from '../constants.ts';
 import { type MechClassId, MECH_ORDER } from '../mechs/defs.ts';
 import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from '../map/types.ts';
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
 import { type PlayerInput, NO_INPUT, type Mech, type Pilot } from '../sim/types.ts';
 import { NO_TEAM, type World } from '../sim/world.ts';
+import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav.ts';
 
 /**
- * A simple computer opponent (Phase 3 sparring partner). It walks to its hangar, climbs into a
- * mech, hunts the nearest enemy and fights: keeps a good range, strafes, leads its shots, uses
- * thrusters to close distance. Real pathfinding and team tactics arrive with the AI phase.
+ * A computer opponent. Each tick it picks a behaviour (state) and turns it into PlayerInput,
+ * exactly like a human player, so it plays by the same rules.
  *
- * It only produces PlayerInput, exactly like a human, so it plays by the same rules.
+ * On foot:  getMech → run to a mech (own hangar first) and climb in
+ *           heal    → grab a nearby health pod when hurt
+ *           goHome  → far from home with nothing to drive: double-tap home
+ *           defend  → every mech on cooldown: guard the hangar, shoot enemy pilots
+ * In a mech: fight  → enemy in sight: keep a good range, strafe, shoot, dodge
+ *           hunt    → an enemy is known but out of sight or behind rocks: go after it
+ *           retreat → badly hurt: head for a health pod or the home hangar
+ *           repair  → on the home pad: wait until repaired (fights back if attacked)
+ *           roam    → nobody around: pick up pods, wander toward the action
+ *
+ * Routes come from the navigation grid (A*), so bots walk around groves, outcrops and lakes
+ * instead of bumping into them. Difficulty sets aim, reactions and tactics.
  */
+export type BotDifficulty = 'easy' | 'normal' | 'hard';
+export const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['easy', 'normal', 'hard'];
+
+export type BotState = 'getMech' | 'heal' | 'goHome' | 'defend' | 'fight' | 'hunt' | 'retreat' | 'repair' | 'roam';
+
 export interface BotOptions {
   /** Aim wobble in radians (bigger = worse shot). */
   aimError: number;
   /** How far away (px) it notices enemies. */
   sight: number;
+  /** How far away (px) it goes looking for enemies it can't see yet. */
+  huntRange: number;
   /** Seconds before it starts shooting at a newly spotted enemy. */
   reaction: number;
   /** Seconds of shooting, then seconds of pause (bots don't hold the trigger forever). */
   burst: number;
   pause: number;
-  /** Lead the target (aim where it's going)? */
-  leads: boolean;
+  /** How much it aims ahead of a moving target (0 = not at all, 1 = perfectly). */
+  lead: number;
+  /** Health fraction at which a mech pulls back to heal. */
+  retreatAt: number;
+  /** Chance per moment to use the secondary weapon when it's in range. */
+  secondaryChance: number;
+  /** Jinks and fires its jetpack/thrusters when it's being hit. */
+  dodges: boolean;
 }
 
-/** Easy-going defaults: shaky aim, slow to react, fires in bursts. */
-export const BOT_DEFAULTS: BotOptions = { aimError: 0.24, sight: 720, reaction: 1.3, burst: 1.3, pause: 1, leads: false };
+export const BOT_DIFFICULTY: Record<BotDifficulty, BotOptions> = {
+  easy: { aimError: 0.24, sight: 650, huntRange: 900, reaction: 1.3, burst: 1.3, pause: 1, lead: 0, retreatAt: 0.25, secondaryChance: 0.4, dodges: false },
+  normal: { aimError: 0.14, sight: 760, huntRange: 1500, reaction: 0.8, burst: 1.6, pause: 0.7, lead: 0.5, retreatAt: 0.35, secondaryChance: 0.6, dodges: false },
+  hard: { aimError: 0.07, sight: 860, huntRange: 2600, reaction: 0.45, burst: 2.2, pause: 0.4, lead: 1, retreatAt: 0.4, secondaryChance: 0.85, dodges: true },
+};
+
+/** Default: easy. */
+export const BOT_DEFAULTS: BotOptions = BOT_DIFFICULTY.easy;
 
 interface Enemy {
   id: number;
@@ -35,18 +66,24 @@ interface Enemy {
   y: number;
   vx: number;
   vy: number;
-  radius: number;
+  /** Height above the ground and body height: bots aim at the middle of what they see. */
+  altitude: number;
+  height: number;
   isMech: boolean;
 }
 
+const PILOT_MOVER = pilotMover();
+const MECH_MOVERS = new Map<MechClassId, Mover>();
+
 export class BotBrain {
   private readonly rng: Rng;
-  private readonly opts: BotOptions;
+  private opts: BotOptions;
   private preferred: MechClassId;
+  private _state: BotState = 'getMech';
   private strafe = 1;
   private strafeTimer = 0;
   private wobble = 0;
-  private roam: { x: number; y: number } | null = null;
+  private roam: Point | null = null;
   private stuckCheck = { x: 0, y: 0, timer: 0 };
   private detour: { angle: number; timer: number } | null = null;
   private interactWait = 0;
@@ -54,20 +91,37 @@ export class BotBrain {
   private sighting = 0;
   private burstTimer = 0;
   private firing = true;
+  private dt = 1 / 60;
+  // Route following.
+  private path: Point[] | null = null;
+  private pathGoal: Point = { x: 0, y: 0 };
+  private pathAge = 0;
+  private pathMover: Mover | null = null;
 
   readonly pilotId: number;
 
-  constructor(pilotId: number, seed: number, opts: Partial<BotOptions> = {}) {
+  constructor(pilotId: number, seed: number, opts: Partial<BotOptions> | BotDifficulty = {}) {
     this.pilotId = pilotId;
     this.rng = new Rng(seed);
-    this.opts = { ...BOT_DEFAULTS, ...opts };
+    this.opts = typeof opts === 'string' ? { ...BOT_DIFFICULTY[opts] } : { ...BOT_DEFAULTS, ...opts };
     this.preferred = this.rng.pick(MECH_ORDER);
+  }
+
+  /** What the bot is doing right now (for tests, debugging and the HUD). */
+  get state(): BotState {
+    return this._state;
+  }
+
+  setDifficulty(difficulty: BotDifficulty): void {
+    this.opts = { ...BOT_DIFFICULTY[difficulty] };
   }
 
   think(world: World, dt: number): PlayerInput {
     const me = world.pilotById(this.pilotId);
     if (!me || !me.alive || me.boarding) return NO_INPUT;
+    this.dt = dt;
     this.interactWait = Math.max(0, this.interactWait - dt);
+    this.pathAge += dt;
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
       this.strafe = this.rng.chance(0.5) ? 1 : -1;
@@ -81,7 +135,7 @@ export class BotBrain {
     }
 
     const mech = world.mechById(me.mechId);
-    return mech ? this.fightInMech(world, me, mech, dt) : this.onFoot(world, me, dt);
+    return mech ? this.inMech(world, me, mech, dt) : this.onFoot(world, me, dt);
   }
 
   // ───────────────────────────── on foot ─────────────────────────────
@@ -91,51 +145,57 @@ export class BotBrain {
     const want = this.pickMech(world, me);
     // Shoot enemy pilots that come close while running.
     const enemy = this.nearestEnemy(world, me, me.x, me.y, 320, false);
-    if (enemy) this.aimAt(input, me.x, me.y, enemy, 560, 0);
-    input.fire = !!enemy && !enemy.isMech && this.firing;
+    if (enemy) {
+      this.aimAt(input, me.x, me.y, enemy, 560);
+      input.fire = this.firing;
+    }
 
-    // Far from home with nothing to drive nearby: recall to the hangar.
+    // Far from home with nothing to drive nearby: jump home.
     const home = world.spawnPoint(me.slot);
     const homeDist = Math.hypot(home.x - me.x, home.y - me.y);
     const mechNearby = want && Math.hypot(want.x - me.x, want.y - me.y) < 600;
-    if (homeDist > 900 && !mechNearby) {
-      if (this.interactWait <= 0 && !enemy) {
+    if (homeDist > 900 && !mechNearby && !enemy) {
+      this._state = 'goHome';
+      if (this.interactWait <= 0) {
         input.home = true;
         this.interactWait = 1;
-        return input;
       }
-    }
-    const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 400) : undefined;
-    if (pod) {
-      this.steer(input, me.x, me.y, pod.x, pod.y, dt, 0);
       return input;
     }
 
-    if (want) {
-      this.steer(input, me.x, me.y, want.x, want.y, dt, want.def.radius + 4);
-      this.hopOverSlowGround(world, me, input);
+    const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 500) : undefined;
+    if (pod) {
+      this._state = 'heal';
+      this.go(world, input, me.x, me.y, pod.x, pod.y, PILOT_MOVER, dt, 0);
+    } else if (want) {
+      this._state = 'getMech';
+      this.go(world, input, me.x, me.y, want.x, want.y, PILOT_MOVER, dt, want.def.radius + 4);
       if (!enemy) input.aimAngle = Math.atan2(want.y - me.y, want.x - me.x);
       if (world.boardableMech(me) === want && this.interactWait <= 0) {
         input.interact = true;
         this.interactWait = 0.5;
+        return input;
       }
-      return input;
+    } else {
+      // Every mech is on cooldown: guard the hangar.
+      this._state = 'defend';
+      const hunt = this.nearestEnemy(world, me, me.x, me.y, 500, false);
+      if (hunt) this.go(world, input, me.x, me.y, hunt.x, hunt.y, PILOT_MOVER, dt, 120);
+      else this.go(world, input, me.x, me.y, home.x, home.y + 30, PILOT_MOVER, dt, 40);
     }
-    // Every mech is on cooldown: hold near home and fight on foot.
-    const hunt = this.nearestEnemy(world, me, me.x, me.y, 500, false);
-    if (hunt && !hunt.isMech) this.steer(input, me.x, me.y, hunt.x, hunt.y, dt, 120);
-    else this.steer(input, me.x, me.y, home.x, home.y + 30, dt, 40);
+    this.hopOverSlowGround(world, me, input);
     return input;
   }
 
-  /** The mech to go for: its own hangar first, its favourite type first. */
   /** On foot: use the jetpack to hop over water and mud (if there is fuel to spare). */
   private hopOverSlowGround(world: World, me: Pilot, input: PlayerInput): void {
+    if (Math.hypot(input.moveX, input.moveY) < 0.1) return;
     const ahead = terrainAtPoint(world.map, me.x + input.moveX * 30, me.y + input.moveY * 30);
     const slow = ahead === Terrain.DeepWater || ahead === Terrain.ShallowWater || ahead === Terrain.Mud;
-    input.jet = (slow && me.fuel > 0.6) || (me.altitude > 2 && me.fuel > 0.1 && slow);
+    input.jet = slow && (me.fuel > 0.6 || (me.altitude > 2 && me.fuel > 0.1));
   }
 
+  /** The mech to go for: its own hangar first, its favourite type first. */
   private pickMech(world: World, me: Pilot): Mech | undefined {
     let best: Mech | undefined;
     let bestScore = Infinity;
@@ -155,126 +215,174 @@ export class BotBrain {
 
   // ───────────────────────────── in a mech ─────────────────────────────
 
-  private fightInMech(world: World, me: Pilot, mech: Mech, dt: number): PlayerInput {
+  private inMech(world: World, me: Pilot, mech: Mech, dt: number): PlayerInput {
     const input: PlayerInput = { ...NO_INPUT };
     const def = mech.def;
+    let mover = MECH_MOVERS.get(def.id);
+    if (!mover) {
+      mover = mechMover(def);
+      MECH_MOVERS.set(def.id, mover);
+    }
+    const hp = mech.hp / mech.maxHp;
     const enemy = this.nearestEnemy(world, me, mech.x, mech.y, this.opts.sight, true);
+    const dist = enemy ? Math.hypot(enemy.x - mech.x, enemy.y - mech.y) : Infinity;
+    const home = world.spawnPoint(me.slot);
+    const onPad = world.onHangarPad(me.slot, mech.x, mech.y);
+    const hunted = enemy ? null : this.nearestEnemy(world, me, mech.x, mech.y, this.opts.huntRange, true);
 
-    const pod = mech.hp < mech.maxHp * 0.45 ? this.nearestPod(world, mech.x, mech.y, 900) : undefined;
-    if (!enemy || (pod && mech.hp < mech.maxHp * 0.3)) {
-      if (pod) {
-        this.steer(input, mech.x, mech.y, pod.x, pod.y, dt, 0);
-        input.jet = !!def.thrusters && mech.fuel > def.thrusters.fuel * 0.3;
-        if (enemy) {
-          this.aimAt(input, mech.x, mech.y, enemy, def.primary.speed, 0);
-          input.fire = this.firing && Math.hypot(enemy.x - mech.x, enemy.y - mech.y) < def.primary.range * 0.8;
-        } else {
-          input.aimAngle = Math.atan2(input.moveY, input.moveX) || mech.aim;
-          input.aimDistance = 200;
+    // ── choose a behaviour ──
+    if (this._state === 'repair' && onPad && hp < 0.92 && !(enemy && dist < 260)) {
+      // keep repairing
+    } else if (hp < this.opts.retreatAt || (this._state === 'retreat' && hp < this.opts.retreatAt + 0.2)) {
+      this._state = onPad ? 'repair' : 'retreat';
+    } else if (enemy && !this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y)) {
+      this._state = 'fight';
+    } else if (enemy || hunted) {
+      this._state = 'hunt';
+    } else {
+      this._state = 'roam';
+    }
+
+    // ── act on it ──
+    switch (this._state) {
+      case 'repair': {
+        // Stand on the pad until repaired, shooting back at anyone who comes close.
+        this.go(world, input, mech.x, mech.y, home.x, home.y + 20, mover, dt, 50);
+        if (enemy) this.shoot(world, input, mech, enemy, dist);
+        else this.lookAhead(input, mech);
+        break;
+      }
+      case 'retreat': {
+        // A pod if one is near, otherwise the home hangar (which repairs).
+        const pod = this.nearestPod(world, mech.x, mech.y, 700);
+        const goal = pod ?? { x: home.x, y: home.y + 20 };
+        this.go(world, input, mech.x, mech.y, goal.x, goal.y, mover, dt, 0);
+        if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * 0.2;
+        if (def.jetpack) input.jet = mech.fuel > def.jetpack.fuel * 0.3;
+        if (enemy && dist < def.primary.range * 0.8) this.shoot(world, input, mech, enemy, dist);
+        else this.lookAhead(input, mech);
+        break;
+      }
+      case 'fight':
+        this.fight(world, input, mech, mover, enemy!, dist, dt);
+        break;
+      case 'hunt': {
+        const target = (enemy ?? hunted)!;
+        this.go(world, input, mech.x, mech.y, target.x, target.y, mover, dt, 120);
+        if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * 0.6;
+        this.lookAhead(input, mech);
+        break;
+      }
+      case 'roam': {
+        // Top up at a pod if a bit hurt, otherwise wander toward the middle of the map.
+        const pod = hp < 0.8 ? this.nearestPod(world, mech.x, mech.y, 900) : undefined;
+        if (pod) this.go(world, input, mech.x, mech.y, pod.x, pod.y, mover, dt, 0);
+        else {
+          if (!this.roam || Math.hypot(this.roam.x - mech.x, this.roam.y - mech.y) < 100) this.roam = this.randomRoamPoint(world);
+          this.go(world, input, mech.x, mech.y, this.roam.x, this.roam.y, mover, dt, 0);
         }
-        return input;
+        if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * 0.8;
+        this.lookAhead(input, mech);
+        break;
       }
-    }
-    if (!enemy) {
-      if (!this.roam || Math.hypot(this.roam.x - mech.x, this.roam.y - mech.y) < 80) this.roam = this.randomRoamPoint(world);
-      this.steer(input, mech.x, mech.y, this.roam.x, this.roam.y, dt, 0);
-      input.aimAngle = Math.atan2(input.moveY, input.moveX) || mech.aim;
-      input.aimDistance = 200;
-      input.jet = !!def.thrusters && mech.fuel > (def.thrusters.fuel * 0.7);
-      return input;
-    }
-    this.roam = null;
-    // A moment to react before opening fire on someone new.
-    if (enemy.id !== this.targetId) {
-      this.targetId = enemy.id;
-      this.sighting = this.opts.reaction;
-    }
-    this.sighting -= dt;
-
-    const dist = Math.hypot(enemy.x - mech.x, enemy.y - mech.y);
-    const flamer = def.primary.kind === 'flame';
-    const ideal = flamer ? def.primary.range * 0.6 : Math.min(def.primary.range * 0.55, 340);
-    // Close in, back off, or circle the target.
-    const toward = Math.atan2(enemy.y - mech.y, enemy.x - mech.x);
-    const radial = dist > ideal + 50 ? 1 : dist < ideal - 50 ? -0.8 : 0;
-    const side = 0.75 * this.strafe;
-    let mx = Math.cos(toward) * radial + Math.cos(toward + Math.PI / 2) * side;
-    let my = Math.sin(toward) * radial + Math.sin(toward + Math.PI / 2) * side;
-    ({ mx, my } = this.unstick(mech.x, mech.y, mx, my, dt));
-    input.moveX = mx;
-    input.moveY = my;
-
-    // Thrusters to close a long gap; jetpack when hurt or to hop around.
-    if (def.thrusters) input.jet = dist > ideal + 220 && mech.fuel > def.thrusters.fuel * 0.3;
-    if (def.jetpack) input.jet = mech.fuel > def.jetpack.fuel * 0.5 && (mech.hp < mech.maxHp * 0.5 || this.strafeTimer < 0.6);
-
-    const shotSpeed = def.primary.speed;
-    this.aimAt(input, mech.x, mech.y, enemy, shotSpeed, mech.altitude);
-    const blockedByRock = this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y);
-    if (!blockedByRock && this.sighting <= 0 && this.firing) {
-      input.fire = dist < def.primary.range * 0.85;
-      const sec = def.secondary;
-      if (sec) {
-        const close = sec.pellets > 1 ? dist < sec.range * 0.8 : dist < sec.range * 0.95;
-        const hasAmmo = !sec.ammo || mech.secondaryAmmo > 0;
-        input.fire2 = close && hasAmmo && this.rng.chance(0.5) && dist > (sec.splash > 0 ? sec.splash + def.radius : 0);
-      }
-    } else if (this.strafeTimer > 0.8) {
-      this.strafeTimer = 0.8; // reposition sooner
+      default:
+        break;
     }
     return input;
   }
 
-  // ───────────────────────────── helpers ─────────────────────────────
-
-  private nearestEnemy(world: World, me: Pilot, x: number, y: number, range: number, includeMechs: boolean): Enemy | null {
-    let best: Enemy | null = null;
-    let bestD = range;
-    for (const p of world.pilots) {
-      if (!p.alive || p.mechId !== null || p.team === me.team || p.spawnShield > 0 || world.isSafeInHangar(p)) continue;
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d < bestD) {
-        bestD = d;
-        best = { id: p.id, x: p.x, y: p.y, vx: 0, vy: 0, radius: p.radius, isMech: false };
-      }
+  /** Enemy in sight: hold a good range, circle, shoot, dodge. */
+  private fight(world: World, input: PlayerInput, mech: Mech, mover: Mover, enemy: Enemy, dist: number, dt: number): void {
+    const def = mech.def;
+    const ideal = Math.min(def.primary.range * 0.55, 340);
+    if (dist > ideal + 160) {
+      // Too far: take a proper route in (around trees and water).
+      this.go(world, input, mech.x, mech.y, enemy.x, enemy.y, mover, dt, ideal);
+    } else {
+      this.path = null;
+      const toward = Math.atan2(enemy.y - mech.y, enemy.x - mech.x);
+      const radial = dist > ideal + 50 ? 1 : dist < ideal - 50 ? -0.8 : 0;
+      const side = 0.75 * this.strafe;
+      let mx = Math.cos(toward) * radial + Math.cos(toward + Math.PI / 2) * side;
+      let my = Math.sin(toward) * radial + Math.sin(toward + Math.PI / 2) * side;
+      ({ mx, my } = this.unstick(mech.x, mech.y, mx, my, dt));
+      input.moveX = mx;
+      input.moveY = my;
     }
-    if (includeMechs) {
-      for (const m of world.mechs) {
-        if (!m.alive || m.pilotId === null) continue;
-        const team = world.mechTeam(m);
-        if (team === NO_TEAM || team === me.team) continue;
-        // Mechs are the bigger threat: prefer them a little.
-        const d = Math.hypot(m.x - x, m.y - y) * 0.85;
-        if (d < bestD) {
-          bestD = d;
-          best = { id: m.id, x: m.x, y: m.y, vx: m.vx, vy: m.vy, radius: m.def.radius, isMech: true };
-        }
-      }
+    // Thrusters to close a long gap; jetpack to hop around when hurt.
+    if (def.thrusters) input.jet = dist > ideal + 220 && mech.fuel > def.thrusters.fuel * 0.3;
+    if (def.jetpack) input.jet = mech.fuel > def.jetpack.fuel * 0.5 && (mech.hp < mech.maxHp * 0.5 || this.strafeTimer < 0.6);
+    // Under fire: jink the other way and burn fuel to get out of the line of fire.
+    if (this.opts.dodges && mech.lastHitAgo < 0.3) {
+      if (this.strafeTimer > 0.5) this.strafe = -this.strafe;
+      this.strafeTimer = Math.min(this.strafeTimer, 0.5);
+      if ((def.jetpack || def.thrusters) && mech.fuel > 0.4) input.jet = true;
     }
-    return best;
+    this.shoot(world, input, mech, enemy, dist);
   }
 
-  /** Aims with a little lead (where the target will be) and a human-like wobble. */
-  private aimAt(input: PlayerInput, x: number, y: number, e: Enemy, shotSpeed: number, _altitude: number): void {
-    const d = Math.hypot(e.x - x, e.y - y);
-    const t = this.opts.leads ? Math.min(1.2, d / Math.max(100, shotSpeed)) : 0;
-    const ax = e.x + e.vx * t;
-    const ay = e.y + e.vy * t;
-    input.aimAngle = Math.atan2(ay - y, ax - x) + this.wobble;
-    input.aimDistance = Math.hypot(ax - x, ay - y);
+  private shoot(world: World, input: PlayerInput, mech: Mech, enemy: Enemy, dist: number): void {
+    const def = mech.def;
+    if (enemy.id !== this.targetId) {
+      // A moment to react before opening fire on someone new.
+      this.targetId = enemy.id;
+      this.sighting = this.opts.reaction;
+    }
+    this.sighting -= this.dt;
+    this.aimAt(input, mech.x, mech.y, enemy, def.primary.speed);
+    if (this.sighting > 0 || !this.firing || this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y)) return;
+    input.fire = dist < def.primary.range * 0.85;
+    const sec = def.secondary;
+    if (sec) {
+      const close = sec.pellets > 1 ? dist < sec.range * 0.8 : dist < sec.range * 0.95;
+      const hasAmmo = !sec.ammo || mech.secondaryAmmo > 0;
+      input.fire2 = close && hasAmmo && this.rng.chance(this.opts.secondaryChance) && dist > (sec.splash > 0 ? sec.splash + def.radius : 0);
+    }
   }
 
-  private steer(input: PlayerInput, x: number, y: number, tx: number, ty: number, dt: number, stopAt: number): void {
+  /** Point the guns where it's walking. */
+  private lookAhead(input: PlayerInput, mech: Mech): void {
+    input.aimAngle = Math.hypot(input.moveX, input.moveY) > 0.1 ? Math.atan2(input.moveY, input.moveX) : mech.aim;
+    input.aimDistance = 200;
+  }
+
+  // ───────────────────────────── movement ─────────────────────────────
+
+  /**
+   * Walks toward (tx, ty) along a planned route. The route is re-planned now and then, when the
+   * goal moves, or when the bot gets stuck. Stops within stopAt px.
+   */
+  private go(world: World, input: PlayerInput, x: number, y: number, tx: number, ty: number, mover: Mover, dt: number, stopAt: number): void {
     const d = Math.hypot(tx - x, ty - y);
-    if (d <= stopAt) return;
-    let mx = (tx - x) / d;
-    let my = (ty - y) / d;
+    if (d <= stopAt) {
+      this.path = null;
+      return;
+    }
+    const goalMoved = Math.hypot(tx - this.pathGoal.x, ty - this.pathGoal.y) > Math.max(48, d * 0.15);
+    if (!this.path || this.pathMover !== mover || goalMoved || this.pathAge > 1.5) {
+      this.path = navGridFor(world.map).findPath(x, y, tx, ty, mover);
+      this.pathGoal = { x: tx, y: ty };
+      this.pathMover = mover;
+      this.pathAge = this.rng.float(0, 0.5); // stagger re-planning between bots
+    }
+    let wx = tx;
+    let wy = ty;
+    if (this.path && this.path.length > 0) {
+      const reach = Math.max(14, mover.radius * 0.8);
+      while (this.path.length > 1 && Math.hypot(this.path[0].x - x, this.path[0].y - y) < reach) this.path.shift();
+      wx = this.path[0].x;
+      wy = this.path[0].y;
+    }
+    const wd = Math.hypot(wx - x, wy - y);
+    if (wd < 1) return;
+    let mx = (wx - x) / wd;
+    let my = (wy - y) / wd;
     ({ mx, my } = this.unstick(x, y, mx, my, dt));
     input.moveX = mx;
     input.moveY = my;
   }
 
-  /** If the bot hasn't moved for a moment (stuck on rocks or trees), it sidesteps for a second. */
+  /** If the bot hasn't moved for a moment, it sidesteps for a second and plans a new route. */
   private unstick(x: number, y: number, mx: number, my: number, dt: number): { mx: number; my: number } {
     const wants = Math.hypot(mx, my) > 0.1;
     this.stuckCheck.timer -= dt;
@@ -282,7 +390,8 @@ export class BotBrain {
       const moved = Math.hypot(x - this.stuckCheck.x, y - this.stuckCheck.y);
       if (wants && moved < 10 && !this.detour) {
         const a = Math.atan2(my, mx) + (this.rng.chance(0.5) ? 1 : -1) * this.rng.float(1.2, 2);
-        this.detour = { angle: a, timer: this.rng.float(0.7, 1.4) };
+        this.detour = { angle: a, timer: this.rng.float(0.5, 1.1) };
+        this.path = null;
       }
       this.stuckCheck = { x, y, timer: 0.7 };
     }
@@ -295,8 +404,47 @@ export class BotBrain {
     return { mx, my };
   }
 
-  private nearestPod(world: World, x: number, y: number, range: number): { x: number; y: number } | undefined {
-    let best: { x: number; y: number } | undefined;
+  // ───────────────────────────── helpers ─────────────────────────────
+
+  private nearestEnemy(world: World, me: Pilot, x: number, y: number, range: number, includeMechs: boolean): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD = range;
+    for (const p of world.pilots) {
+      if (!p.alive || p.mechId !== null || p.team === me.team || p.spawnShield > 0 || world.isSafeInHangar(p)) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = { id: p.id, x: p.x, y: p.y, vx: 0, vy: 0, altitude: p.altitude, height: PILOT.height, isMech: false };
+      }
+    }
+    if (includeMechs) {
+      for (const m of world.mechs) {
+        if (!m.alive || m.pilotId === null) continue;
+        const team = world.mechTeam(m);
+        if (team === NO_TEAM || team === me.team) continue;
+        // Mechs are the bigger threat: prefer them a little.
+        const d = Math.hypot(m.x - x, m.y - y) * 0.85;
+        if (d < bestD) {
+          bestD = d;
+          best = { id: m.id, x: m.x, y: m.y, vx: m.vx, vy: m.vy, altitude: m.altitude, height: m.def.height, isMech: true };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Aims at the middle of the target's body, a little ahead if it's moving, with a human-like wobble. */
+  private aimAt(input: PlayerInput, x: number, y: number, e: Enemy, shotSpeed: number): void {
+    const d = Math.hypot(e.x - x, e.y - y);
+    const t = Math.min(1.2, d / Math.max(100, shotSpeed)) * this.opts.lead;
+    const ax = e.x + e.vx * t;
+    const ay = e.y + e.vy * t - e.altitude - e.height * 0.4;
+    input.aimAngle = Math.atan2(ay - y, ax - x) + this.wobble;
+    input.aimDistance = Math.hypot(ax - x, ay - y);
+  }
+
+  private nearestPod(world: World, x: number, y: number, range: number): Point | undefined {
+    let best: Point | undefined;
     let bestD = range;
     for (const p of world.pods) {
       if (!p.active) continue;
@@ -314,7 +462,7 @@ export class BotBrain {
     return !!hit && hit.prop.kind === PropKind.Rock;
   }
 
-  private randomRoamPoint(world: World): { x: number; y: number } {
+  private randomRoamPoint(world: World): Point {
     const w = mapPixelWidth(world.map);
     const h = mapPixelHeight(world.map);
     return { x: this.rng.float(w * 0.2, w * 0.8), y: this.rng.float(h * 0.2, h * 0.8) };

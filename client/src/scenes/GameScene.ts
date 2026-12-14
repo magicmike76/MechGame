@@ -3,6 +3,9 @@ import {
   BOARDING_SECONDS,
   PILOT_JETPACK,
   BotBrain,
+  BOT_DIFFICULTIES,
+  type BotDifficulty,
+  type BotState,
   type GameEvent,
   type GameMap,
   type Mech,
@@ -132,6 +135,7 @@ export class GameScene extends Phaser.Scene {
   private player!: Pilot;
   private bots: BotBrain[] = [];
   private botsEnabled = true;
+  private difficulty: BotDifficulty = 'easy';
   private controls!: KeyboardMouseInput;
   private fx!: Fx;
   private minimap!: Minimap;
@@ -184,18 +188,19 @@ export class GameScene extends Phaser.Scene {
     super('game');
   }
 
-  create(data: { seed?: number; bots?: boolean; environment?: Environment }): void {
+  create(data: { seed?: number; bots?: boolean; environment?: Environment; difficulty?: BotDifficulty }): void {
     const seed = data.seed ?? seedFromUrl() ?? randomSeed();
     const environment = data.environment ?? environmentFromUrl() ?? ENVIRONMENTS[seed % ENVIRONMENTS.length];
-    writeMapToUrl(seed, environment);
+    writeMapToUrl(seed, environment, this.difficulty);
     this.botsEnabled = data.bots ?? true;
+    this.difficulty = data.difficulty ?? difficultyFromUrl() ?? 'easy';
     this.map = generateMap(environment, seed);
     this.world = new World(this.map);
     this.player = this.world.addPilot(0, 'You');
     this.bots = [];
     for (let slot = 1; slot < this.map.spawns.length; slot++) {
       const bot = this.world.addPilot(slot, `${TEAM_NAMES[slot]} Bot`, { bot: true });
-      this.bots.push(new BotBrain(bot.id, seed * 31 + slot));
+      this.bots.push(new BotBrain(bot.id, seed * 31 + slot, this.difficulty));
     }
     for (let slot = 0; slot < this.map.spawns.length; slot++) this.world.addHangarRoster(slot);
     this.world.addTrainingTargets(0, 6);
@@ -335,13 +340,19 @@ export class GameScene extends Phaser.Scene {
         loading.classList.remove('hidden');
       }
       this.scene.pause();
-      setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled, environment }), 50);
+      setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled, environment, difficulty: this.difficulty }), 50);
       return;
     }
     if (actions.toggleHelp) this.showHelp = !this.showHelp;
     if (actions.toggleBots) {
       this.botsEnabled = !this.botsEnabled;
       this.showBanner(this.botsEnabled ? 'Enemy bots ON' : 'Enemy bots OFF (they stay where they are)', '#e8eedd');
+    }
+    if (actions.difficulty && actions.difficulty !== this.difficulty) {
+      this.difficulty = actions.difficulty;
+      for (const bot of this.bots) bot.setDifficulty(this.difficulty);
+      writeMapToUrl(this.map.seed, this.map.environment, this.difficulty);
+      this.showBanner(`Bots: ${DIFFICULTY_NAMES[this.difficulty]}`, '#e8eedd', 1500);
     }
     this.showScoreboard = actions.scoreboard;
     if (actions.zoom !== 0) this.zoomScale = Phaser.Math.Clamp(this.zoomScale * (actions.zoom > 0 ? 1.15 : 1 / 1.15), 0.5, 2);
@@ -1060,7 +1071,7 @@ export class GameScene extends Phaser.Scene {
     const mech = this.world.mechById(p.mechId);
     const stats = this.world.statsFor(p.id);
 
-    this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}${this.botsEnabled ? '' : '  ·  bots off'}`);
+    this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
     this.scoreText.setText(`Kills ${stats.kills}   ·   Mechs destroyed ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
 
     const g = this.hud;
@@ -1171,10 +1182,13 @@ export class GameScene extends Phaser.Scene {
         .map((pl) => ({ pl, s: this.world.statsFor(pl.id) }))
         .sort((a, b) => b.s.kills + b.s.mechsDestroyed - (a.s.kills + a.s.mechsDestroyed));
       const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
-      const lines = ['SCOREBOARD', '', `${pad('Pilot', 14)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}Damage`];
+      const lines = ['SCOREBOARD', '', `${pad('Pilot', 14)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 9)}Doing`];
       for (const { pl, s } of rows) {
-        lines.push(`${pad(pl.name, 14)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${Math.round(s.damageDealt)}`);
+        const brain = this.bots.find((b) => b.pilotId === pl.id);
+        const doing = brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
+        lines.push(`${pad(pl.name, 14)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 9)}${doing}`);
       }
+      lines.push('', `Bots: ${DIFFICULTY_NAMES[this.difficulty]}   (1 easy · 2 normal · 3 hard)`);
       this.scoreboardText.setText(lines.join('\n')).setVisible(true);
     } else this.scoreboardText.setVisible(false);
 
@@ -1193,6 +1207,7 @@ export class GameScene extends Phaser.Scene {
         'Space (on foot) pilot jetpack',
         'R R (double)    jump back to your hangar (on foot)',
         'B               enemy bots on / off',
+        '1 / 2 / 3       bots easy / normal / hard',
         'N               new map, random environment',
         'M               new map, next environment',
         'H               hide this help',
@@ -1230,15 +1245,34 @@ function seedFromUrl(): number | undefined {
   return Number.isFinite(n) ? Math.abs(Math.floor(n)) : undefined;
 }
 
+function difficultyFromUrl(): BotDifficulty | undefined {
+  const raw = new URLSearchParams(window.location.search).get('bots');
+  return BOT_DIFFICULTIES.find((d) => d === raw);
+}
+
+const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+const BOT_STATE_NAMES: Record<BotState, string> = {
+  getMech: 'getting a mech',
+  heal: 'grabbing a health pod',
+  goHome: 'heading home',
+  defend: 'guarding the hangar',
+  fight: 'fighting',
+  hunt: 'hunting',
+  retreat: 'retreating to heal',
+  repair: 'repairing',
+  roam: 'roaming',
+};
+
 function environmentFromUrl(): Environment | undefined {
   const raw = new URLSearchParams(window.location.search).get('env');
   return ENVIRONMENTS.find((e) => e === raw);
 }
 
 /** Puts the seed and environment in the address bar so a map can be shared or replayed. */
-function writeMapToUrl(seed: number, environment: Environment): void {
+function writeMapToUrl(seed: number, environment: Environment, difficulty: BotDifficulty): void {
   const url = new URL(window.location.href);
   url.searchParams.set('seed', String(seed));
   url.searchParams.set('env', environment);
+  url.searchParams.set('bots', difficulty);
   window.history.replaceState(null, '', url);
 }

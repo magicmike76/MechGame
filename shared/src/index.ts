@@ -11,3 +11,4 @@ export * from './mechs/defs.ts';
 export * from './sim/types.ts';
 export { NO_TEAM, SPAWN_SHIELD_SECONDS, World } from './sim/world.ts';
 export * from './ai/bot.ts';
+export * from './ai/nav.ts';
