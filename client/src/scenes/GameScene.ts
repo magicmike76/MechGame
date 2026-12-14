@@ -76,7 +76,7 @@ import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
 import { CREATURE_ART_RES, CREATURE_FRAMES, DEN_ART } from '../render/creatureArt.ts';
-import { STRUCT_ART_RES } from '../render/structureArt.ts';
+import { HANGAR_ART, STRUCT_ART_RES } from '../render/structureArt.ts';
 import { type Column, Panel, type Section, type TableRow } from '../render/panel.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
@@ -816,7 +816,7 @@ export class GameScene extends Phaser.Scene {
         this.coreHitAt.set(event.team, now);
         if (event.team === this.player.team && now - this.lastCoreWarning > 10000) {
           this.lastCoreWarning = now;
-          this.showBanner('YOUR CORE IS UNDER ATTACK!', '#ff6b5e', 2200);
+          this.showBanner('YOUR HANGAR IS UNDER ATTACK!', '#ff6b5e', 2200);
         }
         break;
       }
@@ -854,14 +854,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onStructureDestroyed(event: Extract<GameEvent, { type: 'structureDestroyed' }>): void {
-    const name = event.kind === 'core' ? 'core' : STRUCTURES[event.kind].name.toLowerCase();
+    const name = event.kind === 'core' ? 'hangar' : STRUCTURES[event.kind].name.toLowerCase();
     const ours = event.team === this.player.team;
     const whose = ours ? 'your' : `the ${TEAM_NAMES[event.team]}`;
     const killer = event.killerId === this.player.id ? 'You' : event.killerId !== null ? this.pilotName(event.killerId) : null;
     this.pushFeed(killer ? `${killer} destroyed ${whose} ${name}` : `${capitalize(whose)} ${name} was destroyed`, ours || event.killerId === this.player.id);
     if (event.kind === 'core') {
       this.cameras.main.shake(600, 0.02);
-      for (let i = 0; i < 5; i++) this.time.delayedCall(i * 140, () => this.fx.explosion(event.x + (Math.random() - 0.5) * 50, event.y - Math.random() * 40, 40));
+      for (let i = 0; i < 9; i++) this.time.delayedCall(i * 120, () => this.fx.explosion(event.x + (Math.random() - 0.5) * HANGAR_ART.width, event.y - Math.random() * 40, 40));
     } else if (event.killerId === this.player.id) this.showBanner(`You destroyed ${whose} ${name}!`, '#ffd166', 1600);
     else if (ours) this.showBanner(`Your ${name} was destroyed!`, '#ff9a7a', 1600);
   }
@@ -986,7 +986,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (event.phase === 'playing') {
-      const start = this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : this.settings.mode === 'base' ? 'Destroy the enemy core!\nBuild defences at the pads around yours' : 'FIGHT!';
+      const start = this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : this.settings.mode === 'base' ? 'Destroy the enemy hangar!\nBuild defences at the pads around yours' : 'FIGHT!';
       this.showBanner(start, '#f5c542', this.settings.mode === 'base' ? 3500 : 1500);
     }
     else if (event.phase === 'suddenDeath') this.showBanner("SUDDEN DEATH\nTied at the buzzer: the next point wins", '#ff6b5e', 4000);
@@ -1051,16 +1051,17 @@ export class GameScene extends Phaser.Scene {
       const color = hexToNumber(teamColor(team));
       const cx = tileCenter(s.tx, ts);
       const cy = tileCenter(s.ty, ts);
+      const front = -this.world.padBack(slot); // +1: the open half of the pad is below the bays
       const g = this.add.graphics().setDepth(DEPTH_GROUND_MARKINGS);
       g.lineStyle(2, color, 0.85).strokeRect(cx - 9.5 * ts, cy - 6.5 * ts, 19 * ts, 13 * ts);
       const spacing = (19 * ts) / MECH_ORDER.length;
       MECH_ORDER.forEach((_, bay) => {
         const p = this.world.bayPosition(slot, bay);
-        g.lineStyle(1, 0xe8e2c8, 0.5).strokeRect(p.x - spacing / 2 + 3, p.y - 26, spacing - 6, 44);
-        g.fillStyle(0xe8c547, 0.6).fillRect(p.x - spacing / 2 + 3, p.y + 16, spacing - 6, 2);
+        g.lineStyle(1, 0xe8e2c8, 0.5).strokeRect(p.x - spacing / 2 + 3, front > 0 ? p.y - 26 : p.y - 18, spacing - 6, 44);
+        g.fillStyle(0xe8c547, 0.6).fillRect(p.x - spacing / 2 + 3, front > 0 ? p.y + 16 : p.y - 18, spacing - 6, 2);
       });
       const label = this.add
-        .text(cx, cy + 5.2 * ts, `HANGAR ${slot + 1}${slot === 0 ? ' (YOURS)' : team === this.teams[0] ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
+        .text(cx, cy + front * 5.2 * ts, `HANGAR ${slot + 1}${slot === 0 ? ' (YOURS)' : team === this.teams[0] ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
         .setOrigin(0.5)
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
@@ -1068,9 +1069,10 @@ export class GameScene extends Phaser.Scene {
     });
     for (const mech of this.world.mechs) {
       const p = this.world.bayPosition(mech.homeSlot, mech.bay);
+      const front = -this.world.padBack(mech.homeSlot);
       const label = this.add
-        .text(p.x, p.y + 24, mech.def.name.toUpperCase(), { fontFamily: FONT, fontSize: '6px', color: '#efe9d2', fontStyle: 'bold', align: 'center' })
-        .setOrigin(0.5, 0)
+        .text(p.x, p.y + front * 24, mech.def.name.toUpperCase(), { fontFamily: FONT, fontSize: '6px', color: '#efe9d2', fontStyle: 'bold', align: 'center' })
+        .setOrigin(0.5, front > 0 ? 0 : 1)
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
       this.bays.push({ label, mech });
@@ -1528,7 +1530,7 @@ export class GameScene extends Phaser.Scene {
         view = this.buildStructureView(st);
         this.structureViews.set(st.id, view);
       }
-      if (st.kind === 'core' && !st.alive && view.parts[0].texture.key !== 'core_ruin') view.parts[0].setTexture('core_ruin');
+      if (st.kind === 'core' && !st.alive && view.parts[0].texture.key !== 'hangar_ruin') view.parts[0].setTexture('hangar_ruin');
       if (!st.alive) continue;
       const flash = st.lastHitAgo < 0.07;
       for (const part of view.parts) {
@@ -1552,8 +1554,8 @@ export class GameScene extends Phaser.Scene {
       }
       // Health bar when damaged (the core's is on the HUD as well).
       if (st.maxHp > 0 && (st.hp < st.maxHp || st.kind === 'core')) {
-        const w = st.kind === 'core' ? 46 : st.kind === 'wall' ? 30 : 20;
-        const top = st.y - st.height - (st.kind === 'core' ? 14 : 8);
+        const w = st.kind === 'core' ? 120 : st.kind === 'wall' ? 30 : 20;
+        const top = st.y - st.height - (st.kind === 'core' ? 22 : 8);
         g.fillStyle(0x000000, 0.6).fillRect(st.x - w / 2 - 1, top, w + 2, 4);
         g.fillStyle(hexToNumber(teamColor(st.team)), 1).fillRect(st.x - w / 2, top + 1, (w * st.hp) / st.maxHp, 2);
         if (st.shieldMax > 0) {
@@ -1565,7 +1567,7 @@ export class GameScene extends Phaser.Scene {
       if (st.kind === 'core' && st.shield > 1) {
         const hit = now - (this.coreHitAt.get(st.team) ?? -1e9) < 150;
         g.lineStyle(hit ? 2 : 1, 0x9ad1ff, (hit ? 0.8 : 0.25) * (0.5 + (0.5 * st.shield) / st.shieldMax));
-        g.strokeEllipse(st.x, st.y - 22, 70, 72);
+        g.strokeEllipse(st.x, st.y - 22, HANGAR_ART.width + 40, 110);
       }
       // Tar slows enemies; EMP plates glow while charged.
       if (st.kind === 'tarPit') g.lineStyle(1, 0x000000, 0.25).strokeEllipse(st.x, st.y, TAR_PIT.radius[st.level - 1] * 2, TAR_PIT.radius[st.level - 1] * 1.1);
@@ -1613,9 +1615,13 @@ export class GameScene extends Phaser.Scene {
     const parts: Phaser.GameObjects.Image[] = [];
     let head: Phaser.GameObjects.Image | null = null;
     switch (st.kind) {
-      case 'core':
-        parts.push(upright(st.alive ? `core${team}` : 'core_ruin', st.x, st.y));
+      case 'core': {
+        // The hangar building: its ground line is its front edge. Doors face the camera when the pad is below it.
+        const doors = st.y < this.world.spawnPoint(this.world.baseOf(st.team)!.slot).y;
+        const key = st.alive ? `hangar${team}_${doors ? 'front' : 'back'}` : 'hangar_ruin';
+        parts.push(upright(key, st.x, st.y + HANGAR_ART.depth / 2));
         break;
+      }
       case 'wall':
         for (const b of st.blocks) parts.push(upright(`wall${team}_${st.level}`, b.x, b.y));
         break;
@@ -1830,7 +1836,7 @@ export class GameScene extends Phaser.Scene {
       const theirBase = this.world.bases.find((b) => b.team !== p.team);
       const theirs = theirBase ? this.world.coreOf(theirBase.team) : undefined;
       const label = (c: Structure | undefined, who: string) => (c ? `${who} ${Math.ceil(c.hp)}${c.shield > 1 ? ` +${Math.ceil(c.shield)}` : ''}` : '');
-      this.scoreText.setText(`${label(own, 'YOUR CORE')}${' '.repeat(18)}${label(theirs, 'ENEMY CORE')}`);
+      this.scoreText.setText(`${label(own, 'YOUR HANGAR')}${' '.repeat(18)}${label(theirs, 'ENEMY HANGAR')}`);
     } else if (this.settings.mode === 'ctf') {
       const standings = [...match.standings()].sort((a, b) => a.team - b.team);
       const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
@@ -2113,7 +2119,7 @@ export class GameScene extends Phaser.Scene {
     const cost = (n: number) => `◆ ${n}`;
     if (at.terminal) {
       const core = this.world.structureById(at.base.coreId)!;
-      out.push({ type: 'title', text: `CORE TERMINAL   ·   ◆ ${credits} credits`, size: 15 });
+      out.push({ type: 'title', text: `HANGAR TERMINAL   ·   ◆ ${credits} credits`, size: 15 });
       const rows: TableRow[] = CORE_MENU.map((up, i) => {
         const level = up === 'armor' ? core.armor : core.shieldLevel;
         const maxed = level >= STRUCTURE_MAX_LEVEL;
@@ -2220,7 +2226,7 @@ export class GameScene extends Phaser.Scene {
       ...(teamGame ? [] : [{ label: '#', align: 'center' as const, color: '#f5c542', bold: true }]),
       { label: 'Pilot' },
       { label: 'Lvl', align: 'center' },
-      { label: ctf ? 'Caps' : base ? 'Core dmg' : 'Score', align: 'right', bold: true },
+      { label: ctf ? 'Caps' : base ? 'Hangar dmg' : 'Score', align: 'right', bold: true },
       ...(ctf ? [{ label: 'Returns', align: 'right' as const }] : []),
       ...(base ? [{ label: 'Built', align: 'right' as const }] : []),
       { label: 'Kills', align: 'right' },
@@ -2233,7 +2239,7 @@ export class GameScene extends Phaser.Scene {
     for (const t of standings) {
       const place = this.match.placeOf(t.team);
       const core = base ? this.world.coreOf(t.team) : undefined;
-      const bandScore = core ? `·   core ${core.alive ? `${Math.round((core.hp / core.maxHp) * 100)}%` : 'DESTROYED'}` : `·   ${t.score}`;
+      const bandScore = core ? `·   hangar ${core.alive ? `${Math.round((core.hp / core.maxHp) * 100)}%` : 'DESTROYED'}` : `·   ${t.score}`;
       if (teamGame) rows.push({ band: true, cells: [ordinal(place), `${this.teamLabel(t.team).toUpperCase()}`, bandScore], color: teamColor(t.team) });
       for (const id of t.pilots) {
         const pl = this.world.pilotById(id)!;
@@ -2279,7 +2285,7 @@ export class GameScene extends Phaser.Scene {
       row('Right click', 'Mech secondary weapon'),
       row('G', 'Throw a sticky bomb (if you have one)'),
       row('1 / 2 / 3', 'Choose a perk when you level up'),
-      ...(this.settings.mode === 'base' ? [row('1 – 8', 'At a build spot or your core terminal: build, upgrade, sell')] : []),
+      ...(this.settings.mode === 'base' ? [row('1 – 8', 'At a build spot or your hangar terminal: build, upgrade, sell')] : []),
       group('MECHS'),
       row('E', 'Climb into / out of a mech'),
       row('Space (hold)', 'Jetpack (Scout, Striker), thrusters (others)'),
@@ -2293,10 +2299,10 @@ export class GameScene extends Phaser.Scene {
     const rules =
       this.settings.mode === 'base'
         ? [
-            'Base Defense: destroy the enemy core to win. Earn credits',
+            'Base Defense: destroy the enemy hangar to win. Earn credits',
             'over time and for kills; spend them at the pads around',
-            'your core (turrets, traps, walls) and at its terminal.',
-            `From ${SIEGE.after / 60} minutes on, cores take more and more damage.`,
+            'your hangar (turrets, traps, walls) and at its terminal.',
+            `From ${SIEGE.after / 60} minutes on, hangars take more and more damage.`,
           ]
         : this.settings.mode === 'ctf'
         ? [
@@ -2344,7 +2350,7 @@ export class GameScene extends Phaser.Scene {
         : m.endReason === 'captures'
           ? `first to ${m.captureLimit} captures`
           : m.endReason === 'core'
-            ? 'core destroyed'
+            ? 'hangar destroyed'
           : m.endReason === 'time'
             ? "time's up"
             : 'match ended early';
@@ -2453,7 +2459,7 @@ const BOT_STATE_NAMES: Record<BotState, string> = {
   defendFlag: 'guarding the flag',
   build: 'building',
   attackBase: 'attacking their base',
-  defendBase: 'guarding our core',
+  defendBase: 'guarding our hangar',
 };
 
 function environmentFromUrl(): Environment | undefined {

@@ -291,6 +291,8 @@ export interface BuildSpot {
   team: number;
   x: number;
   y: number;
+  /** Outward from the hangar pad: turrets start looking this way and walls run across it. */
+  facing: number;
   structureId: number | null;
 }
 

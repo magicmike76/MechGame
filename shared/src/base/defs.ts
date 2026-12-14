@@ -59,12 +59,12 @@ export interface StructureDef {
 export const STRUCTURES: Record<StructureKind, StructureDef> = {
   core: {
     kind: 'core',
-    name: 'Base core',
+    name: 'Hangar',
     blurb: 'Destroy theirs to win. Protect yours.',
     cost: 0,
     upgrade: [0, 0],
     hp: [5000, 5000, 5000],
-    radius: 24,
+    radius: 20,
     solid: true,
     perLevel: 0,
   },
@@ -198,8 +198,8 @@ export const EMP_PLATE = { radius: 30, seconds: [2.5, 3.25, 4], rearm: [12, 10, 
 export const WALL = { blocks: 3, gap: 20 };
 
 export const CORE_UPGRADES: Record<CoreUpgrade, { name: string; blurb: string; cost: [number, number, number] }> = {
-  armor: { name: 'Core armour', blurb: 'The core takes 10% less damage per level', cost: [200, 300, 400] },
-  shield: { name: 'Core shield', blurb: 'A shield that soaks up damage and recharges', cost: [250, 350, 450] },
+  armor: { name: 'Hangar armour', blurb: 'The hangar takes 10% less damage per level', cost: [200, 300, 400] },
+  shield: { name: 'Hangar shield', blurb: 'A shield that soaks up damage and recharges', cost: [250, 350, 450] },
 };
 export const CORE_ARMOR_PER_LEVEL = 0.1;
 export const CORE_SHIELD = { capacity: [0, 400, 800, 1200], regen: 20, calmSeconds: 6 };
@@ -219,16 +219,35 @@ export const CREDITS = {
 };
 
 export const BASE_LAYOUT = {
-  /** The core stands this many tiles from the hangar, toward the middle of the map. */
-  coreTiles: 22,
-  /** Build spots in a ring around the core, this far out (px), and how many. */
-  ring: 120,
-  spots: 8,
-  /** Stand this close to a spot (or the core terminal) to use it. */
+  /** The hangar building (the "core") is a row of this many blocks, this far apart, along the back edge of the pad. */
+  hangarBlocks: 13,
+  hangarGap: 20,
+  /** Build spots around the hangar pad, this far outside its edge (px). */
+  spotMargin: 36,
+  /** Stand this close to a spot (or the hangar terminal) to use it. */
   reach: 26,
-  /** The core terminal stands this far from the core, toward the hangar. */
-  terminal: 44,
+  /** The hangar terminal, on the open half of the pad: this far to the side of its centre and toward the front (px). */
+  terminalSide: 100,
+  terminalFront: 45,
 };
+
+/**
+ * Build spots around a hangar pad, in pad units: u across (+1 = the side toward the middle of the map,
+ * at the pad's edge plus the margin), v front to back (+1 = the front, away from the hangar building).
+ * In the order bots fill them (with BOT_BUILD_PLAN), front first.
+ */
+export const BUILD_SPOTS: readonly { u: number; v: number }[] = [
+  { u: 1, v: 1 },
+  { u: -1, v: 1 },
+  { u: 0.33, v: 1 },
+  { u: -0.33, v: 1 },
+  { u: 1, v: 0 },
+  { u: -1, v: 0 },
+  { u: 1, v: -1.15 },
+  { u: -1, v: -1.15 },
+  { u: 0.4, v: -1.3 },
+  { u: -0.4, v: -1.3 },
+];
 
 /** Turrets shoot at things on the ground up to this height; flak shoots at anything higher. */
 export const AIR_ALTITUDE = 10;

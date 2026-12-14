@@ -11,6 +11,7 @@ import {
   CORE_UPGRADES,
   CREDITS,
   EMP_PLATE,
+  BUILD_SPOTS,
   STRUCTURE_MAX_LEVEL,
   MINE_FIELD,
   RAIDS,
@@ -119,6 +120,8 @@ export class World {
   private readonly rng: Rng;
   /** Remaining health of damaged trees (undamaged trees aren't listed). */
   private readonly propHp = new Map<number, number>();
+  /** Which edge of each hangar pad is its back (+1 = the bottom edge), by slot. Base Defense turns some around. */
+  private readonly padBacks = new Map<number, number>();
   /** Seconds until a destroyed mech returns to its hangar bay, keyed by mech id. */
   private readonly cooldowns = new Map<number, number>();
   /** Planned routes of creatures, keyed by creature id. */
@@ -132,7 +135,7 @@ export class World {
   // ───────────────────────────── setup ─────────────────────────────
 
   addPilot(slot: number, name: string, opts: { team?: number; bot?: boolean } = {}): Pilot {
-    const spawn = this.spawnPoint(slot);
+    const spawn = this.homePoint(slot);
     const pilot: Pilot = {
       id: this.nextId++,
       slot,
@@ -140,7 +143,7 @@ export class World {
       name,
       bot: opts.bot ?? false,
       x: spawn.x,
-      y: spawn.y + 30,
+      y: spawn.y,
       angle: 0,
       radius: PILOT.radius,
       hp: PILOT.maxHp,
@@ -220,12 +223,23 @@ export class World {
     return mech;
   }
 
-  /** Where a bay is: five bays in a row across the top half of the hangar pad. */
+  /** Where a bay is: five bays in a row across the back half of the hangar pad. */
   bayPosition(slot: number, bay: number): { x: number; y: number } {
     const spawn = this.spawnPoint(slot);
     const ts = this.map.tileSize;
     const spacing = ((HANGAR_PAD.halfWidth * 2 + 1) * ts) / MECH_ORDER.length;
-    return { x: spawn.x + (bay - (MECH_ORDER.length - 1) / 2) * spacing, y: spawn.y - 2.5 * ts };
+    return { x: spawn.x + (bay - (MECH_ORDER.length - 1) / 2) * spacing, y: spawn.y + this.padBack(slot) * 2.5 * ts };
+  }
+
+  /** Which edge of a hangar pad is its back, where the bays are: -1 the top edge (usual), +1 the bottom. */
+  padBack(slot: number): number {
+    return this.padBacks.get(slot) ?? -1;
+  }
+
+  /** Where a pilot appears on its hangar pad: in front of the bays. */
+  homePoint(slot: number): { x: number; y: number } {
+    const spawn = this.spawnPoint(slot);
+    return { x: spawn.x, y: spawn.y - this.padBack(slot) * 30 };
   }
 
   /** Places practice targets in a ring around a hangar. */
@@ -449,8 +463,8 @@ export class World {
     if (!pilot.alive) {
       pilot.respawnTimer -= dt;
       if (pilot.respawnTimer <= 0) {
-        const spawn = this.spawnPoint(pilot.slot);
-        Object.assign(pilot, { x: spawn.x, y: spawn.y + 30, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, altitude: 0, fuel: PILOT_JETPACK.fuel, jetting: false });
+        const spawn = this.homePoint(pilot.slot);
+        Object.assign(pilot, { x: spawn.x, y: spawn.y, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, altitude: 0, fuel: PILOT_JETPACK.fuel, jetting: false });
         this.events.push({ type: 'respawn', targetId: pilot.id });
       }
       return;
@@ -787,9 +801,9 @@ export class World {
   private updateRecall(pilot: Pilot, input: PlayerInput | undefined): void {
     if (!input?.home || this.onHangarPad(pilot.slot, pilot.x, pilot.y)) return;
     const from = { x: pilot.x, y: pilot.y };
-    const spawn = this.spawnPoint(pilot.slot);
+    const spawn = this.homePoint(pilot.slot);
     pilot.x = spawn.x;
-    pilot.y = spawn.y + 30;
+    pilot.y = spawn.y;
     pilot.altitude = 0;
     this.events.push({ type: 'recalled', pilotId: pilot.id, fromX: from.x, fromY: from.y });
   }
@@ -1240,6 +1254,8 @@ export class World {
         }
         for (const m of this.mechs) {
           if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
+          // In Base Defense shots fly past the empty mechs parked in front of a hangar (they can't be hurt anyway).
+          if (this.bases.length > 0 && this.isParkedInHangar(m)) continue;
           const t = columnHit(x0, y0, x1, y1, m.x, m.y - m.altitude, m.def.radius, m.def.height);
           if (t >= 0 && t < hitT) {
             hitT = t;
@@ -1533,7 +1549,7 @@ export class World {
         return Math.hypot(sp.x - x, sp.y - y) < WILDLIFE.hangarClearance;
       })) continue;
       if (this.flags.some((f) => Math.hypot(f.homeX - x, f.homeY - y) < WILDLIFE.flagClearance)) continue;
-      if (this.structures.some((s) => s.kind === 'core' && Math.hypot(s.x - x, s.y - y) < WILDLIFE.flagClearance + BASE_LAYOUT.ring)) continue;
+      if (this.structures.some((s) => s.kind === 'core' && Math.hypot(s.x - x, s.y - y) < WILDLIFE.flagClearance + 250)) continue;
       if (this.dens.some((d) => Math.hypot(d.x - x, d.y - y) < WILDLIFE.denSpacing)) continue;
       return { x, y };
     }
@@ -1557,10 +1573,11 @@ export class World {
     c.y = den.y;
   }
 
-  /** True when (x, y) is on (or within margin of) any hangar pad: creatures never go there. */
-  nearAnyPad(x: number, y: number, margin = 0): boolean {
+  /** True when (x, y) is on (or within margin of) any hangar pad (except those of team `letIn`): creatures never go there. */
+  nearAnyPad(x: number, y: number, margin = 0, letIn = NO_TEAM): boolean {
     const ts = this.map.tileSize;
     return this.map.spawns.some((_, slot) => {
+      if (letIn !== NO_TEAM && this.pilots.some((p) => p.slot === slot && p.team === letIn)) return false;
       const sp = this.spawnPoint(slot);
       return Math.abs(x - sp.x) <= (HANGAR_PAD.halfWidth + 0.5) * ts + margin && Math.abs(y - sp.y) <= (HANGAR_PAD.halfHeight + 0.5) * ts + margin;
     });
@@ -1773,12 +1790,14 @@ export class World {
     const dx = ((wx - c.x) / wd) * step;
     const dy = ((wy - c.y) / wd) * step;
     let p = moveCircle(this.map, c.x, c.y, c.radius, dx, dy);
-    if (this.nearAnyPad(p.x, p.y, c.radius)) {
+    // Raiders storm the hangar they're raiding.
+    const letIn = c.state === 'raid' ? c.raidTeam : NO_TEAM;
+    if (this.nearAnyPad(p.x, p.y, c.radius, letIn)) {
       // Slide along the edge of the pad instead of stepping on it.
       const sx = moveCircle(this.map, c.x, c.y, c.radius, dx, 0);
       const sy = moveCircle(this.map, c.x, c.y, c.radius, 0, dy);
-      if (!this.nearAnyPad(sx.x, sx.y, c.radius)) p = sx;
-      else if (!this.nearAnyPad(sy.x, sy.y, c.radius)) p = sy;
+      if (!this.nearAnyPad(sx.x, sx.y, c.radius, letIn)) p = sx;
+      else if (!this.nearAnyPad(sy.x, sy.y, c.radius, letIn)) p = sy;
       else return;
     }
     // Mechs and structures are solid.
@@ -1835,10 +1854,11 @@ export class World {
   // ───────────────────────────── base defense ─────────────────────────────
 
   /**
-   * Base Defense: a base core for each team, in front of its hangar (toward the middle of the
-   * map), with a ring of build spots around it and the core terminal between it and the hangar.
-   * The area is cleared of trees and rocks and dried out. Every pilot gets starting credits.
-   * Call before the map is drawn (it changes the ground and removes props).
+   * Base Defense: each team's first hangar becomes its base. A hangar building (the "core" to
+   * destroy) stands along the back edge of the pad, the edge away from the middle of the map, with
+   * the mech bays in front of it; build spots ring the pad and the hangar terminal stands on its
+   * open half. The area around it is cleared of trees and rocks and dried out. Every pilot gets
+   * starting credits. Call after the hangar rosters and before the map is drawn.
    */
   addBases(bases: readonly { team: number; slot: number }[]): void {
     const cx = mapPixelWidth(this.map) / 2;
@@ -1846,28 +1866,35 @@ export class World {
     const ts = this.map.tileSize;
     const W = mapPixelWidth(this.map);
     const H = mapPixelHeight(this.map);
+    const hx = (HANGAR_PAD.halfWidth + 0.5) * ts;
+    const hy = (HANGAR_PAD.halfHeight + 0.5) * ts;
     for (const { team, slot } of bases) {
       const s = this.spawnPoint(slot);
-      const a = Math.atan2(cy - s.y, cx - s.x);
-      const x = Math.max(BASE_LAYOUT.ring + 40, Math.min(W - BASE_LAYOUT.ring - 40, s.x + Math.cos(a) * BASE_LAYOUT.coreTiles * ts));
-      const y = Math.max(BASE_LAYOUT.ring + 40, Math.min(H - BASE_LAYOUT.ring - 40, s.y + Math.sin(a) * BASE_LAYOUT.coreTiles * ts));
-      this.clearBaseArea(x, y, BASE_LAYOUT.ring + 50);
-      const core = this.makeStructure('core', team, null, null, x, y, a);
-      const toHangar = Math.atan2(s.y - y, s.x - x);
+      const side = cx >= s.x ? 1 : -1; // toward the middle, across
+      const back = cy >= s.y ? -1 : 1; // away from the middle
+      this.padBacks.set(slot, back);
+      // Move what's already on the pad to the turned-around layout.
+      for (const m of this.mechs) if (m.homeSlot === slot && m.pilotId === null) Object.assign(m, this.bayPosition(slot, m.bay));
+      for (const p of this.pilots) if (p.slot === slot && p.mechId === null) Object.assign(p, this.homePoint(slot));
+      this.clearBaseArea(s.x, s.y, Math.hypot(hx, hy) + BASE_LAYOUT.spotMargin + 50);
+      const core = this.makeStructure('core', team, null, null, s.x, s.y + back * hy, back > 0 ? Math.PI / 2 : -Math.PI / 2);
       const base: Base = {
         team,
         slot,
         coreId: core.id,
-        terminalX: x + Math.cos(toHangar) * BASE_LAYOUT.terminal,
-        terminalY: y + Math.sin(toHangar) * BASE_LAYOUT.terminal,
+        terminalX: s.x - side * BASE_LAYOUT.terminalSide,
+        terminalY: s.y - back * BASE_LAYOUT.terminalFront,
         spots: [],
       };
-      for (let i = 0; i < BASE_LAYOUT.spots; i++) {
-        const sa = toHangar + Math.PI / BASE_LAYOUT.spots + (i / BASE_LAYOUT.spots) * Math.PI * 2;
-        const sx = x + Math.cos(sa) * BASE_LAYOUT.ring;
-        const sy = y + Math.sin(sa) * BASE_LAYOUT.ring;
+      const m = BASE_LAYOUT.spotMargin;
+      for (const { u, v } of BUILD_SPOTS) {
+        const sx = s.x + u * side * (hx + m);
+        const sy = s.y - v * back * (hy + m);
         if (sx < 30 || sy < 30 || sx > W - 30 || sy > H - 30 || this.nearAnyPad(sx, sy, 24)) continue;
-        base.spots.push({ id: this.nextId++, team, x: sx, y: sy, structureId: null });
+        // Outward from the pad: straight out along the sides, diagonally at the corners.
+        const ox = Math.abs(u) >= 0.99 ? u * side : 0;
+        const oy = Math.abs(v) >= 0.99 ? -Math.sign(v) * back : 0;
+        base.spots.push({ id: this.nextId++, team, x: sx, y: sy, facing: Math.atan2(oy, ox), structureId: null });
       }
       this.bases.push(base);
     }
@@ -1901,11 +1928,12 @@ export class World {
   private makeStructure(kind: StructureKind, team: number, ownerId: number | null, spotId: number | null, x: number, y: number, facing: number): Structure {
     const def = STRUCTURES[kind];
     const blocks: { x: number; y: number }[] = [];
-    if (kind === 'wall') {
-      // Across the line from the core: tangent to the ring of spots.
+    // Walls and the hangar building are rows of blocks, across the way they face.
+    const row = kind === 'wall' ? { n: WALL.blocks, gap: WALL.gap } : kind === 'core' ? { n: BASE_LAYOUT.hangarBlocks, gap: BASE_LAYOUT.hangarGap } : null;
+    if (row) {
       const t = facing + Math.PI / 2;
-      for (let i = 0; i < WALL.blocks; i++) {
-        const o = (i - (WALL.blocks - 1) / 2) * WALL.gap;
+      for (let i = 0; i < row.n; i++) {
+        const o = (i - (row.n - 1) / 2) * row.gap;
         blocks.push({ x: x + Math.cos(t) * o, y: y + Math.sin(t) * o });
       }
     } else blocks.push({ x, y });
@@ -2018,8 +2046,7 @@ export class World {
       const kind = BUILD_MENU[key - 1];
       if (!kind) return;
       if (!pay(STRUCTURES[kind].cost)) return;
-      const facing = Math.atan2(spot.y - core.y, spot.x - core.x);
-      const st = this.makeStructure(kind, pilot.team, pilot.id, spot.id, spot.x, spot.y, facing);
+      const st = this.makeStructure(kind, pilot.team, pilot.id, spot.id, spot.x, spot.y, spot.facing);
       spot.structureId = st.id;
       this.statsFor(pilot.id).built++;
       if (kind === 'mines') this.layMines(st, MINE_FIELD.mines[0]);
@@ -2383,8 +2410,14 @@ export class World {
     }
     // Otherwise whatever structure of theirs is closest (walls in the way included), or the core.
     if (!prey) {
-      let best = Math.hypot(core.x - c.x, core.y - c.y) - core.radius;
-      prey = { x: core.x, y: core.y, radius: core.radius, entity: core };
+      let best = Infinity;
+      for (const k of core.blocks) {
+        const d = Math.hypot(k.x - c.x, k.y - c.y) - core.radius;
+        if (d < best) {
+          best = d;
+          prey = { x: k.x, y: k.y, radius: core.radius, entity: core };
+        }
+      }
       for (const st of this.structures) {
         if (!st.alive || st.maxHp <= 0 || st.team !== c.raidTeam) continue;
         for (const k of st.blocks) {

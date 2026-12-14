@@ -36,7 +36,7 @@ Then open http://localhost:5173 in your browser.
 | M | New map, next environment, jungle → desert → swamp (Practice only) |
 | G | Throw a sticky bomb (on foot, if you have one) |
 | 1 / 2 / 3 | Choose a perk when you level up |
-| 1 – 8 | Base Defense: build, upgrade (1) or sell (2) at one of your build pads; core upgrades at your core terminal |
+| 1 – 8 | Base Defense: build, upgrade (1) or sell (2) at one of your build pads; hangar upgrades at your hangar terminal |
 | H | Show/hide help |
 
 The game opens on the **lobby**: pick Deathmatch, Capture the Flag, Base Defense or Practice, the environment (or random), the time limit, the teams (free-for-all, 2v2, 1v3, 3v1, 2v1v1) how good the bots are and how much wildlife there is, then press **Start** (arrow keys + Enter, or the mouse). After a 3-2-1 countdown the clock starts: destroy a mech with a pilot inside for **100 points**, take down a pilot for **25**. Highest team score when time runs out wins; a tie goes to sudden death. On the results screen, Enter plays again on a new map and L goes back to the lobby.
@@ -45,7 +45,7 @@ The game opens on the **lobby**: pick Deathmatch, Capture the Flag, Base Defense
 
 **Capture the Flag:** each team has a flag on a stand in front of its hangar. Drive a mech onto the enemy flag to grab it (pilots on foot can't carry it), then bring it to your own stand while your flag is at home to score. The carrier is slowed and can't use the jetpack; if the carrier's mech is destroyed or they climb out, the flag drops. Touch your own dropped flag to send it home (it also goes home by itself after 30 s). First team to 3 captures (or 1 or 5, set in the lobby) wins.
 
-**Base Defense:** each team has a base core in front of its hangar; destroy the enemy core to win (there's no clock). You earn credits over time and for kills, damage to the enemy core and pickups. Stand on one of the pads around your core (on foot or in a mech) and press 1–8 to build a machine-gun, rocket or flak turret, a tesla coil, a mine field, a tar pit, an EMP plate or a wall; on a built pad, 1 upgrades it (up to level 3) and 2 sells it. The terminal next to the core sells core armour (1) and a recharging shield (2). From 6 minutes on, cores take more and more damage, so a match always ends. With wildlife on, packs of creatures raid the bases now and then.
+**Base Defense:** each team's hangar is its base: a hangar building stands at the back of the pad, behind the parked mechs, and you win by destroying the enemy's (there's no clock). You earn credits over time and for kills, damage to the enemy hangar and pickups. Stand on one of the 10 pads around your hangar (on foot or in a mech) and press 1–8 to build a machine-gun, rocket or flak turret, a tesla coil, a mine field, a tar pit, an EMP plate or a wall; on a built pad, 1 upgrades it (up to level 3) and 2 sells it. The terminal on the hangar pad sells hangar armour (1) and a recharging shield (2). From 6 minutes on, hangars take more and more damage, so a match always ends. With wildlife on, packs of creatures raid the bases now and then.
 
 Walk up to one of the five mechs parked in your hangar and press **E** to climb in. The computer opponents take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and it repairs your mech. Health pods around the map heal you: green = half, gold = full.
 

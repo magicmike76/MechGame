@@ -89,139 +89,189 @@ function hexA(hex: string, a: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+/** Hangar building size: its footprint matches the row of blocks the simulation uses (about 280 x 40 px). */
+export const HANGAR_ART = { width: 284, depth: 40 };
+
 /**
- * The base core: an armoured octagonal slab with a reactor column and a glowing crystal in the
- * team colour on top. Ground contact: the middle of the slab. `ruined`: what's left after it blows.
+ * The hangar building that is a team's base in Base Defense: a long, low hall with an arched,
+ * ribbed roof. `front`: its big open doors face the camera (it stands at the top edge of its pad,
+ * mechs parked in front); otherwise we see its plain back wall. `ruined`: a burnt-out shell.
+ * Ground contact: the middle of its front edge.
  */
-export function paintCore(color: string, ruined: boolean): SpriteArt {
-  const W = 76;
-  const H = 86;
+export function paintHangar(color: string, front: boolean, ruined: boolean): SpriteArt {
+  const { width: bw, depth } = HANGAR_ART;
+  const W = bw + 16;
+  const H = 104;
   const [c, ctx] = canvas(W, H);
   const cx = W / 2;
-  const ground = 74;
-  shadow(ctx, cx, ground + 1, 36, 12, 0.45);
-  // Slab: an octagon in perspective, with a lit top and a dark front face.
-  const rx = 31;
-  const ry = 11;
-  const slabH = 9;
-  const pts: [number, number][] = [];
-  for (let i = 0; i < 8; i++) {
-    const a = Math.PI / 8 + (i / 8) * Math.PI * 2;
-    pts.push([cx + Math.cos(a) * rx, ground - slabH + Math.sin(a) * ry]);
+  const ground = H - 6;
+  const x0 = cx - bw / 2;
+  const x1 = cx + bw / 2;
+  const wallH = ruined ? 14 : 26;
+  const eave = ground - wallH;
+  const roofH = ruined ? 18 : depth + 14; // the roof, seen from above at an angle, plus the arch
+  const top = eave - roofH;
+  shadow(ctx, cx, ground + 1, bw / 2 + 6, 10, 0.45);
+  const wall = ruined ? '#4a4642' : front ? CONCRETE.mid : CONCRETE.dark;
+
+  // Roof: a ribbed half-cylinder, lit along the middle.
+  const roof = ctx.createLinearGradient(0, top, 0, eave);
+  if (ruined) {
+    roof.addColorStop(0, '#2c2926');
+    roof.addColorStop(1, '#3d3935');
+  } else {
+    roof.addColorStop(0, STEEL.dark);
+    roof.addColorStop(0.35, STEEL.light);
+    roof.addColorStop(0.7, STEEL.mid);
+    roof.addColorStop(1, STEEL.dark);
   }
-  // Front faces (the ones facing the camera: lower half).
-  for (let i = 0; i < 8; i++) {
-    const [x0, y0] = pts[i];
-    const [x1, y1] = pts[(i + 1) % 8];
-    if (y0 + y1 < 2 * (ground - slabH)) continue;
-    ctx.fillStyle = shade(ruined ? '#5a5652' : STEEL.dark, 0.75 + 0.35 * ((x0 + x1) / 2 < cx ? 1 : 0.4));
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
-    ctx.lineTo(x1, y1 + slabH);
-    ctx.lineTo(x0, y0 + slabH);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
-    // Team lights along the front.
-    if (!ruined) {
-      ctx.fillStyle = color;
-      ctx.fillRect((x0 + x1) / 2 - 2, (y0 + y1) / 2 + 3, 4, 1.6);
-    }
-  }
-  const top = ctx.createLinearGradient(0, ground - slabH - ry, 0, ground - slabH + ry);
-  top.addColorStop(0, ruined ? '#6d6862' : STEEL.light);
-  top.addColorStop(1, ruined ? '#55514c' : STEEL.mid);
-  ctx.fillStyle = top;
+  ctx.fillStyle = roof;
   ctx.beginPath();
-  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.moveTo(x0, eave);
+  ctx.lineTo(x0, top + 8);
+  ctx.quadraticCurveTo(x0, top, x0 + 8, top);
+  ctx.lineTo(x1 - 8, top);
+  ctx.quadraticCurveTo(x1, top, x1, top + 8);
+  ctx.lineTo(x1, eave);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = 0.8;
   ctx.stroke();
-  // Hazard ring painted on the slab.
-  ctx.strokeStyle = ruined ? 'rgba(40,36,30,0.6)' : hexA(color, 0.55);
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([3, 2]);
-  ctx.beginPath();
-  ctx.ellipse(cx, ground - slabH, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  const deck = ground - slabH;
-  if (ruined) {
-    // A broken stump of the column, scorched, with rubble.
-    cylinder(ctx, cx, deck - 10, deck, 12, 4.5, '#4e4a46', '#2b2825');
-    ctx.fillStyle = '#1d1a17';
+  // Ribs across the roof.
+  ctx.strokeStyle = ruined ? 'rgba(0,0,0,0.5)' : 'rgba(40,46,52,0.45)';
+  ctx.lineWidth = 0.8;
+  for (let x = x0 + 14; x < x1 - 6; x += 14) {
     ctx.beginPath();
-    ctx.moveTo(cx - 12, deck - 10);
-    ctx.lineTo(cx - 6, deck - 16);
-    ctx.lineTo(cx - 1, deck - 11);
-    ctx.lineTo(cx + 4, deck - 18);
-    ctx.lineTo(cx + 12, deck - 10);
-    ctx.closePath();
-    ctx.fill();
-    for (const [x, y, r] of [[cx - 22, deck + 2, 3], [cx + 18, deck + 4, 2.5], [cx + 8, deck + 6, 2], [cx - 9, deck + 5, 2.2]]) {
-      ctx.fillStyle = '#5b5650';
+    ctx.moveTo(x, top + 1);
+    ctx.lineTo(x, eave);
+    ctx.stroke();
+  }
+  if (ruined) {
+    // Holes burnt through the roof, and broken ribs sticking up.
+    ctx.fillStyle = '#141210';
+    for (const [x, w] of [[x0 + 40, 46], [cx - 10, 60], [x1 - 70, 38]]) {
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.moveTo(x, eave - 2);
+      ctx.lineTo(x + w * 0.2, top + 4);
+      ctx.lineTo(x + w * 0.55, top + 9);
+      ctx.lineTo(x + w * 0.8, top + 2);
+      ctx.lineTo(x + w, eave - 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#5b5650';
+    ctx.lineWidth = 1.4;
+    for (const [x, dx] of [[x0 + 52, -6], [cx + 8, 5], [cx + 30, -4], [x1 - 58, 6]]) {
+      ctx.beginPath();
+      ctx.moveTo(x, eave - 4);
+      ctx.lineTo(x + dx, top - 8);
+      ctx.stroke();
+    }
+  } else {
+    // Team stripe along the ridge, and skylights.
+    ctx.fillStyle = hexA(color, 0.85);
+    ctx.fillRect(x0 + 6, top + roofH * 0.3, bw - 12, 2.2);
+    for (let x = x0 + 24; x < x1 - 24; x += 42) {
+      ctx.fillStyle = 'rgba(160,210,240,0.55)';
+      ctx.fillRect(x, top + roofH * 0.48, 16, 5);
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(x, top + roofH * 0.48, 16, 5);
+    }
+  }
+
+  // Long wall facing us.
+  const wg = ctx.createLinearGradient(0, eave, 0, ground);
+  wg.addColorStop(0, shade(wall, 1.12));
+  wg.addColorStop(1, shade(wall, 0.8));
+  ctx.fillStyle = wg;
+  ctx.fillRect(x0, eave, bw, wallH);
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = 0.8;
+  ctx.strokeRect(x0, eave, bw, wallH);
+  // Wall panels.
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 0.6;
+  for (let x = x0 + 20; x < x1; x += 20) {
+    ctx.beginPath();
+    ctx.moveTo(x, eave + 1);
+    ctx.lineTo(x, ground);
+    ctx.stroke();
+  }
+  if (ruined) {
+    // Scorch marks and rubble along the foot.
+    ctx.fillStyle = 'rgba(10,8,6,0.55)';
+    for (const x of [x0 + 30, cx - 40, cx + 50, x1 - 30]) {
+      ctx.beginPath();
+      ctx.ellipse(x, eave + wallH * 0.4, 18, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 16; i++) {
+      const x = x0 + 8 + ((i * 53) % (bw - 16));
+      ctx.fillStyle = i % 2 ? '#5b5650' : '#6d6862';
+      ctx.beginPath();
+      ctx.arc(x, ground - 1 + (i % 3), 2 + (i % 3), 0, Math.PI * 2);
       ctx.fill();
     }
     return { canvas: c, originX: cx / W, originY: ground / H };
   }
-  // Four buttresses around the column.
-  for (const sx of [-1, 1]) {
-    ctx.fillStyle = STEEL.dark;
+  // Team band under the eave.
+  ctx.fillStyle = color;
+  ctx.fillRect(x0, eave, bw, 2.5);
+  if (front) {
+    // Wide open doors: a dark hall inside, the door leaves slid aside.
+    const dw = bw * 0.62;
+    const dh = wallH - 5;
+    const g = ctx.createLinearGradient(0, ground - dh, 0, ground);
+    g.addColorStop(0, '#0e1114');
+    g.addColorStop(1, '#2a3036');
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - dw / 2, ground - dh, dw, dh);
+    // Lamps hanging inside.
+    for (let x = cx - dw / 2 + 16; x < cx + dw / 2; x += 30) glow(ctx, x, ground - dh + 4, 6, '#ffe7a3', 0.45);
+    for (const sx of [-1, 1]) {
+      const lx = cx + sx * (dw / 2 + 12);
+      ctx.fillStyle = shade(STEEL.mid, 0.95);
+      ctx.fillRect(lx - 12, ground - dh, 24, dh);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 0.6;
+      ctx.strokeRect(lx - 12, ground - dh, 24, dh);
+      // Hazard stripes along the door edge.
+      for (let y = ground - dh; y < ground - 2; y += 4) {
+        ctx.fillStyle = (y / 4) % 2 < 1 ? '#e8c547' : '#2a2a2a';
+        ctx.fillRect(cx + sx * (dw / 2 + 0.5) - (sx > 0 ? 0 : 2), y, 2, 2);
+      }
+    }
+    // Team emblem over the doors.
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(cx + sx * 12, deck - 22);
-    ctx.lineTo(cx + sx * 20, deck - 2);
-    ctx.lineTo(cx + sx * 12, deck);
-    ctx.closePath();
+    ctx.arc(cx, eave + 2.5, 4.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-    ctx.lineWidth = 0.5;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, eave + 2.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Back wall: small windows, vents and pipes.
+    for (let x = x0 + 18; x < x1 - 18; x += 36) {
+      ctx.fillStyle = 'rgba(255,226,150,0.7)';
+      ctx.fillRect(x, eave + 7, 8, 5);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(x, eave + 7, 8, 5);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      for (let k = 0; k < 3; k++) ctx.fillRect(x + 16, eave + 6 + k * 3, 8, 1.2);
+    }
+    ctx.strokeStyle = STEEL.darker;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 4, ground - 5);
+    ctx.lineTo(x1 - 4, ground - 5);
     ctx.stroke();
   }
-  // Reactor column with glowing windows.
-  cylinder(ctx, cx, deck - 40, deck, 12, 4.5, STEEL.mid);
-  band(ctx, cx, deck - 36, 3, 12, 4.5, color);
-  band(ctx, cx, deck - 8, 2.5, 12, 4.5, STEEL.darker);
-  for (const x of [-6, 0, 6]) {
-    const g = ctx.createLinearGradient(0, deck - 30, 0, deck - 12);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.4, color);
-    g.addColorStop(1, shade(color, 0.5));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.roundRect(cx + x - 1.4, deck - 30, 2.8, 18, 1.2);
-    ctx.fill();
-  }
-  // Emitter cap and the crystal floating above it.
-  cylinder(ctx, cx, deck - 44, deck - 40, 8, 3, STEEL.light);
-  const cy = deck - 56;
-  glow(ctx, cx, cy, 16, color, 0.55);
-  const g = ctx.createLinearGradient(cx - 6, cy - 10, cx + 6, cy + 10);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(0.45, color);
-  g.addColorStop(1, shade(color, 0.45));
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 11);
-  ctx.lineTo(cx + 6, cy);
-  ctx.lineTo(cx, cy + 9);
-  ctx.lineTo(cx - 6, cy);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 11);
-  ctx.lineTo(cx, cy + 9);
-  ctx.stroke();
+  // Warning lights at the corners.
+  for (const x of [x0 + 3, x1 - 3]) glow(ctx, x, eave - 2, 5, color, 0.8);
   return { canvas: c, originX: cx / W, originY: ground / H };
 }
 
@@ -611,7 +661,8 @@ export function paintMineSign(color: string): SpriteArt {
 export function structureTextures(): [string, SpriteArt][] {
   const out: [string, SpriteArt][] = [];
   TEAM_COLORS.forEach((color, team) => {
-    out.push([`core${team}`, paintCore(color, false)]);
+    out.push([`hangar${team}_front`, paintHangar(color, true, false)]);
+    out.push([`hangar${team}_back`, paintHangar(color, false, false)]);
     out.push([`pedestal${team}`, paintPedestal(color)]);
     for (const kind of ['mgTurret', 'rocketTurret', 'flakTurret'] as const) out.push([`head_${kind}${team}`, paintTurretHead(kind, color)]);
     out.push([`tesla${team}`, paintTesla(color)]);
@@ -622,7 +673,7 @@ export function structureTextures(): [string, SpriteArt][] {
     out.push([`emp${team}_off`, paintEmpPlate(color, false)]);
     out.push([`minesign${team}`, paintMineSign(color)]);
   });
-  out.push(['core_ruin', paintCore('#888888', true)]);
+  out.push(['hangar_ruin', paintHangar('#888888', true, true)]);
   out.push(['tarpit', paintTarPit()]);
   return out;
 }

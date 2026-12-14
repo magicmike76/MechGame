@@ -67,7 +67,7 @@ export class LobbyScene extends Phaser.Scene {
       { label: 'Environment', value: () => (s.environment === 'random' ? 'Random' : ENV_NAMES[s.environment]), change: (d) => (s.environment = cycle(envs, s.environment, d)) },
       {
         label: 'Time limit',
-        value: () => (s.mode === 'practice' ? 'none' : s.mode === 'base' ? 'until a core falls' : `${s.minutes} minutes`),
+        value: () => (s.mode === 'practice' ? 'none' : s.mode === 'base' ? 'until a hangar falls' : `${s.minutes} minutes`),
         change: (d) => (s.minutes = cycle(MATCH_MINUTES, s.minutes as (typeof MATCH_MINUTES)[number], d)),
         disabled: () => s.mode === 'practice' || s.mode === 'base',
       },

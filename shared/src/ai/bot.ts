@@ -248,7 +248,10 @@ export class BotBrain {
       this._state = 'defend';
       const hunt = this.nearestEnemy(world, me, me.x, me.y, 500, false);
       if (hunt) this.go(world, input, me.x, me.y, hunt.x, hunt.y, PILOT_MOVER, dt, 120);
-      else this.go(world, input, me.x, me.y, home.x, home.y + 30, PILOT_MOVER, dt, 40);
+      else {
+        const h = world.homePoint(me.slot);
+        this.go(world, input, me.x, me.y, h.x, h.y, PILOT_MOVER, dt, 40);
+      }
     }
     this.hopOverSlowGround(world, me, input);
     return input;
@@ -465,7 +468,8 @@ export class BotBrain {
     const core = base ? world.structureById(base.coreId) : undefined;
     if (!base || !core?.alive || me.credits < 100) return null;
     if (Math.hypot(core.x - me.x, core.y - me.y) > 700) return null;
-    const plan: BuildKind[] = ['mgTurret', 'rocketTurret', 'tesla', 'mgTurret', 'flakTurret', 'mines', 'wall', 'empPlate'];
+    // By spot (see BUILD_SPOTS): turrets on the front corners and sides, traps and walls across the front, then the back.
+    const plan: BuildKind[] = ['mgTurret', 'rocketTurret', 'tesla', 'wall', 'mgTurret', 'flakTurret', 'rocketTurret', 'mgTurret', 'mines', 'empPlate'];
     // Nearest empty spot first (start from the side facing the enemy).
     const empty = base.spots.filter((s) => s.structureId === null);
     if (empty.length > 0) {

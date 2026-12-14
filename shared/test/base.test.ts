@@ -235,19 +235,20 @@ describe('base defense', () => {
 
   it('walls stop enemies but let their own side through', () => {
     const { world, a, b } = baseWorld();
-    const spot = world.baseOf(0)!.spots[0];
+    // A spot across the front of the pad: the wall runs across the way in.
+    const spot = world.baseOf(0)!.spots[2];
     a.credits = 1000;
     press(world, a, 8, spot);
     const wall = world.structureById(spot.structureId)!;
-    const c = core(world, 0);
-    const out = Math.atan2(wall.y - c.y, wall.x - c.x);
+    const out = spot.facing;
     const walkIn = (p: Pilot) => {
       Object.assign(p, { x: wall.x + Math.cos(out) * 40, y: wall.y + Math.sin(out) * 40, spawnShield: 0, hp: p.maxHp });
       run(world, new Map([[p.id, { ...NO_INPUT, moveX: -Math.cos(out), moveY: -Math.sin(out) }]]), 0.6);
-      return Math.hypot(p.x - c.x, p.y - c.y);
+      // How far out past the wall it ended up (negative: it got through).
+      return (p.x - wall.x) * Math.cos(out) + (p.y - wall.y) * Math.sin(out);
     };
-    expect(walkIn(a)).toBeLessThan(105);
-    expect(walkIn(b)).toBeGreaterThan(115);
+    expect(walkIn(a)).toBeLessThan(-10);
+    expect(walkIn(b)).toBeGreaterThan(10);
   });
 
   it('the core shield soaks damage and recharges; armour cuts damage', () => {
@@ -276,7 +277,7 @@ describe('base defense', () => {
     const { world, a, b } = baseWorld();
     const c = core(world, 0);
     const shoot = (p: Pilot) => {
-      Object.assign(p, { x: c.x + 150, y: c.y + 10, spawnShield: 0, mechId: null });
+      Object.assign(p, { x: c.x + 200, y: c.y + 10, spawnShield: 0, mechId: null });
       run(world, new Map([[p.id, { ...NO_INPUT, fire: true, aimAngle: Math.PI, aimDistance: 150 }]]), 0.5);
     };
     shoot(a);

@@ -121,7 +121,7 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - Bots get a role: on your team the first bot defends and you are expected to attack; on the other team the first bot attacks. Attackers push to the enemy flag (fighting only what blocks them), escort a teammate who carries, and carry the flag home; defenders guard the stand and fight anything that comes near; everyone chases whoever carries their flag and returns a dropped one.
 
 ### 5.3 Base Defense (no timer)
-- 2 teams, each with a **Base Core** structure. Destroy the enemy core to win.
+- 2 teams, each with a **base hangar** (originally a separate Base Core structure; changed so the hangar itself is the target). Destroy the enemy hangar to win.
 - **Resources (credits)**: earned over time and from kills and pickups.
 - **Build points** around the base, where a player (on foot, at a build terminal) can buy:
   - **Turrets**: machine-gun turret, rocket turret, flak turret (anti-jetpack), tesla coil.
@@ -129,18 +129,18 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
   - **Walls / gates**.
   - **Core upgrades**: armor, regen shield.
 - Each item can be upgraded through levels 1→3.
-- **No timer and no overtime.** A match ends only when a base core is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
+- **No timer and no overtime.** A match ends only when a base hangar is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
 
 **Built (single player):**
 - Lobby mode **Base Defense** with the two-team layouts (1v1, 2v2, 1v3, 3v1); no time limit.
-- Each team's **core** (5000 HP) stands 22 tiles from its hangar toward the middle of the map, on cleared, dry ground. Around it are **8 build pads** in a ring (120 px out) and a **core terminal** between the core and the hangar.
-- **Credits:** 300 to start, +2 a second, +40 a pilot kill, +100 a mech destroyed, +20 a creature, +60 an enemy structure destroyed, +15 a pickup, and 0.1 per point of damage to the enemy core.
-- Stand on one of your pads (on foot **or in a mech** on the ground) and press **1–8** to build: machine-gun turret (150), rocket turret (250), flak turret (180, only shoots things flying on a jetpack), tesla coil (300, lightning that jumps to 2 more targets and knocks mechs out briefly), mine field (120, re-lays its mines), tar pit (100, slows enemies), EMP plate (160, knocks out a mech that steps on it, then recharges), wall (80, three blocks that stop enemy mechs, pilots and bullets; your own side walks through). On a built pad, **1** upgrades (to level 3: more HP and +30% damage a level, wider tar, more mines, longer EMP) and **2** sells it (half of what was spent, less if damaged). At the terminal, **1** buys core armour (−10% damage a level) and **2** a recharging core shield (400 / 800 / 1200).
+- Each team's first hangar is its base. A **hangar building** (5000 HP, a long hall about 280 px wide) stands along the back edge of the pad, the edge away from the middle of the map, with the mech bays in front of it (bases at the bottom of the map are turned round: bays and building at the bottom of the pad). **10 build pads** ring the pad just outside its edge (4 across the front, 1 on each side, 4 behind), so turrets and walls can cover it from every side; walls run along the edge they stand on. The **hangar terminal** stands on the open half of the pad. The ground around is cleared and dried. In Base Defense shots fly past the empty mechs parked in the bays (they can't be hurt anyway), so they don't shield the building, and raiding wildlife may step onto the pad it's raiding.
+- **Credits:** 300 to start, +2 a second, +40 a pilot kill, +100 a mech destroyed, +20 a creature, +60 an enemy structure destroyed, +15 a pickup, and 0.1 per point of damage to the enemy hangar.
+- Stand on one of your pads (on foot **or in a mech** on the ground) and press **1–8** to build: machine-gun turret (150), rocket turret (250), flak turret (180, only shoots things flying on a jetpack), tesla coil (300, lightning that jumps to 2 more targets and knocks mechs out briefly), mine field (120, re-lays its mines), tar pit (100, slows enemies), EMP plate (160, knocks out a mech that steps on it, then recharges), wall (80, three blocks that stop enemy mechs, pilots and bullets; your own side walks through). On a built pad, **1** upgrades (to level 3: more HP and +30% damage a level, wider tar, more mines, longer EMP) and **2** sells it (half of what was spent, less if damaged). At the terminal, **1** buys hangar armour (−10% damage a level) and **2** a recharging hangar shield (400 / 800 / 1200).
 - Turrets pick the nearest enemy in range and in line of sight (trees and rocks block), turn toward it and fire; their kills count for whoever built them. Friendly bullets pass through your own structures; a pilot's sidearm barely scratches them.
-- **Siege:** so a match can't stall forever, from 6 minutes on cores take more damage: +35% for each minute after that. (Not a timer: nothing ends the match except a core falling, or the host.)
-- **Wildlife raids:** with wildlife on, every 75 s (first after 90 s) a pack of 2 (4 with lots of dens) leaves its dens and marches on one of the cores (the bases take turns), attacking defenders and anything built in its way.
-- **HUD:** both cores' health and shields under the clock, the siege multiplier, credits by the level line, a build menu while you stand on a pad or the terminal (with the turret's range shown), "your core is under attack" warnings and an edge arrow to it, an arrow to the enemy core, cores and structures on the minimap; the scoreboard and results show core damage (the score) and things built.
-- **Bots:** they spend their credits at their own pads (turrets first, then a mix, then upgrades and core upgrades), on foot or from their mech. Attackers knock down turrets and walls in their way and go for the core (preferring it once in range); defenders guard the core and shoot raiders; once the siege starts, defenders join the attack unless their core is under fire.
+- **Siege:** so a match can't stall forever, from 6 minutes on hangars take more damage: +35% for each minute after that. (Not a timer: nothing ends the match except a hangar falling, or the host.)
+- **Wildlife raids:** with wildlife on, every 75 s (first after 90 s) a pack of 2 (4 with lots of dens) leaves its dens and marches on one of the base hangars (the bases take turns), attacking defenders and anything built in its way.
+- **HUD:** both hangars' health and shields under the clock, the siege multiplier, credits by the level line, a build menu while you stand on a pad or the terminal (with the turret's range shown), "your hangar is under attack" warnings and an edge arrow to it, an arrow to the enemy hangar, base hangars and structures on the minimap; the scoreboard and results show hangar damage (the score) and things built.
+- **Bots:** they spend their credits at their own pads (turrets first, then a mix, then upgrades and hangar upgrades), on foot or from their mech. Attackers knock down turrets and walls in their way and go for the hangar (preferring it once in range); defenders guard the front of their pad and shoot raiders; once the siege starts, defenders join the attack unless their hangar is under fire.
 - Not built: spike walls (plain walls only), gates.
 
 ### 5.4 Wildlife (built)
@@ -249,7 +249,7 @@ mech-arena/
 | 1 | Abandoned mechs | Any pilot can take an empty mech |
 | 2 | Deathmatch teams | Any combination: FFA, 2v2, 3v1, 2v1v1… |
 | 3 | Flag carrying | Mechs only, no pilots on foot. Carrier cannot jetpack |
-| 4 | Base Defense end | No timer or overtime. Ends on core destroyed or host ends game |
+| 4 | Base Defense end | No timer or overtime. Ends on a base hangar destroyed or host ends game |
 | 5 | Progression | Mech upgrades until mech destroyed, plus pilot XP/levels/perks per match |
 | 6 | Art style | Painted, semi-realistic sprites |
 | 7 | Controls | Keyboard + mouse first. Input layer built so gamepad support can be added |
