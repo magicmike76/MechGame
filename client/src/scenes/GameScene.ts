@@ -54,6 +54,7 @@ import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../
 import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
+import { type Column, Panel, type Section, type TableRow } from '../render/panel.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
@@ -162,7 +163,7 @@ export class GameScene extends Phaser.Scene {
   private matchText!: Phaser.GameObjects.Text;
   private popupText!: Phaser.GameObjects.Text;
   private countdownText!: Phaser.GameObjects.Text;
-  private overlayText!: Phaser.GameObjects.Text;
+  private overlayPanel!: Panel;
   private controls!: KeyboardMouseInput;
   private fx!: Fx;
   private minimap!: Minimap;
@@ -185,14 +186,14 @@ export class GameScene extends Phaser.Scene {
   private hud!: Phaser.GameObjects.Graphics;
   private infoText!: Phaser.GameObjects.Text;
   private scoreText!: Phaser.GameObjects.Text;
-  private helpText!: Phaser.GameObjects.Text;
+  private helpPanel!: Panel;
   private statusText!: Phaser.GameObjects.Text;
   private promptText!: Phaser.GameObjects.Text;
   private mechPanelText!: Phaser.GameObjects.Text;
   private feedText!: Phaser.GameObjects.Text;
   private bannerText!: Phaser.GameObjects.Text;
   private deathText!: Phaser.GameObjects.Text;
-  private scoreboardText!: Phaser.GameObjects.Text;
+  private scoreboardPanel!: Panel;
   private minimapDirty = false;
 
   private accumulator = 0;
@@ -356,9 +357,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setLineSpacing(4);
     this.mechPanelText = this.add.text(0, 0, '', { ...textStyle, fontSize: '13px' }).setShadow(1, 1, '#000', 2).setLineSpacing(3);
-    this.helpText = this.add
-      .text(16, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '13px', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 10, y: 8 } })
-      .setLineSpacing(3);
+    this.helpPanel = new Panel(this, { font: FONT, size: 13, rowHeight: 21, padding: 12, backgroundAlpha: 0.78 }).setOrigin(0, 0);
     this.feedText = this.add.text(0, 0, '', { ...textStyle, fontSize: '13px', align: 'right' }).setOrigin(1, 0).setShadow(1, 1, '#000', 3).setLineSpacing(4);
     this.bannerText = this.add
       .text(0, 0, '', { ...textStyle, fontSize: '20px', fontStyle: 'bold', align: 'center' })
@@ -369,18 +368,11 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setShadow(2, 2, '#000', 4)
       .setLineSpacing(10);
-    this.scoreboardText = this.add
-      .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '15px', backgroundColor: 'rgba(0,0,0,0.75)', padding: { x: 18, y: 14 } })
-      .setOrigin(0.5)
-      .setLineSpacing(6);
+    this.scoreboardPanel = new Panel(this, { font: FONT, backgroundAlpha: 0.95 });
     this.matchText = this.add.text(0, 12, '', { ...textStyle, fontSize: '22px', fontStyle: 'bold' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 3);
     this.popupText = this.add.text(0, 66, '', { ...textStyle, fontSize: '18px', fontStyle: 'bold', color: '#f5c542', align: 'center' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 3).setLineSpacing(2);
     this.countdownText = this.add.text(0, 0, '', { ...textStyle, fontSize: '96px', fontStyle: 'bold', color: '#f5c542' }).setOrigin(0.5).setShadow(3, 3, '#000', 6);
-    this.overlayText = this.add
-      .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '16px', align: 'left', backgroundColor: 'rgba(8,14,10,0.88)', padding: { x: 28, y: 22 } })
-      .setOrigin(0.5)
-      .setLineSpacing(7)
-      .setVisible(false);
+    this.overlayPanel = new Panel(this, { font: FONT, size: 16, rowHeight: 30, padding: 26, backgroundAlpha: 0.95 });
     this.perkText = this.add
       .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '14px', align: 'left', backgroundColor: 'rgba(20,16,4,0.82)', padding: { x: 14, y: 10 } })
       .setOrigin(1, 1)
@@ -395,17 +387,17 @@ export class GameScene extends Phaser.Scene {
       this.infoText,
       this.scoreText,
       this.statusText,
-      this.helpText,
+      this.helpPanel.container,
       this.promptText,
       this.mechPanelText,
       this.feedText,
       this.bannerText,
       this.deathText,
-      this.scoreboardText,
+      this.scoreboardPanel.container,
       this.matchText,
       this.popupText,
       this.countdownText,
-      this.overlayText,
+      this.overlayPanel.container,
     ];
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
     cam.ignore(hudObjects);
@@ -1401,18 +1393,18 @@ export class GameScene extends Phaser.Scene {
     this.uiCamera.setSize(width, height);
     this.minimap.layout(width);
     this.statusText.setY(height - 34);
-    this.helpText.setPosition(16, 70);
+    this.helpPanel.setPosition(16, 70, height - 86);
     this.promptText.setPosition(width / 2, height - 90);
     this.mechPanelText.setPosition(16, height - 180);
     this.scoreText.setX(width / 2);
     this.feedText.setPosition(width - 14, Math.min(200, Math.max(130, width * 0.14)) + 34);
     this.bannerText.setPosition(width / 2, height * 0.24);
     this.deathText.setPosition(width / 2, height * 0.42);
-    this.scoreboardText.setPosition(width / 2, height / 2);
+    this.scoreboardPanel.setPosition(width / 2, height / 2, height - 40);
     this.matchText.setX(width / 2);
     this.popupText.setPosition(width / 2, this.settings.mode === 'ctf' ? 90 : 66);
     this.countdownText.setPosition(width / 2, height * 0.38);
-    this.overlayText.setPosition(width / 2, height / 2);
+    this.overlayPanel.setPosition(width / 2, height / 2, height - 40);
   }
 
   private drawHud(): void {
@@ -1601,10 +1593,19 @@ export class GameScene extends Phaser.Scene {
 
     // Scoreboard (hold Tab).
     if (this.showScoreboard && match.phase !== 'over' && !this.paused) {
-      const lines = [`SCOREBOARD  ·  ${MODE_NAMES[this.settings.mode]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, '', ...this.scoreTable(true)];
-      lines.push('', `Bots: ${DIFFICULTY_NAMES[this.difficulty]}${this.settings.mode === 'practice' ? '   (1 easy · 2 normal · 3 hard)' : ''}`);
-      this.scoreboardText.setText(lines.join('\n')).setVisible(true);
-    } else this.scoreboardText.setVisible(false);
+      this.scoreboardPanel.show([
+        { type: 'title', text: 'SCOREBOARD' },
+        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, color: '#9fb39a' },
+        { type: 'gap', height: 8 },
+        this.scoreTable(true),
+        {
+          type: 'text',
+          text: `Bots: ${DIFFICULTY_NAMES[this.difficulty]}${this.settings.mode === 'practice' ? '   (1 easy · 2 normal · 3 hard)' : ''}`,
+          color: '#9fb39a',
+          size: 13,
+        },
+      ]);
+    } else this.scoreboardPanel.setVisible(false);
 
     // Countdown before the start.
     if (match.phase === 'countdown') {
@@ -1615,58 +1616,24 @@ export class GameScene extends Phaser.Scene {
     // Pause menu and results screen.
     if (match.phase === 'over') {
       g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
-      this.overlayText.setText(this.resultsText()).setVisible(true);
+      this.overlayPanel.show(this.resultsSections());
     } else if (this.paused) {
       g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
-      const lines = [
-        'PAUSED',
-        '',
-        `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`,
-        '',
-        'Esc     resume',
-        match.timed ? 'Q       end the match now (see results)' : 'Q       end practice (see results)',
-        'L       leave to the lobby',
-      ];
-      this.overlayText.setText(lines.join('\n')).setVisible(true);
-    } else this.overlayText.setVisible(false);
+      this.overlayPanel.show([
+        { type: 'title', text: 'PAUSED', size: 30 },
+        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, color: '#9fb39a' },
+        { type: 'gap', height: 12 },
+        keyTable([
+          ['Esc', 'Resume'],
+          ['Q', match.timed ? 'End the match now (see results)' : 'End practice (see results)'],
+          ['L', 'Leave to the lobby'],
+        ]),
+      ]);
+    } else this.overlayPanel.setVisible(false);
 
-    this.helpText.setVisible(this.showHelp).setText(
-      [
-        'CONTROLS',
-        'WASD / Arrows   move',
-        'Mouse           aim',
-        'Left click      shoot (main weapon)',
-        'Right click     mech secondary weapon',
-        'E               climb into / out of a mech',
-        'Space (hold)    jetpack (Scout, Striker)',
-        '                thrusters (Warden, Breaker, Titan)',
-        'Tab (hold)      scoreboard',
-        'Mouse wheel     zoom',
-        'Space (on foot) pilot jetpack',
-        'R R (double)    jump back to your hangar (on foot)',
-        'Esc             pause / end match / lobby',
-        ...(this.settings.mode === 'practice'
-          ? ['B               enemy bots on / off', '1 / 2 / 3       bots easy / normal / hard', 'N               new map, random environment', 'M               new map, next environment']
-          : []),
-        'G               throw a sticky bomb (if you have one)',
-        '1 / 2 / 3       choose a perk when you level up',
-        'H               hide this help',
-        '',
-        ...(this.settings.mode === 'ctf'
-          ? [
-              'CAPTURE THE FLAG: drive a mech onto their',
-              'flag, bring it to your own flag stand while',
-              'yours is at home. No jetpack when carrying.',
-              'Touch your dropped flag to send it home.',
-            ]
-          : ['Destroy a mech with a pilot inside: +100.', 'Take down a pilot: +25.  Empty mechs: 0.']),
-        'Grab a mech from your hangar! It repairs',
-        'your mech and heals you. Health pods:',
-        'green = +50%, gold = full heal.',
-        'Crates = mech weapons, crystals = mech',
-        'upgrades, small items = pilot gear.',
-      ].join('\n'),
-    );
+    if (this.showHelp && !this.scoreboardPanel.visible && !this.overlayPanel.visible) {
+      this.helpPanel.show(this.helpSections());
+    } else this.helpPanel.setVisible(false);
 
     const pilotsOnMap = this.world.pilots
       .filter((pl) => pl.alive && pl.mechId === null && pl.id !== p.id)
@@ -1730,38 +1697,116 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(1.5, 0xffffff, 0.9).strokeTriangle(tip.x, tip.y, l.x, l.y, r.x, r.y);
   }
 
-  /** Rows of the scoreboard / results: pilots grouped by team, best first. */
-  private scoreTable(withDoing: boolean): string[] {
+  /** The scoreboard / results table: pilots grouped by team, best first. */
+  private scoreTable(withDoing: boolean): Section {
     const ctf = this.settings.mode === 'ctf';
-    const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
-    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Lvl', 5)}${pad(ctf ? 'Caps' : 'Score', 7)}${ctf ? pad('Ret', 5) : ''}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
     const standings = this.match.standings();
     const teamGame = standings.some((t) => t.pilots.length > 1);
+    const columns: Column[] = [
+      ...(teamGame ? [] : [{ label: '#', align: 'center' as const, color: '#f5c542', bold: true }]),
+      { label: 'Pilot' },
+      { label: 'Lvl', align: 'center' },
+      { label: ctf ? 'Caps' : 'Score', align: 'right', bold: true },
+      ...(ctf ? [{ label: 'Returns', align: 'right' as const }] : []),
+      { label: 'Kills', align: 'right' },
+      { label: 'Mechs', align: 'right' },
+      { label: 'Deaths', align: 'right' },
+      { label: 'Damage', align: 'right' },
+      ...(withDoing ? [{ label: 'Doing', color: '#b9c7b3' }] : []),
+    ];
+    const rows: TableRow[] = [];
     for (const t of standings) {
       const place = this.match.placeOf(t.team);
-      if (teamGame) lines.push(`${pad(ordinal(place), 4)}${this.teamLabel(t.team).toUpperCase()}  ·  ${t.score}`);
+      if (teamGame) rows.push({ band: true, cells: [ordinal(place), `${this.teamLabel(t.team).toUpperCase()}`, `·   ${t.score}`], color: teamColor(t.team) });
       for (const id of t.pilots) {
         const pl = this.world.pilotById(id)!;
         const s = this.world.statsFor(id);
         const brain = this.bots.find((b) => b.pilotId === id);
-        const doing = withDoing && brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
-        const lead = teamGame ? '   ' : pad(ordinal(place), 3);
-        const me = id === this.player.id ? '»' : ' ';
-        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(pl.level), 5)}${pad(String(this.match.scoreOf(id)), 7)}${ctf ? pad(String(s.flagReturns), 5) : ''}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
+        const doing = brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
+        const me = id === this.player.id;
+        rows.push({
+          highlight: me,
+          color: teamColor(pl.team),
+          cells: [
+            ...(teamGame ? [] : [ordinal(place)]),
+            pl.name,
+            String(pl.level),
+            String(this.match.scoreOf(id)),
+            ...(ctf ? [String(s.flagReturns)] : []),
+            String(s.kills),
+            String(s.mechsDestroyed),
+            String(s.deaths),
+            String(Math.round(s.damageDealt)),
+            ...(withDoing ? [doing] : []),
+          ],
+        });
       }
     }
-    return lines;
+    return { type: 'table', columns, rows };
   }
 
-  private resultsText(): string {
+  /** The controls panel (H). */
+  private helpSections(): Section[] {
+    const group = (name: string): TableRow => ({ band: true, cells: [name], color: '#9fb39a' });
+    const row = (key: string, what: string): TableRow => ({ cells: [key, what] });
+    const rows: TableRow[] = [
+      group('MOVING'),
+      row('W A S D / Arrows', 'Move'),
+      row('Mouse', 'Aim'),
+      row('Mouse wheel', 'Zoom'),
+      row('Space (on foot)', 'Pilot jetpack'),
+      row('R R (double tap)', 'Jump back to your hangar (on foot)'),
+      group('FIGHTING'),
+      row('Left click', 'Shoot (main weapon)'),
+      row('Right click', 'Mech secondary weapon'),
+      row('G', 'Throw a sticky bomb (if you have one)'),
+      row('1 / 2 / 3', 'Choose a perk when you level up'),
+      group('MECHS'),
+      row('E', 'Climb into / out of a mech'),
+      row('Space (hold)', 'Jetpack (Scout, Striker), thrusters (others)'),
+      group('GAME'),
+      row('Tab (hold)', 'Scoreboard'),
+      row('Esc', 'Pause / end match / lobby'),
+      row('H', 'Hide this help'),
+    ];
+    if (this.settings.mode === 'practice')
+      rows.push(group('PRACTICE'), row('B', 'Enemy bots on / off'), row('1 / 2 / 3', 'Bots easy / normal / hard'), row('N', 'New map, random environment'), row('M', 'New map, next environment'));
+    const rules =
+      this.settings.mode === 'ctf'
+        ? [
+            'Capture the Flag: drive a mech onto their flag and bring it',
+            'to your own flag stand while yours is at home. No jetpack',
+            'while carrying. Touch your dropped flag to send it home.',
+          ]
+        : ['Destroy a mech with a pilot inside: +100.  Take down a pilot: +25.', 'Empty mechs score nothing.'];
+    return [
+      { type: 'title', text: 'CONTROLS', size: 17 },
+      { type: 'table', header: false, columns: [{ label: 'Key', color: '#f5c542', bold: true }, { label: 'Action' }], rows },
+      {
+        type: 'text',
+        align: 'left',
+        size: 12,
+        color: '#c9d4c4',
+        text: [
+          ...rules,
+          'Your hangar repairs your mech and heals you. Health pods:',
+          'green = half, gold = full. Crates = mech weapons, crystals =',
+          'mech upgrades, small items = pilot gear.',
+        ].join('\n'),
+      },
+    ];
+  }
+
+  private resultsSections(): Section[] {
     const m = this.match;
     const winner = m.winner();
     const mine = this.player.team;
     let title: string;
+    let color = '#f5c542';
     if (!m.timed) title = 'PRACTICE OVER';
     else if (winner === null) title = 'DRAW';
-    else if (winner === mine) title = 'VICTORY!';
-    else title = 'DEFEAT';
+    else if (winner === mine) (title = 'VICTORY!'), (color = '#5be37d');
+    else (title = 'DEFEAT'), (color = '#ff6b5e');
     const why =
       m.endReason === 'suddenDeath'
         ? 'won in sudden death'
@@ -1773,16 +1818,33 @@ export class GameScene extends Phaser.Scene {
     const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.timed ? `No winner  ·  ${why}` : '';
     const played = m.timed ? formatClock(m.duration - m.timeLeft) : '';
     return [
-      title,
-      sub,
-      '',
-      ...this.scoreTable(false),
-      '',
-      `${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}  ·  bots ${DIFFICULTY_NAMES[this.difficulty]}${played ? `  ·  played ${played}` : ''}`,
-      '',
-      'Enter   play again (new map)        L   back to the lobby',
-    ].join('\n');
+      { type: 'title', text: title, color, size: 34 },
+      ...(sub ? [{ type: 'text' as const, text: sub }] : []),
+      { type: 'gap', height: 10 },
+      this.scoreTable(false),
+      {
+        type: 'text',
+        text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}  ·  bots ${DIFFICULTY_NAMES[this.difficulty]}${played ? `  ·  played ${played}` : ''}`,
+        color: '#9fb39a',
+        size: 13,
+      },
+      { type: 'gap', height: 10 },
+      keyTable([
+        ['Enter', 'Play again (new map)'],
+        ['L', 'Back to the lobby'],
+      ]),
+    ];
   }
+}
+
+/** A two-column grid of keys and what they do. */
+function keyTable(rows: [string, string][]): Section {
+  return {
+    type: 'table',
+    header: false,
+    columns: [{ label: 'Key', align: 'center', color: '#f5c542', bold: true }, { label: 'Action' }],
+    rows: rows.map(([k, v]) => ({ cells: [k, v] })),
+  };
 }
 
 function formatClock(seconds: number): string {
