@@ -1,3 +1,4 @@
+import { music } from '../audio/music.ts';
 import Phaser from 'phaser';
 import {
   BOT_DIFFICULTIES,
@@ -110,6 +111,7 @@ export class OnlineScene extends Phaser.Scene {
   }
 
   create(): void {
+    music.set('menu');
     document.getElementById('loading')?.classList.add('hidden');
     // Let the text boxes have every key (the game captures some).
     this.input.keyboard?.clearCaptures();

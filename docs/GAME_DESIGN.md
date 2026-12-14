@@ -219,6 +219,15 @@ Map creation options:
   - **Built:** Play online (O in the lobby) → nickname (+ "save my stats") → **create a room** (4-letter code, also an invite link `?room=CODE`) or **join** with a code. In the room everyone picks a hangar slot; the host sets the mode, environment, time, teams, bots and wildlife and starts; bots fill empty slots (up to 4 people). The server (`server/`, Node.js + `ws`) builds the match from the settings, seed and slots exactly as every browser does, runs it at 60 Hz with the bots, and sends a snapshot 20 times a second: only what changed since the last one (about 25–30 KB/s per player, compressed), plus the events in between. Browsers send their input every tick. **Prediction:** each browser plays its own inputs at once on its own copy; on each snapshot it loads the server's state and replays the inputs the server hasn't used yet; others are assumed to keep doing what they last did, and corrections glide in over 0.1 s instead of jumping. The match never pauses online: Esc opens a menu; the host can end the match and, on the results screen, take everyone back to the room. Dropped connections (or a reload) rejoin automatically within 2 minutes; meanwhile a bot plays for you. The server checks every input and setting it gets. Leaving mid-match hands your pilot to a bot (and the host role to someone else).
   - **Stats & Top 10:** at the end of a competitive match the server adds each player's result (if they ticked "save my stats") to a JSON file per nickname: matches, wins, kills, deaths, mechs destroyed, captures, hangars destroyed, score. The Top 10 (most wins, then kills) is on the Play online screen.
 
+## 7b. Sound & Music
+
+- **Built:** all sound is made in the browser with the Web Audio API (`client/src/audio/`): no audio files to download or license. Each effect is a small synthesizer recipe (noise, oscillators, filters, envelopes), built once in the background after the first click (all ~65 in about half a second, usually while still in the lobby). Frequent sounds come in 2–4 variants plus a little random pitch, so repeats don't sound mechanical.
+- **Effects:** gunfire by weapon (pilot rifle, light and heavy machine guns, shotgun, cannon, rockets, grenades, railgun, plasma, EMP, mines, sticky bombs, turrets, flak), explosions by size, impacts by surface (metal, rock ricochet, wood, dirt, water), mech footsteps by weight, pilot footsteps, jetpack and thruster loops, boarding, power-up, recall, pickups, healing, level-up, hit and kill confirmations, CTF horns, creature growls and attacks, building, selling, tesla, hangar alarm, raid horn, countdown, victory and defeat.
+- **On the map:** sounds get quieter with distance from the middle of the screen and pan left/right; your own sounds play at full volume. Limits per sound and overall (48 at once) keep big fights clean, and a compressor keeps them loud without clipping.
+- **Ambience** per environment (jungle insects and birds, desert wind, swamp frogs).
+- **Music,** composed as it plays: a calm theme in the menus, a driving one (108 BPM, D minor) in matches with drums, bass, pads, arpeggio and a lead line; the arrangement changes every 8 bars. It stops at the final whistle for the victory/defeat fanfare.
+- **Settings:** music and effects volume in the lobby (saved in the browser); **V** mutes everything anywhere.
+
 ## 8. Technology (Recommendation)
 
 | Layer | Choice | Why |
@@ -237,7 +246,7 @@ Alternatives considered: PixiJS (rendering only, more DIY), Godot (exports to we
 
 ```
 mech-arena/
-  client/        Phaser game: scenes, rendering, input, UI, audio
+  client/        Phaser game: scenes, rendering, input, UI, audio (synthesized)
   server/        WebSocket server: rooms, lobby, authoritative sim
   shared/        Game rules: entities, mechs, weapons, physics, modes, AI, map gen
   assets/        Sprites, tiles, sounds

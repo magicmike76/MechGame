@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { BOT_DIFFICULTIES, CAPTURE_LIMITS, ENVIRONMENTS, MATCH_MINUTES, MATCH_MODES, MECH_ORDER, TEAM_SETUPS, WILDLIFE_LEVELS, teamSetupsFor } from '@mech/shared';
+import { audio } from '../audio/engine.ts';
+import { music } from '../audio/music.ts';
 import { ART_RES } from '../render/mechArt.ts';
 import {
   DIFFICULTY_NAMES,
@@ -17,6 +19,15 @@ import {
 } from '../settings.ts';
 
 const FONT = 'Segoe UI, Roboto, sans-serif';
+
+/** 0..1 volume shown as ten bars. */
+function volumeText(v: number): string {
+  const n = Math.round(v * 10);
+  return n === 0 ? 'off' : '▮'.repeat(n) + '▯'.repeat(10 - n);
+}
+function stepVolume(v: number, dir: number): number {
+  return Math.max(0, Math.min(1, Math.round(v * 10 + dir) / 10));
+}
 
 interface Row {
   label: string;
@@ -81,7 +92,10 @@ export class LobbyScene extends Phaser.Scene {
       { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamSetupsFor(s.mode), s.teams, d)) },
       { label: 'Bots', value: () => DIFFICULTY_NAMES[s.difficulty], change: (d) => (s.difficulty = cycle(BOT_DIFFICULTIES, s.difficulty, d)) },
       { label: 'Wildlife', value: () => WILDLIFE_NAMES[s.wildlife], change: (d) => (s.wildlife = cycle(WILDLIFE_LEVELS, s.wildlife, d)) },
+      { label: 'Music', value: () => volumeText(audio.prefs.music), change: (d) => audio.setPrefs({ music: stepVolume(audio.prefs.music, d), muted: false }) },
+      { label: 'Sound effects', value: () => volumeText(audio.prefs.effects), change: (d) => audio.setPrefs({ effects: stepVolume(audio.prefs.effects, d), muted: false }) },
     ];
+    music.set('menu');
 
     this.add.text(0, 0, 'MECH ARENA', { fontFamily: FONT, fontSize: '54px', color: '#e8eedd', fontStyle: 'bold' }).setOrigin(0.5).setName('title');
     this.add.text(0, 0, 'Set up a match', { fontFamily: FONT, fontSize: '16px', color: '#9fb39a' }).setOrigin(0.5).setName('subtitle');
@@ -117,7 +131,7 @@ export class LobbyScene extends Phaser.Scene {
     this.onlineButton.on('pointerover', () => this.onlineButton.setBackgroundColor('#3f6445'));
     this.onlineButton.on('pointerout', () => this.onlineButton.setBackgroundColor('#2f4a33'));
     this.add
-      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
+      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends   ·   V sound on/off', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
       .setOrigin(0.5)
       .setName('hint');
 
@@ -146,6 +160,7 @@ export class LobbyScene extends Phaser.Scene {
     if (row.disabled?.()) return;
     this.selected = i;
     row.change(dir);
+    audio.play('uiClick');
     saveSettings(this.settings);
     this.refresh();
   }
@@ -190,15 +205,17 @@ export class LobbyScene extends Phaser.Scene {
     const spacing = Math.min(170, width / 6);
     this.mechs.forEach((m, i) => m.setPosition(cx + (i - 2) * spacing, height - 10).setAlpha(0.85));
     const y0 = top + 100;
+    // Rows closer together on short screens, so the buttons and hint still fit.
+    const rowH = height < 820 ? 31 : 36;
     this.rows.forEach((_, i) => {
       const t = this.rowTexts[i];
-      const y = y0 + i * 36;
+      const y = y0 + i * rowH;
       t.label.setPosition(cx - 140, y);
       t.left.setPosition(cx - 100, y);
       t.value.setPosition(cx + 110, y);
       t.right.setPosition(cx + 320, y);
     });
-    this.slotsText.setPosition(cx, y0 + this.rows.length * 36 + 6);
+    this.slotsText.setPosition(cx, y0 + this.rows.length * rowH + 6);
     this.refresh();
   }
 
@@ -215,6 +232,7 @@ export class LobbyScene extends Phaser.Scene {
   private start(): void {
     if (this.starting) return;
     this.starting = true;
+    audio.play('confirm');
     saveSettings(this.settings);
     const environment = resolveEnvironment(this.settings);
     const loading = document.getElementById('loading');

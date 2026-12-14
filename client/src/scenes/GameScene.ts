@@ -1,3 +1,6 @@
+import { audio } from '../audio/engine.ts';
+import { GameAudio } from '../audio/gameAudio.ts';
+import { music } from '../audio/music.ts';
 import Phaser from 'phaser';
 import {
   type MatchStart,
@@ -183,6 +186,7 @@ interface DamageNumber {
 export class GameScene extends Phaser.Scene {
   private map!: GameMap;
   private world!: World;
+  private sounds!: GameAudio;
   private player!: Pilot;
   private bots: BotBrain[] = [];
   private botsEnabled = true;
@@ -304,6 +308,9 @@ export class GameScene extends Phaser.Scene {
     this.player = this.world.pilots.find((p) => p.slot === mySlot) ?? this.world.pilots[0];
     this.net = online?.net ?? null;
     this.online = online ? new OnlinePlay(online.net, setup, this.player.id) : null;
+    this.sounds = new GameAudio(this.world, this.match, () => this.player, (id) => this.propKinds.get(id));
+    audio.setAmbience(this.map.environment);
+    music.set('battle');
     this.netUnsubscribe?.();
     this.netUnsubscribe = online ? online.net.on((msg) => this.onNetMessage(msg)) : null;
     // Snapshots that arrived while this scene was being set up.
@@ -487,6 +494,8 @@ export class GameScene extends Phaser.Scene {
       this.scale.off('resize', this.layout, this);
       this.netUnsubscribe?.();
       this.netUnsubscribe = null;
+      this.sounds.stop();
+      audio.setAmbience(null);
     });
   }
 
@@ -687,11 +696,17 @@ export class GameScene extends Phaser.Scene {
     }
     this.hurt = Math.max(0, this.hurt - dt * 1.6);
     this.drawHud();
+    if (this.paused && !this.online) audio.stopLoops();
+    else {
+      const view = this.cameras.main.worldView;
+      this.sounds.frame({ centerX: view.centerX, centerY: view.centerY, width: view.width }, dt);
+    }
   }
 
   // ───────────────────────────── events ─────────────────────────────
 
   private handleEvent(event: GameEvent): void {
+    this.sounds.event(event);
     this.fx.handle(event);
     const now = this.time.now;
     switch (event.type) {
@@ -1066,6 +1081,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleMatchEvent(event: MatchEvent): void {
+    this.sounds.matchEvent(event);
+    if (event.type === 'phase' && event.phase === 'over') music.set(null);
     if (event.type === 'scored') {
       const pilot = this.world.pilotById(event.pilotId);
       // Base Defense scores core damage bit by bit: the credits pop-ups say enough.
@@ -2154,11 +2171,13 @@ export class GameScene extends Phaser.Scene {
             ['Esc', 'Back to the game (it keeps going while this is open)'],
             ...(host ? ([['Q', 'End the match for everyone (see results)']] as [string, string][]) : []),
             ['L', 'Leave the room'],
+            ['V', 'Sound on / off  (volumes: in the lobby)'],
           ]
         : [
             ['Esc', 'Resume'],
             ['Q', match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
             ['L', 'Leave to the lobby'],
+            ['V', 'Sound on / off  (volumes: in the lobby)'],
           ];
       this.overlayPanel.show([
         { type: 'title', text: this.online ? 'MENU' : 'PAUSED', size: 30 },
@@ -2393,6 +2412,7 @@ export class GameScene extends Phaser.Scene {
       group('GAME'),
       row('Tab (hold)', 'Scoreboard'),
       row('Esc', this.online ? 'Menu (end match / leave room)' : 'Pause / end match / lobby'),
+      row('V', 'Sound on / off'),
       row('H', 'Hide this help'),
     ];
     if (this.settings.mode === 'practice')

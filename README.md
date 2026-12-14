@@ -40,6 +40,7 @@ Friends on the same home network can open `http://<your computer's address>:5173
 | Esc / P | Pause: resume, Q end the match, L back to the lobby |
 | R R (double-tap, or Home twice) | Jump straight back to your hangar (on foot) |
 | Mouse wheel | Zoom in/out |
+| V | Sound on / off (anywhere; music and effects volumes are in the lobby) |
 | B | Enemy bots on/off (Practice only) |
 | 1 / 2 / 3 | Bots easy / normal / hard (Practice only) |
 | N | New map, random environment (Practice only) |
