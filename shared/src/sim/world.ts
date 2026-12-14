@@ -1,4 +1,4 @@
-import { PILOT, SIDEARM, TRAINING_TARGET } from '../constants.ts';
+import { HANGAR_REPAIR, HEALTH_POD, PILOT, RECALL_SECONDS, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
 import { HANGAR_PAD } from '../map/jungle.ts';
 import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
@@ -15,7 +15,7 @@ import {
 } from '../mechs/defs.ts';
 import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
-import type { Bullet, GameEvent, Mech, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
+import type { Bullet, GameEvent, HealthPod, Mech, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
 type Damageable = Pilot | Mech | TrainingTarget;
@@ -45,6 +45,7 @@ export class World {
   readonly mechs: Mech[] = [];
   readonly bullets: Bullet[] = [];
   readonly targets: TrainingTarget[] = [];
+  readonly pods: HealthPod[] = [];
   /** Kills, deaths etc. per pilot id. */
   readonly stats = new Map<number, PilotStats>();
   time = 0;
@@ -84,6 +85,8 @@ export class World {
       moving: false,
       mechId: null,
       spawnShield: 0,
+      recall: null,
+      lastHitAgo: 99,
       boarding: null,
     };
     this.pilots.push(pilot);
@@ -123,6 +126,7 @@ export class World {
       secondaryAmmo: def.secondary?.ammo?.max ?? 0,
       ammoRegenWait: 0,
       lastHitAgo: 99,
+      repairing: false,
       primaryCooldown: 0,
       secondaryCooldown: 0,
       salvos: [],
@@ -161,6 +165,38 @@ export class World {
         respawnTimer: 0,
       });
     }
+  }
+
+  /** Scatters health pods around the map (default count scales with map size). */
+  addHealthPods(count = Math.round((HEALTH_POD.count * this.map.width * this.map.height) / (200 * 200))): void {
+    for (let i = 0; i < count; i++) {
+      const pod: HealthPod = { id: this.nextId++, x: 0, y: 0, full: false, active: false, respawnTimer: 0 };
+      if (this.placePod(pod)) this.pods.push(pod);
+    }
+  }
+
+  /** Puts a pod at a random open spot away from hangars and other pods, and rolls half / full. */
+  private placePod(pod: HealthPod): boolean {
+    const W = mapPixelWidth(this.map);
+    const H = mapPixelHeight(this.map);
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const x = this.rng.float(40, W - 40);
+      const y = this.rng.float(40, H - 40);
+      const t = terrainAtPoint(this.map, x, y);
+      if (t === Terrain.DeepWater || t === Terrain.ShallowWater) continue;
+      if (circleHitsSolid(this.map, x, y, HEALTH_POD.radius + 4)) continue;
+      if (this.map.spawns.some((_, slot) => {
+        const s = this.spawnPoint(slot);
+        return Math.hypot(s.x - x, s.y - y) < HEALTH_POD.hangarClearance;
+      })) continue;
+      if (this.pods.some((o) => o !== pod && o.active && Math.hypot(o.x - x, o.y - y) < 220)) continue;
+      pod.x = x;
+      pod.y = y;
+      pod.full = this.rng.chance(HEALTH_POD.fullChance);
+      pod.active = true;
+      return true;
+    }
+    return false;
   }
 
   spawnPoint(slot: number): { x: number; y: number } {
@@ -249,6 +285,7 @@ export class World {
     }
     this.updateBullets(dt);
     this.updateTargets(dt);
+    this.updatePods(dt);
     this.updateCooldowns(dt);
   }
 
@@ -264,13 +301,14 @@ export class World {
       pilot.respawnTimer -= dt;
       if (pilot.respawnTimer <= 0) {
         const spawn = this.spawnPoint(pilot.slot);
-        Object.assign(pilot, { x: spawn.x, y: spawn.y + 30, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS });
+        Object.assign(pilot, { x: spawn.x, y: spawn.y + 30, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, recall: null });
         this.events.push({ type: 'respawn', targetId: pilot.id });
       }
       return;
     }
 
     pilot.spawnShield = Math.max(0, pilot.spawnShield - dt);
+    pilot.lastHitAgo += dt;
 
     // Inside a mech: the pilot rides along; the mech handles the input.
     const mech = this.mechById(pilot.mechId);
@@ -303,6 +341,11 @@ export class World {
     }
 
     pilot.fireCooldown = Math.max(0, pilot.fireCooldown - dt);
+    // Resting on your own hangar pad heals you.
+    if (this.onHangarPad(pilot.slot, pilot.x, pilot.y) && pilot.lastHitAgo > HANGAR_REPAIR.calmSeconds) {
+      pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * dt);
+    }
+    this.updateRecall(pilot, input, dt);
     if (!input) {
       pilot.moving = false;
       return;
@@ -311,6 +354,7 @@ export class World {
     if (input.interact) {
       const mech = this.boardableMech(pilot);
       if (mech) {
+        this.cancelRecall(pilot);
         pilot.boarding = { mechId: mech.id, remaining: BOARDING_SECONDS };
         mech.reservedBy = pilot.id;
         return;
@@ -361,9 +405,59 @@ export class World {
     }
   }
 
+  /** Home key: a short countdown, then the pilot is back at their hangar. Press again to cancel. */
+  private updateRecall(pilot: Pilot, input: PlayerInput | undefined, dt: number): void {
+    if (input?.home) {
+      if (pilot.recall !== null) this.cancelRecall(pilot);
+      else if (!this.onHangarPad(pilot.slot, pilot.x, pilot.y)) {
+        pilot.recall = RECALL_SECONDS;
+        this.events.push({ type: 'recallStarted', pilotId: pilot.id });
+      }
+    }
+    if (pilot.recall === null) return;
+    pilot.recall -= dt;
+    if (pilot.recall > 0) return;
+    const from = { x: pilot.x, y: pilot.y };
+    const spawn = this.spawnPoint(pilot.slot);
+    pilot.x = spawn.x;
+    pilot.y = spawn.y + 30;
+    pilot.recall = null;
+    this.events.push({ type: 'recalled', pilotId: pilot.id, fromX: from.x, fromY: from.y });
+  }
+
+  private cancelRecall(pilot: Pilot): void {
+    if (pilot.recall === null) return;
+    pilot.recall = null;
+    this.events.push({ type: 'recallCancelled', pilotId: pilot.id });
+  }
+
+  /** Touching an active pod heals a hurt pilot on foot or a hurt mech. */
+  private updatePods(dt: number): void {
+    for (const pod of this.pods) {
+      if (!pod.active) {
+        pod.respawnTimer -= dt;
+        if (pod.respawnTimer <= 0 && this.placePod(pod)) this.events.push({ type: 'podSpawned', podId: pod.id });
+        continue;
+      }
+      let taker: Pilot | Mech | undefined;
+      for (const p of this.pilots) {
+        if (p.alive && p.mechId === null && !p.boarding && p.hp < p.maxHp && Math.hypot(p.x - pod.x, p.y - pod.y) < p.radius + HEALTH_POD.radius) taker = p;
+      }
+      for (const m of this.mechs) {
+        if (m.alive && m.pilotId !== null && m.altitude < 6 && m.hp < m.maxHp && Math.hypot(m.x - pod.x, m.y - pod.y) < m.def.radius + HEALTH_POD.radius) taker = m;
+      }
+      if (!taker) continue;
+      const amount = Math.min(taker.maxHp - taker.hp, pod.full ? taker.maxHp : taker.maxHp * HEALTH_POD.halfFraction);
+      taker.hp += amount;
+      pod.active = false;
+      pod.respawnTimer = this.rng.float(HEALTH_POD.respawnMin, HEALTH_POD.respawnMax);
+      this.events.push({ type: 'podTaken', podId: pod.id, x: pod.x, y: pod.y, full: pod.full, targetId: taker.id, amount });
+    }
+  }
+
   private exitMech(pilot: Pilot, mech: Mech): void {
     // Climb down at the front, where the canopy opens (the side the mech faces, toward the camera).
-    const front = Math.cos(mech.aim) < 0 ? Math.PI - 0.5 : 0.5;
+    const front = Math.sin(mech.aim) > 0.7 || Math.sin(mech.aim) < -0.7 ? mech.aim : Math.cos(mech.aim) < 0 ? Math.PI - 0.5 : 0.5;
     const spot = this.freeSpotAround(mech.x, mech.y, mech.def.radius + pilot.radius + 4, pilot.radius, front);
     pilot.x = spot.x;
     pilot.y = spot.y;
@@ -415,6 +509,9 @@ export class World {
     mech.secondaryCooldown = Math.max(0, mech.secondaryCooldown - dt);
     mech.lastHitAgo += dt;
     this.reloadAmmo(mech, dt);
+    // Repairs on its own hangar pad, once it's out of the fight for a moment.
+    mech.repairing = mech.hp < mech.maxHp && mech.lastHitAgo > HANGAR_REPAIR.calmSeconds && mech.altitude < 2 && this.onHangarPad(mech.homeSlot, mech.x, mech.y);
+    if (mech.repairing) mech.hp = Math.min(mech.maxHp, mech.hp + mech.maxHp * HANGAR_REPAIR.mechPerSecond * dt);
 
     let mx = input?.moveX ?? 0;
     let my = input?.moveY ?? 0;
@@ -788,6 +885,10 @@ export class World {
     const dealt = Math.min(entity.hp, amount);
     entity.hp = Math.max(0, entity.hp - amount);
     if (isMech) entity.lastHitAgo = 0;
+    if (isPilot) {
+      entity.lastHitAgo = 0;
+      this.cancelRecall(entity);
+    }
     const attacker = source.pilotId;
     if (attacker !== null && (isMech || isPilot)) this.statsFor(attacker).damageDealt += dealt;
     this.events.push({ type: 'hit', targetId: entity.id, x, y, damage: amount, attackerId: attacker });
@@ -804,6 +905,7 @@ export class World {
   private killPilot(pilot: Pilot, source: DamageSource): void {
     pilot.respawnTimer = PILOT.respawnSeconds;
     pilot.boarding = null;
+    pilot.recall = null;
     const res = this.mechs.find((m) => m.reservedBy === pilot.id);
     if (res) res.reservedBy = null;
     this.statsFor(pilot.id).deaths++;
@@ -860,6 +962,7 @@ export class World {
         secondaryAmmo: mech.def.secondary?.ammo?.max ?? 0,
         ammoRegenWait: 0,
         lastHitAgo: 99,
+        repairing: false,
         facing: Math.PI / 2,
         aim: Math.PI / 2,
         primaryCooldown: 0,

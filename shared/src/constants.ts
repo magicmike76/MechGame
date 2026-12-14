@@ -30,3 +30,28 @@ export const TRAINING_TARGET = {
   maxHp: 100,
   respawnSeconds: 3,
 } as const;
+
+/** Press Home (or R) on foot: after this many seconds the pilot is back at their hangar. Taking damage cancels it. */
+export const RECALL_SECONDS = 3;
+
+/** Repair rates on your own hangar pad (fraction of max health per second), after not being hit for a moment. */
+export const HANGAR_REPAIR = {
+  mechPerSecond: 0.12,
+  pilotPerSecond: 0.25,
+  /** Seconds since the last hit before repairs start. */
+  calmSeconds: 2,
+} as const;
+
+/** Health pods scattered around the map. */
+export const HEALTH_POD = {
+  /** Per 200 x 200 tile map (scaled with map area). */
+  count: 10,
+  radius: 8,
+  /** Chance a pod is a full heal; otherwise it restores half of max health. */
+  fullChance: 0.25,
+  halfFraction: 0.5,
+  respawnMin: 12,
+  respawnMax: 30,
+  /** Pods never spawn this close to a hangar (px). */
+  hangarClearance: 260,
+} as const;

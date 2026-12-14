@@ -156,7 +156,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
   breaker: {
     id: 'breaker',
     name: 'Breaker',
-    role: 'Heavy brawler. Flamethrower, grenade launcher and ground thrusters. Pushes trees over.',
+    role: 'Heavy brawler. Rotary machine gun, grenade launcher and ground thrusters. Pushes trees over.',
     heightFt: 42,
     height: 84,
     radius: 20,
@@ -167,7 +167,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
     flattensBushes: true,
     mudImmune: false,
     thrusters: { speedMultiplier: 1.75, fuel: 2.2, regenDelay: 1.3, regenRate: 0.45 },
-    primary: weapon({ name: 'Flamethrower', kind: 'flame', damage: 5, interval: 0.045, speed: 240, range: 160, spread: 0.22, pellets: 2, treeMultiplier: 4, mount: { forward: 20, height: 44 } }),
+    primary: weapon({ name: 'Rotary machine gun', kind: 'bullet', damage: 12, interval: 0.07, speed: 760, range: 600, spread: 0.05, mount: { forward: 22, height: 48 } }),
     secondary: weapon({ name: 'Grenade launcher', kind: 'grenade', damage: 70, interval: 1.4, speed: 330, range: 420, spread: 0.02, splash: 42, mount: { forward: 6, height: 70 } }),
     zoom: 1.45,
   },
@@ -195,7 +195,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
 export const MECH_ORDER: MechClassId[] = ['scout', 'striker', 'warden', 'breaker', 'titan'];
 
 /** A destroyed mech can be picked again by that player after this many seconds (same for every type). */
-export const MECH_COOLDOWN_SECONDS = 30;
+export const MECH_COOLDOWN_SECONDS = 10;
 
 /** Time to climb into a mech. */
 export const BOARDING_SECONDS = 0.8;

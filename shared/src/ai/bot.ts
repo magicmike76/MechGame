@@ -19,9 +19,15 @@ export interface BotOptions {
   sight: number;
   /** Seconds before it starts shooting at a newly spotted enemy. */
   reaction: number;
+  /** Seconds of shooting, then seconds of pause (bots don't hold the trigger forever). */
+  burst: number;
+  pause: number;
+  /** Lead the target (aim where it's going)? */
+  leads: boolean;
 }
 
-export const BOT_DEFAULTS: BotOptions = { aimError: 0.13, sight: 900, reaction: 0.7 };
+/** Easy-going defaults: shaky aim, slow to react, fires in bursts. */
+export const BOT_DEFAULTS: BotOptions = { aimError: 0.24, sight: 720, reaction: 1.3, burst: 1.3, pause: 1, leads: false };
 
 interface Enemy {
   id: number;
@@ -46,6 +52,8 @@ export class BotBrain {
   private interactWait = 0;
   private targetId = 0;
   private sighting = 0;
+  private burstTimer = 0;
+  private firing = true;
 
   readonly pilotId: number;
 
@@ -66,6 +74,11 @@ export class BotBrain {
       this.strafeTimer = this.rng.float(1.2, 3);
     }
     this.wobble += (this.rng.float(-1, 1) * this.opts.aimError - this.wobble) * Math.min(1, dt * 4);
+    this.burstTimer -= dt;
+    if (this.burstTimer <= 0) {
+      this.firing = !this.firing;
+      this.burstTimer = (this.firing ? this.opts.burst : this.opts.pause) * this.rng.float(0.7, 1.3);
+    }
 
     const mech = world.mechById(me.mechId);
     return mech ? this.fightInMech(world, me, mech, dt) : this.onFoot(world, me, dt);
@@ -79,7 +92,24 @@ export class BotBrain {
     // Shoot enemy pilots that come close while running.
     const enemy = this.nearestEnemy(world, me, me.x, me.y, 320, false);
     if (enemy) this.aimAt(input, me.x, me.y, enemy, 560, 0);
-    input.fire = !!enemy && !enemy.isMech;
+    input.fire = !!enemy && !enemy.isMech && this.firing;
+
+    // Far from home with nothing to drive nearby: recall to the hangar.
+    const home = world.spawnPoint(me.slot);
+    const homeDist = Math.hypot(home.x - me.x, home.y - me.y);
+    const mechNearby = want && Math.hypot(want.x - me.x, want.y - me.y) < 600;
+    if (homeDist > 900 && !mechNearby) {
+      if (me.recall === null && this.interactWait <= 0 && !enemy) {
+        input.home = true;
+        this.interactWait = 1;
+      }
+      if (me.recall !== null) return { ...input, fire: false };
+    }
+    const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 400) : undefined;
+    if (pod) {
+      this.steer(input, me.x, me.y, pod.x, pod.y, dt, 0);
+      return input;
+    }
 
     if (want) {
       this.steer(input, me.x, me.y, want.x, want.y, dt, want.def.radius + 4);
@@ -91,7 +121,6 @@ export class BotBrain {
       return input;
     }
     // Every mech is on cooldown: hold near home and fight on foot.
-    const home = world.spawnPoint(me.slot);
     const hunt = this.nearestEnemy(world, me, me.x, me.y, 500, false);
     if (hunt && !hunt.isMech) this.steer(input, me.x, me.y, hunt.x, hunt.y, dt, 120);
     else this.steer(input, me.x, me.y, home.x, home.y + 30, dt, 40);
@@ -123,6 +152,21 @@ export class BotBrain {
     const def = mech.def;
     const enemy = this.nearestEnemy(world, me, mech.x, mech.y, this.opts.sight, true);
 
+    const pod = mech.hp < mech.maxHp * 0.45 ? this.nearestPod(world, mech.x, mech.y, 900) : undefined;
+    if (!enemy || (pod && mech.hp < mech.maxHp * 0.3)) {
+      if (pod) {
+        this.steer(input, mech.x, mech.y, pod.x, pod.y, dt, 0);
+        input.jet = !!def.thrusters && mech.fuel > def.thrusters.fuel * 0.3;
+        if (enemy) {
+          this.aimAt(input, mech.x, mech.y, enemy, def.primary.speed, 0);
+          input.fire = this.firing && Math.hypot(enemy.x - mech.x, enemy.y - mech.y) < def.primary.range * 0.8;
+        } else {
+          input.aimAngle = Math.atan2(input.moveY, input.moveX) || mech.aim;
+          input.aimDistance = 200;
+        }
+        return input;
+      }
+    }
     if (!enemy) {
       if (!this.roam || Math.hypot(this.roam.x - mech.x, this.roam.y - mech.y) < 80) this.roam = this.randomRoamPoint(world);
       this.steer(input, mech.x, mech.y, this.roam.x, this.roam.y, dt, 0);
@@ -159,13 +203,13 @@ export class BotBrain {
     const shotSpeed = def.primary.speed;
     this.aimAt(input, mech.x, mech.y, enemy, shotSpeed, mech.altitude);
     const blockedByRock = this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y);
-    if (!blockedByRock && this.sighting <= 0) {
-      input.fire = dist < def.primary.range * 0.95;
+    if (!blockedByRock && this.sighting <= 0 && this.firing) {
+      input.fire = dist < def.primary.range * 0.85;
       const sec = def.secondary;
       if (sec) {
         const close = sec.pellets > 1 ? dist < sec.range * 0.8 : dist < sec.range * 0.95;
         const hasAmmo = !sec.ammo || mech.secondaryAmmo > 0;
-        input.fire2 = close && hasAmmo && dist > (sec.splash > 0 ? sec.splash + def.radius : 0);
+        input.fire2 = close && hasAmmo && this.rng.chance(0.5) && dist > (sec.splash > 0 ? sec.splash + def.radius : 0);
       }
     } else if (this.strafeTimer > 0.8) {
       this.strafeTimer = 0.8; // reposition sooner
@@ -205,7 +249,7 @@ export class BotBrain {
   /** Aims with a little lead (where the target will be) and a human-like wobble. */
   private aimAt(input: PlayerInput, x: number, y: number, e: Enemy, shotSpeed: number, _altitude: number): void {
     const d = Math.hypot(e.x - x, e.y - y);
-    const t = Math.min(1.2, d / Math.max(100, shotSpeed));
+    const t = this.opts.leads ? Math.min(1.2, d / Math.max(100, shotSpeed)) : 0;
     const ax = e.x + e.vx * t;
     const ay = e.y + e.vy * t;
     input.aimAngle = Math.atan2(ay - y, ax - x) + this.wobble;
@@ -241,6 +285,20 @@ export class BotBrain {
       return { mx: Math.cos(a), my: Math.sin(a) };
     }
     return { mx, my };
+  }
+
+  private nearestPod(world: World, x: number, y: number, range: number): { x: number; y: number } | undefined {
+    let best: { x: number; y: number } | undefined;
+    let bestD = range;
+    for (const p of world.pods) {
+      if (!p.active) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
   }
 
   private rockInTheWay(world: World, x0: number, y0: number, x1: number, y1: number): boolean {

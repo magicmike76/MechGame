@@ -22,7 +22,7 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,H,B,SPACE,E,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
     scene.input.mouse?.disableContextMenu();
     scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
@@ -54,6 +54,7 @@ export class KeyboardMouseInput {
         fire2: pointer.rightButtonDown(),
         jet: k.SPACE.isDown,
         interact: Phaser.Input.Keyboard.JustDown(k.E),
+        home: Phaser.Input.Keyboard.JustDown(k.HOME) || Phaser.Input.Keyboard.JustDown(k.R),
       },
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),

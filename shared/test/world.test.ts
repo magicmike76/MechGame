@@ -10,6 +10,9 @@ import {
   SIM_DT,
   Terrain,
   BotBrain,
+  HANGAR_REPAIR,
+  HEALTH_POD,
+  RECALL_SECONDS,
   World,
   terrainAtPoint,
 } from '../src/index.ts';
@@ -424,5 +427,109 @@ describe('bots', () => {
     }
     expect(boarded).toBe(true);
     expect(warden.hp).toBeLessThan(warden.maxHp);
+  });
+});
+
+describe('getting home and healing', () => {
+  it('Home key: after a short countdown the pilot is back at their hangar', () => {
+    const world = new World(openMap(100));
+    const p = world.addPilot(0, 'P');
+    p.x = 1200;
+    p.y = 1200;
+    world.step(SIM_DT, new Map([[p.id, input({ home: true })]]));
+    expect(p.recall).not.toBeNull();
+    run(world, new Map(), RECALL_SECONDS - 0.5);
+    expect(p.x).toBe(1200);
+    run(world, new Map(), 0.6);
+    expect(world.onHangarPad(p.slot, p.x, p.y)).toBe(true);
+    expect(p.recall).toBeNull();
+  });
+
+  it('taking damage cancels the recall', () => {
+    const world = new World(openMap(100));
+    const p = world.addPilot(0, 'P');
+    const enemy = world.addPilot(1, 'E');
+    p.x = 1200;
+    p.y = 1200;
+    enemy.x = 1050;
+    enemy.y = 1200;
+    world.step(SIM_DT, new Map([[p.id, input({ home: true })]]));
+    run(world, new Map([[enemy.id, input({ fire: true })]]), 0.6);
+    expect(p.recall).toBeNull();
+    run(world, new Map(), RECALL_SECONDS);
+    expect(world.onHangarPad(p.slot, p.x, p.y)).toBe(false);
+  });
+
+  it('mechs repair on their own hangar pad', () => {
+    const world = new World(openMap(100));
+    const p = world.addPilot(0, 'P');
+    const [scout] = world.addHangarRoster(0);
+    scout.pilotId = p.id;
+    p.mechId = scout.id;
+    scout.hp = 50;
+    run(world, new Map(), HANGAR_REPAIR.calmSeconds + 1);
+    expect(scout.hp).toBeGreaterThan(50);
+    run(world, new Map(), 12);
+    expect(scout.hp).toBe(scout.maxHp);
+    // but not on someone else's pad
+    const other = world.addMech('scout', 1, 0);
+    other.pilotId = p.id;
+    other.hp = 50;
+    const spawn = world.spawnPoint(0);
+    other.x = spawn.x;
+    other.y = spawn.y + 40;
+    run(world, new Map(), 5);
+    expect(other.hp).toBe(50);
+  });
+
+  it('health pods heal half or full, then reappear somewhere else', () => {
+    const world = new World(openMap(100));
+    world.addHealthPods(12);
+    expect(world.pods.length).toBeGreaterThan(6);
+    const fulls = world.pods.filter((p) => p.full).length;
+    expect(fulls).toBeLessThan(world.pods.length);
+    const p = world.addPilot(0, 'P');
+    const pod = world.pods[0];
+    p.hp = 10;
+    p.x = pod.x;
+    p.y = pod.y;
+    world.step(SIM_DT, new Map());
+    expect(pod.active).toBe(false);
+    expect(p.hp).toBe(pod.full ? p.maxHp : 10 + p.maxHp * HEALTH_POD.halfFraction);
+    const before = { x: pod.x, y: pod.y };
+    run(world, new Map(), HEALTH_POD.respawnMax + 1);
+    expect(pod.active).toBe(true);
+    expect(pod.x !== before.x || pod.y !== before.y).toBe(true);
+  });
+
+  it('roughly a quarter of pods are full heals', () => {
+    let full = 0;
+    let total = 0;
+    for (let seed = 1; seed < 30; seed++) {
+      const map = openMap(100);
+      map.seed = seed;
+      const world = new World(map);
+      world.addHealthPods(10);
+      full += world.pods.filter((p) => p.full).length;
+      total += world.pods.length;
+    }
+    expect(full / total).toBeGreaterThan(0.15);
+    expect(full / total).toBeLessThan(0.35);
+  });
+
+  it('healthy players leave pods alone', () => {
+    const world = new World(openMap(100));
+    world.addHealthPods(5);
+    const p = world.addPilot(0, 'P');
+    p.x = world.pods[0].x;
+    p.y = world.pods[0].y;
+    world.step(SIM_DT, new Map());
+    expect(world.pods[0].active).toBe(true);
+  });
+
+  it('the Breaker has a long-range machine gun now, and destroyed mechs return after 10 s', () => {
+    expect(MECHS.breaker.primary.kind).toBe('bullet');
+    expect(MECHS.breaker.primary.range).toBeGreaterThan(500);
+    expect(MECH_COOLDOWN_SECONDS).toBe(10);
   });
 });

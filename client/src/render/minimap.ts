@@ -84,6 +84,7 @@ export class Minimap {
     hangars: { x: number; y: number; color: number }[],
     mechs: { x: number; y: number; color: number; mine: boolean }[] = [],
     pilots: { x: number; y: number; color: number }[] = [],
+    pods: { x: number; y: number; color: number }[] = [],
   ): void {
     const s = this.size / (this.map.width * this.map.tileSize);
     const g = this.overlay;
@@ -98,6 +99,12 @@ export class Minimap {
       const size = m.mine ? 5 : 3;
       g.fillStyle(0x000000, 1).fillRect(this.x + m.x * s - size / 2 - 1, this.y + m.y * s - size / 2 - 1, size + 2, size + 2);
       g.fillStyle(m.mine ? 0xffffff : m.color, 1).fillRect(this.x + m.x * s - size / 2, this.y + m.y * s - size / 2, size, size);
+    }
+    for (const p of pods) {
+      const px = this.x + p.x * s;
+      const py = this.y + p.y * s;
+      g.fillStyle(0x000000, 0.8).fillRect(px - 2.5, py - 1, 5, 2).fillRect(px - 1, py - 2.5, 2, 5);
+      g.fillStyle(p.color, 1).fillRect(px - 2, py - 0.5, 4, 1).fillRect(px - 0.5, py - 2, 1, 4);
     }
     for (const p of pilots) {
       g.fillStyle(0x000000, 1).fillCircle(this.x + p.x * s, this.y + p.y * s, 2.2);

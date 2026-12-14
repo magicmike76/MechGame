@@ -16,9 +16,11 @@ export interface PlayerInput {
   jet: boolean;
   /** Enter / exit a mech. True only on the tick the key was pressed. */
   interact: boolean;
+  /** Start (or cancel) the recall to the home hangar. True only on the tick the key was pressed. */
+  home: boolean;
 }
 
-export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false };
+export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false, home: false };
 
 export interface Pilot {
   id: number;
@@ -43,6 +45,10 @@ export interface Pilot {
   mechId: number | null;
   /** Brief protection after respawning (seconds left). */
   spawnShield: number;
+  /** Seconds left until the recall to the home hangar completes (null = not recalling). */
+  recall: number | null;
+  /** Seconds since the pilot last took damage. */
+  lastHitAgo: number;
   /** Climbing into a mech: which one and how long is left. */
   boarding: { mechId: number; remaining: number } | null;
 }
@@ -80,6 +86,8 @@ export interface Mech {
   ammoRegenWait: number;
   /** Seconds since the mech last took damage (for smoke and hit flashes). */
   lastHitAgo: number;
+  /** Being repaired on its home hangar pad this tick. */
+  repairing: boolean;
   primaryCooldown: number;
   secondaryCooldown: number;
   /** Remaining shots of salvos in progress. */
@@ -115,6 +123,16 @@ export interface Bullet {
   traveled: number;
 }
 
+/** A health pod lying on the map. Touch it to heal (half or full). It reappears somewhere else later. */
+export interface HealthPod {
+  id: number;
+  x: number;
+  y: number;
+  full: boolean;
+  active: boolean;
+  respawnTimer: number;
+}
+
 /** Practice dummy near the hangar so shooting can be tried before there are enemies. */
 export interface TrainingTarget {
   id: number;
@@ -142,7 +160,12 @@ export type GameEvent =
   | { type: 'mechDestroyed'; mechId: number; x: number; y: number; pilotId: number | null; killerId: number | null; weapon: string }
   /** A pilot was killed. killerId is the pilot who did it (null if nobody, e.g. the map). */
   | { type: 'killed'; victimId: number; killerId: number | null; weapon: string; x: number; y: number }
-  | { type: 'mechReady'; mechId: number };
+  | { type: 'mechReady'; mechId: number }
+  | { type: 'recallStarted'; pilotId: number }
+  | { type: 'recallCancelled'; pilotId: number }
+  | { type: 'recalled'; pilotId: number; fromX: number; fromY: number }
+  | { type: 'podTaken'; podId: number; x: number; y: number; full: boolean; targetId: number; amount: number }
+  | { type: 'podSpawned'; podId: number }
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {

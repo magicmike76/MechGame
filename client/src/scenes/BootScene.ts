@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { MECH_ORDER, VARIANTS_PER_PROP } from '@mech/shared';
-import { WALK_FRAMES, paintMechArm, paintMechBody, paintScorch, paintShadow } from '../render/mechArt.ts';
+import { MECH_VIEWS, WALK_FRAMES, paintHealthPod, paintMechArm, paintMechBody, paintScorch, paintShadow } from '../render/mechArt.ts';
 import {
   type SpriteArt,
   TEAM_COLORS,
@@ -47,13 +47,20 @@ export class BootScene extends Phaser.Scene {
     add('stump', paintStump());
     add('shadow', paintShadow());
     add('scorch', paintScorch());
-    TEAM_COLORS.forEach((color, slot) => {
-      for (const classId of MECH_ORDER) {
-        for (let f = 0; f < WALK_FRAMES; f++) add(`mech_${classId}_${slot}_${f}`, paintMechBody(classId, color, f));
-        add(`mech_${classId}_${slot}_open`, paintMechBody(classId, color, 0, true));
-        add(`arm_${classId}_${slot}`, paintMechArm(classId, color));
+    // Mechs: three views x (4 walk frames + canopy open), each with a team-colour trim layer.
+    for (const classId of MECH_ORDER) {
+      for (const view of MECH_VIEWS) {
+        for (const trim of [false, true]) {
+          const suffix = trim ? '_trim' : '';
+          for (let f = 0; f < WALK_FRAMES; f++) add(`mech_${classId}_${view}_${f}${suffix}`, paintMechBody(classId, view, f, false, trim));
+          if (view !== 'back') add(`mech_${classId}_${view}_open${suffix}`, paintMechBody(classId, view, 0, true, trim));
+        }
       }
-    });
+      add(`arm_${classId}`, paintMechArm(classId, false));
+      add(`arm_${classId}_trim`, paintMechArm(classId, true));
+    }
+    add('pod_half', paintHealthPod(false));
+    add('pod_full', paintHealthPod(true));
     this.scene.start('game');
   }
 }

@@ -96,6 +96,17 @@ export class Fx {
     if (Math.random() < 0.5) this.burst(x, groundY, 0xa89878, 1, 30, 0.7, 2.5 * size, { angle: direction, spread: 0.6, rise: 8, grow: 2.5 });
   }
 
+  /** Green repair sparks drifting up. */
+  repair(x: number, y: number): void {
+    this.burst(x, y, 0x7dffa0, 1, 10, 0.6, 1.1, { additive: true, rise: 25, grow: 0.3 });
+  }
+
+  /** Burst of light where a health pod is taken or a pilot is recalled. */
+  flash(x: number, y: number, color: number, size: number): void {
+    this.ring(x, y, color, 0.6, size);
+    this.burst(x, y - 6, color, 12, 50, 0.6, 1.4, { additive: true, rise: 30, grow: 0.4 });
+  }
+
   /** Dark smoke rising from a badly damaged mech. */
   smoke(x: number, y: number, size: number): void {
     this.burst(x, y, Math.random() < 0.5 ? 0x3c3a37 : 0x56524c, 1, 8, 1.4, 2 * size, { rise: 22, grow: 3 });

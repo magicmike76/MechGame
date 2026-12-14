@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import {
   BOARDING_SECONDS,
+  RECALL_SECONDS,
   BotBrain,
   type GameEvent,
   type GameMap,
@@ -29,7 +30,7 @@ import { KeyboardMouseInput } from '../input/actions.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
-import { ART_RES, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
+import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
@@ -76,7 +77,12 @@ function placeUpright<T extends Phaser.GameObjects.Image>(image: T, key: string)
 interface MechView {
   shadow: Phaser.GameObjects.Image;
   body: Phaser.GameObjects.Image;
+  /** Team-colour stripes and lights, tinted with the pilot's colour (grey when empty). */
+  trim: Phaser.GameObjects.Image;
   arm: Phaser.GameObjects.Image;
+  armTrim: Phaser.GameObjects.Image;
+  /** Team colour of the glowing outline currently applied (-1 = none). */
+  glowColor: number;
   tag: Phaser.GameObjects.Text;
   /** How far it has sunk into deep water (px), smoothed. */
   sink: number;
@@ -156,6 +162,8 @@ export class GameScene extends Phaser.Scene {
   private accumulator = 0;
   private lastFrameAt = 0;
   private pendingInteract = false;
+  private pendingHome = false;
+  private podSprites = new Map<number, Phaser.GameObjects.Image>();
   /** Mouse-wheel zoom adjustment, multiplied onto the automatic zoom. */
   private zoomScale = 1;
   private showHelp = true;
@@ -185,9 +193,12 @@ export class GameScene extends Phaser.Scene {
     }
     for (let slot = 0; slot < this.map.spawns.length; slot++) this.world.addHangarRoster(slot);
     this.world.addTrainingTargets(0, 6);
+    this.world.addHealthPods();
+    this.podSprites.clear();
     this.accumulator = 0;
     this.lastFrameAt = 0;
     this.pendingInteract = false;
+    this.pendingHome = false;
     this.killFeed = [];
     this.banner = null;
     this.lastDeath = null;
@@ -212,6 +223,12 @@ export class GameScene extends Phaser.Scene {
     worldObjects.push(...this.buildProps());
     for (const d of placeDecor(this.map)) {
       worldObjects.push(placeUpright(this.add.image(d.x, d.y, d.key), d.key).setScale(d.scale).setDepth(depthFor(d.y)));
+    }
+    for (const pod of this.world.pods) {
+      const key = pod.full ? 'pod_full' : 'pod_half';
+      const sprite = placeUpright(this.add.image(pod.x, pod.y, key), key).setScale(1 / ART_RES).setDepth(depthFor(pod.y));
+      this.podSprites.set(pod.id, sprite);
+      worldObjects.push(sprite);
     }
     for (const t of this.world.targets) {
       const sprite = placeUpright(this.add.image(t.x, t.y, 'target'), 'target').setDepth(depthFor(t.y));
@@ -313,6 +330,7 @@ export class GameScene extends Phaser.Scene {
     this.showScoreboard = actions.scoreboard;
     if (actions.zoom !== 0) this.zoomScale = Phaser.Math.Clamp(this.zoomScale * (actions.zoom > 0 ? 1.15 : 1 / 1.15), 0.5, 2);
     if (actions.input.interact) this.pendingInteract = true;
+    if (actions.input.home) this.pendingHome = true;
 
     // Fixed-rate simulation: identical to what the multiplayer server will run.
     // Uses the real elapsed time (not Phaser's smoothed delta) so slow computers don't run in slow motion.
@@ -322,8 +340,9 @@ export class GameScene extends Phaser.Scene {
     this.accumulator += dt;
     while (this.accumulator >= SIM_DT) {
       // A key press counts once, on the first simulation tick after it happened.
-      const inputs = new Map<number, PlayerInput>([[this.player.id, { ...actions.input, interact: this.pendingInteract }]]);
+      const inputs = new Map<number, PlayerInput>([[this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome }]]);
       this.pendingInteract = false;
+      this.pendingHome = false;
       for (const bot of this.bots) inputs.set(bot.pilotId, this.botsEnabled ? bot.think(this.world, SIM_DT) : NO_INPUT);
       this.world.step(SIM_DT, inputs);
       this.accumulator -= SIM_DT;
@@ -333,6 +352,7 @@ export class GameScene extends Phaser.Scene {
     this.syncMechs(dt);
     this.syncPilots();
     this.syncTargets();
+    this.syncPods();
     this.updateWrecks();
     const focus = this.world.mechById(this.player.mechId) ?? this.player;
     this.fadeCanopiesNear(focus.x, focus.y, this.player.alive);
@@ -372,9 +392,8 @@ export class GameScene extends Phaser.Scene {
         const mech = this.world.mechById(event.mechId);
         const view = this.pilotViews.get(event.pilotId);
         if (mech && view) {
-          const info = mechArtInfo(mech.classId);
-          const dir = Math.cos(mech.aim) < 0 ? -1 : 1;
-          view.anim = { fromX: mech.x + dir * info.cockpit.x, fromY: mech.y, fromLift: info.cockpit.y, start: now, duration: CLIMB_DOWN_MS, arc: 0 };
+          const h = this.hatchOf(mech);
+          view.anim = { fromX: h.hatchX, fromY: h.groundY, fromLift: h.lift, start: now, duration: CLIMB_DOWN_MS, arc: 0 };
           this.canopyOpenUntil.set(mech.id, now + CANOPY_OPEN_MS);
         }
         break;
@@ -385,6 +404,32 @@ export class GameScene extends Phaser.Scene {
       case 'killed':
         this.onKilled(event);
         break;
+      case 'podTaken': {
+        this.fx.flash(event.x, event.y, event.full ? 0xffd166 : 0x5be37d, 10);
+        const mine = event.targetId === this.player.id || event.targetId === this.player.mechId;
+        const label = event.full ? 'FULL HEAL' : '+50% HEALTH';
+        const text = this.addWorld(
+          this.add
+            .text(event.x, event.y - 22, label, { fontFamily: FONT, fontSize: mine ? '10px' : '8px', fontStyle: 'bold', color: event.full ? '#ffd166' : '#7dffa0', stroke: '#000', strokeThickness: 2 })
+            .setOrigin(0.5)
+            .setResolution(4)
+            .setDepth(DEPTH_OVERLAY + 2),
+        );
+        this.floatAway(text);
+        break;
+      }
+      case 'recallStarted':
+        if (event.pilotId === this.player.id) this.showBanner('Returning to your hangar… (taking damage cancels it)', '#9ad1ff', 1500);
+        break;
+      case 'recallCancelled':
+        if (event.pilotId === this.player.id) this.showBanner('Return to hangar cancelled', '#ff9a7a', 1500);
+        break;
+      case 'recalled': {
+        const pilot = this.world.pilotById(event.pilotId);
+        this.fx.flash(event.fromX, event.fromY, 0x9ad1ff, 8);
+        if (pilot) this.fx.flash(pilot.x, pilot.y, 0x9ad1ff, 8);
+        break;
+      }
       case 'respawn':
         if (event.targetId === this.player.id) this.lastDeath = null;
         break;
@@ -455,7 +500,7 @@ export class GameScene extends Phaser.Scene {
         .setScale(1 / ART_RES)
         .setFlipX(view.body.flipX)
         .setTint(0x3a3430)
-        .setDepth(depthFor(mech.y)),
+        .setDepth(depthFor(mech.y) + 0.002),
     );
     this.tweens.add({ targets: wreck, alpha: 0, delay: 7000, duration: 2500, onComplete: () => wreck.destroy() });
     this.wrecks.push({ x: mech.x, y: mech.y - mech.def.height * 0.5, until: this.time.now + 8000, size: mech.def.radius / 12 });
@@ -470,7 +515,7 @@ export class GameScene extends Phaser.Scene {
     const mine = event.killerId === this.player.id || event.pilotId === this.player.id;
     this.pushFeed(killer ? `${killer} destroyed ${owner} ${mech.def.name}  [${event.weapon}]` : `${owner} ${mech.def.name} was destroyed`, mine);
     if (event.pilotId === this.player.id) {
-      this.showBanner(`Your ${mech.def.name} was destroyed!\nRun to your hangar for another mech (this one is back in ${MECH_COOLDOWN_SECONDS}s).`, '#ff9a7a', 4500);
+      this.showBanner(`Your ${mech.def.name} was destroyed!\nPress Home (or R) to return to your hangar for another mech. This one is back in ${MECH_COOLDOWN_SECONDS}s.`, '#ff9a7a', 4500);
     } else if (event.killerId === this.player.id) {
       this.showBanner(`You destroyed ${owner} ${mech.def.name}!`, '#ffd166');
     }
@@ -555,18 +600,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildMechView(m: Mech): Phaser.GameObjects.GameObject[] {
-    const bodyKey = `mech_${m.classId}_${m.homeSlot}_0`;
-    const armKey = `arm_${m.classId}_${m.homeSlot}`;
+    const bodyKey = `mech_${m.classId}_front_0`;
+    const armKey = `arm_${m.classId}`;
     const view: MechView = {
       shadow: this.add.image(m.x, m.y, 'shadow').setDepth(DEPTH_SHADOWS),
       body: placeUpright(this.add.image(m.x, m.y, bodyKey), bodyKey).setScale(1 / ART_RES),
+      trim: placeUpright(this.add.image(m.x, m.y, `${bodyKey}_trim`), `${bodyKey}_trim`).setScale(1 / ART_RES),
       arm: placeUpright(this.add.image(m.x, m.y, armKey), armKey).setScale(1 / ART_RES),
+      armTrim: placeUpright(this.add.image(m.x, m.y, `${armKey}_trim`), `${armKey}_trim`).setScale(1 / ART_RES),
+      glowColor: -1,
       tag: this.nameTag(),
       sink: 0,
       wadeTimer: 0,
     };
     this.mechViews.set(m.id, view);
-    return [view.shadow, view.body, view.arm, view.tag];
+    return [view.shadow, view.body, view.trim, view.arm, view.armTrim, view.tag];
   }
 
   private buildPilotView(p: Pilot): Phaser.GameObjects.GameObject[] {
@@ -583,6 +631,24 @@ export class GameScene extends Phaser.Scene {
 
   // ───────────────────────────── per-frame sync ─────────────────────────────
 
+  /** Which way the mech is drawn: front when facing down the screen, back when facing up, else side. */
+  private viewOf(m: Mech): ArtView {
+    const s = Math.sin(m.aim);
+    return s > 0.7 ? 'front' : s < -0.7 ? 'back' : 'side';
+  }
+
+  /** Where the pilot stands to climb in, and the cockpit hatch they climb to. */
+  private hatchOf(m: Mech): { groundX: number; groundY: number; hatchX: number; lift: number; depth: number } {
+    const info = mechArtInfo(m.classId);
+    const view = this.viewOf(m);
+    if (view === 'side') {
+      const dir = Math.cos(m.aim) < 0 ? -1 : 1;
+      return { groundX: m.x + dir * (m.def.radius + 3), groundY: m.y + 3, hatchX: m.x + dir * info.cockpit.x, lift: info.cockpit.y, depth: depthFor(m.y) + 0.05 };
+    }
+    if (view === 'front') return { groundX: m.x, groundY: m.y + m.def.radius * 0.45 + 3, hatchX: m.x, lift: info.cockpit.y, depth: depthFor(m.y) + 0.05 };
+    return { groundX: m.x, groundY: m.y - 3, hatchX: m.x, lift: info.cockpit.y, depth: depthFor(m.y) - 0.05 };
+  }
+
   private canopyOpen(m: Mech): boolean {
     return m.reservedBy !== null || this.time.now < (this.canopyOpenUntil.get(m.id) ?? 0);
   }
@@ -596,39 +662,62 @@ export class GameScene extends Phaser.Scene {
       const v = this.mechViews.get(m.id)!;
       v.shadow.setVisible(m.alive);
       v.body.setVisible(m.alive);
+      v.trim.setVisible(m.alive);
       v.arm.setVisible(m.alive);
+      v.armTrim.setVisible(m.alive);
       v.tag.setVisible(false);
       if (!m.alive) {
         v.sink = 0;
         continue;
       }
       const info = mechArtInfo(m.classId);
-      const facingLeft = Math.cos(m.aim) < 0;
-      const dir = facingLeft ? -1 : 1;
+      const view = this.viewOf(m);
+      const facingLeft = view === 'side' && Math.cos(m.aim) < 0;
+      const dir = view === 'side' ? (facingLeft ? -1 : 1) : 0;
       const lift = m.altitude;
       const onGround = lift < 2;
       const wading = onGround && terrainAtPoint(this.map, m.x, m.y) === Terrain.DeepWater;
       v.sink += ((wading ? m.def.height * 0.2 : 0) - v.sink) * Math.min(1, dt * 5);
       const frame = m.moving && onGround ? Math.floor(m.stride / (m.def.radius * 0.9)) % WALK_FRAMES : 0;
       const bob = m.moving && onGround ? Math.abs(Math.sin((m.stride / (m.def.radius * 0.9)) * Math.PI * 0.5)) * 1.2 : 0;
-      const key = this.canopyOpen(m) && !m.moving ? `mech_${m.classId}_${m.homeSlot}_open` : `mech_${m.classId}_${m.homeSlot}_${frame}`;
+      const open = this.canopyOpen(m) && !m.moving && view !== 'back';
+      const key = open ? `mech_${m.classId}_${view}_open` : `mech_${m.classId}_${view}_${frame}`;
       const bodyY = m.y - lift - bob + v.sink;
+      const pilot = this.world.pilotById(m.pilotId);
+      const team = pilot ? hexToNumber(teamColor(pilot.team)) : 0x9aa1a8;
       v.body.setTexture(key).setPosition(m.x, bodyY).setFlipX(facingLeft).setDepth(depthFor(m.y));
+      v.trim.setTexture(`${key}_trim`).setPosition(m.x, bodyY).setFlipX(facingLeft).setDepth(depthFor(m.y) + 0.001).setTint(team);
+      // A glowing outline in the pilot's colour, so you can tell whose mech it is at a glance.
+      const glow = pilot ? team : -1;
+      if (glow !== v.glowColor && v.body.preFX) {
+        v.body.preFX.clear();
+        if (glow >= 0) v.body.preFX.addGlow(glow, 3, 0, false, 0.1, 10);
+        v.glowColor = glow;
+      }
       // Wading: the legs disappear under the water line.
       if (v.sink > 0.3) {
         const frameH = v.body.frame.height;
         const foot = (SPRITE_ORIGINS.get(key)?.y ?? 1) * frameH;
-        v.body.setCrop(0, 0, v.body.frame.width, Math.max(0, foot - v.sink * ART_RES));
-      } else v.body.setCrop();
+        const visibleH = Math.max(0, foot - v.sink * ART_RES);
+        v.body.setCrop(0, 0, v.body.frame.width, visibleH);
+        v.trim.setCrop(0, 0, v.body.frame.width, visibleH);
+      } else {
+        v.body.setCrop();
+        v.trim.setCrop();
+      }
       // Flash when hit.
       if (m.lastHitAgo < 0.07) v.body.setTint(0xffb0a0);
       else v.body.clearTint();
-      const aimingUp = Math.sin(m.aim) < -0.25;
-      v.arm
-        .setPosition(m.x + dir * info.shoulder.x, bodyY - info.shoulder.y)
-        .setRotation(m.aim)
-        .setFlipY(facingLeft)
-        .setDepth(depthFor(m.y) + (aimingUp ? -0.01 : 0.01));
+      // The rotating weapon arm is only used in the side view (front/back views have their guns painted on).
+      const showArm = view === 'side';
+      v.arm.setVisible(showArm);
+      v.armTrim.setVisible(showArm);
+      if (showArm) {
+        const aimingUp = Math.sin(m.aim) < -0.25;
+        const armDepth = depthFor(m.y) + (aimingUp ? -0.01 : 0.01);
+        v.arm.setPosition(m.x + dir * info.shoulder.x, bodyY - info.shoulder.y).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth);
+        v.armTrim.setPosition(v.arm.x, v.arm.y).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth + 0.001).setTint(team);
+      }
       const shadowScale = Math.max(0.5, 1 - lift / 80);
       const w = ((m.def.radius * 2.6) / 64) * shadowScale;
       v.shadow.setPosition(m.x, m.y).setScale(w, w * 1.1).setAlpha(wading ? 0 : shadowScale);
@@ -642,12 +731,16 @@ export class GameScene extends Phaser.Scene {
       }
 
       // Jetpack flames, or ground-thruster jets blowing backward.
-      if (lift > 0.5 && info.thruster && Math.random() < dt * 60) {
+      if (lift > 0.5 && Math.random() < dt * 60) {
         this.fx.thruster(m.x + dir * info.thruster.x, m.y - info.thruster.y - lift + 10);
       }
-      if (m.boosting && info.thruster && Math.random() < dt * 60) {
+      if (m.boosting && Math.random() < dt * 60) {
         const back = Math.atan2(-m.vy, -m.vx);
         this.fx.boost(m.x + dir * info.thruster.x, bodyY - info.thruster.y, m.y, back, m.def.radius / 14);
+      }
+      // Sparks of repair on the home hangar pad.
+      if (m.repairing && Math.random() < dt * 10) {
+        this.fx.repair(m.x + (Math.random() - 0.5) * m.def.radius * 1.6, bodyY - Math.random() * m.def.height);
       }
       // Smoke pours out of badly damaged mechs.
       if (m.hp < m.maxHp * 0.4 && Math.random() < dt * (m.hp < m.maxHp * 0.2 ? 14 : 6)) {
@@ -655,7 +748,6 @@ export class GameScene extends Phaser.Scene {
       }
 
       // Team ring on the ground under piloted mechs.
-      const pilot = this.world.pilotById(m.pilotId);
       if (pilot && !wading) {
         marks.lineStyle(1.5, hexToNumber(teamColor(pilot.team)), 0.75).strokeEllipse(m.x, m.y, m.def.radius * 2.3, m.def.radius * 0.95);
       }
@@ -700,25 +792,22 @@ export class GameScene extends Phaser.Scene {
       if (p.boarding) {
         const mech = this.world.mechById(p.boarding.mechId);
         if (mech) {
-          const info = mechArtInfo(mech.classId);
-          const dir = Math.cos(mech.aim) < 0 ? -1 : 1;
-          const frontX = mech.x + dir * (mech.def.radius + 3);
-          const frontY = mech.y + 3;
+          const h = this.hatchOf(mech);
           const t = 1 - p.boarding.remaining / BOARDING_SECONDS;
           if (t < 0.35) {
             const k = t / 0.35;
-            x = p.x + (frontX - p.x) * k;
-            y = p.y + (frontY - p.y) * k;
-            flip = frontX < p.x;
+            x = p.x + (h.groundX - p.x) * k;
+            y = p.y + (h.groundY - p.y) * k;
+            flip = h.groundX < p.x;
           } else {
             const k = Math.min(1, (t - 0.35) / 0.5);
-            x = frontX + (mech.x + dir * info.cockpit.x - frontX) * k;
-            y = frontY;
-            lift = info.cockpit.y * k;
-            flip = dir > 0 ? true : false; // facing the mech while climbing
+            x = h.groundX + (h.hatchX - h.groundX) * k;
+            y = h.groundY;
+            lift = h.lift * k;
+            flip = h.hatchX < h.groundX; // facing the mech while climbing
             if (t > 0.85) alpha = Math.max(0, (1 - t) / 0.15);
           }
-          depth = depthFor(mech.y) + 0.05;
+          depth = h.depth;
         }
       }
       // Climbing down (or being thrown out of a destroyed mech).
@@ -729,7 +818,7 @@ export class GameScene extends Phaser.Scene {
           x = v.anim.fromX + (p.x - v.anim.fromX) * k;
           y = v.anim.fromY + (p.y + sink - v.anim.fromY) * k;
           lift = v.anim.fromLift * (1 - k) + v.anim.arc * 4 * k * (1 - k);
-          depth = Math.max(depthFor(y), depthFor(v.anim.fromY) + 0.05);
+          depth = depthFor(Math.max(y, v.anim.fromY)) + 0.05;
         }
       }
 
@@ -759,6 +848,21 @@ export class GameScene extends Phaser.Scene {
     if (boardable) {
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
       g.lineStyle(1.5, 0xfff1a8, 0.5 + pulse * 0.4).strokeEllipse(boardable.x, boardable.y, boardable.def.radius * 2.6, boardable.def.radius * 1.1);
+    }
+  }
+
+  /** Health pods bob and glow; taken pods vanish until they reappear somewhere else. */
+  private syncPods(): void {
+    const now = this.time.now;
+    for (const pod of this.world.pods) {
+      const sprite = this.podSprites.get(pod.id)!;
+      sprite.setVisible(pod.active);
+      if (!pod.active) continue;
+      const key = pod.full ? 'pod_full' : 'pod_half';
+      const bob = Math.sin(now * 0.004 + pod.id) * 1.2;
+      sprite.setTexture(key).setPosition(pod.x, pod.y - 2 + bob).setDepth(depthFor(pod.y));
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.006 + pod.id);
+      this.groundMarks.lineStyle(1.2, pod.full ? 0xffd166 : 0x5be37d, 0.35 + pulse * 0.4).strokeEllipse(pod.x, pod.y, 16 + pulse * 4, 6 + pulse * 1.5);
     }
   }
 
@@ -988,16 +1092,29 @@ export class GameScene extends Phaser.Scene {
       this.mechPanelText.setVisible(false);
     }
 
-    // Prompt to climb in / out.
+    // Recall progress bar.
+    if (p.recall !== null && p.alive) {
+      const f = 1 - p.recall / RECALL_SECONDS;
+      bar(width / 2 - 110, height - 140, 220, 10, f, 0x9ad1ff);
+    }
+
+    // Prompt to climb in / out (or to head home).
     const boardable = this.world.boardableMech(p);
+    const home = this.world.spawnPoint(p.slot);
+    const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
     if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
+    else if (p.recall !== null && p.alive) this.promptText.setText(`Returning to your hangar in ${Math.ceil(p.recall)}…   (Home / R to cancel)`).setVisible(true);
     else if (boardable) {
       const d = boardable.def;
       const weapons = d.secondary ? `${d.primary.name} + ${d.secondary.name}` : d.primary.name;
       const extra = d.jetpack ? ' · Jetpack' : d.thrusters ? ' · Thrusters' : '';
       this.promptText.setText(`Press E to climb into the ${d.name.toUpperCase()} (${d.heightFt} ft)\n${d.role}\n${weapons}${extra}`).setVisible(true);
+    } else if (mech && mech.repairing) {
+      this.promptText.setText(`Repairing in your hangar…  ${Math.round((mech.hp / mech.maxHp) * 100)}%`).setVisible(true);
     } else if (mech && mech.altitude <= 2 && now % 6000 < 3000 && mech.hp === mech.maxHp && !mech.moving) {
       this.promptText.setText('Press E to climb out').setVisible(true);
+    } else if (!mech && p.alive && farFromHome) {
+      this.promptText.setText('On foot and far from home?  Press Home (or R) to return to your hangar').setVisible(true);
     } else this.promptText.setVisible(false);
 
     let ground = TERRAIN_NAMES[terrainAtPoint(this.map, p.x, p.y)] ?? '';
@@ -1049,12 +1166,16 @@ export class GameScene extends Phaser.Scene {
         '                thrusters (Warden, Breaker, Titan)',
         'Tab (hold)      scoreboard',
         'Mouse wheel     zoom',
+        'Home / R        return to your hangar (on foot)',
         'B               enemy bots on / off',
         'N               new random map',
+        'M               new map, next environment',
         'H               hide this help',
         '',
         'Three enemy bots take mechs from their hangars',
         'and come for you. Grab a mech from your hangar!',
+        'Your hangar repairs your mech and heals you.',
+        'Health pods: green = +50%, gold = full heal.',
       ].join('\n'),
     );
 
@@ -1070,6 +1191,7 @@ export class GameScene extends Phaser.Scene {
         .filter((m) => m.alive && m.pilotId !== null)
         .map((m) => ({ x: m.x, y: m.y, color: hexToNumber(teamColor(this.world.mechTeam(m))), mine: m.pilotId === p.id })),
       pilotsOnMap,
+      this.world.pods.filter((pod) => pod.active).map((pod) => ({ x: pod.x, y: pod.y, color: pod.full ? 0xffd166 : 0x5be37d })),
     );
   }
 }
