@@ -26,11 +26,14 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - Sidearm: fast fire, low damage. It kills pilots in 2–3 hits and does ~1% chip damage to mechs.
 - **Mech Bay / Hangar**: each team's spawn has a row of 5 parked mechs. Walk up to one, press **E**, and the pilot climbs in (short animation). This is the mech-selection screen, done inside the world instead of in a menu.
 - **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
-- **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. **The cooldown is the same for every mech type** (default 30 s, one setting that can be tuned in playtesting). Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
+- **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. **The cooldown is the same for every mech type** (10 s, one setting that can be tuned in playtesting). Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
 - **Mech destroyed**: the pilot is ejected with low health. They can run back to the hangar or get picked off. This makes on-foot combat matter.
 - **Pilot killed**: respawns at the team hangar after 5 s, with 2 s of spawn protection.
 - **Hangars are safe**: a pilot on foot on their own hangar pad can't be hurt, and empty mechs parked on their home pad can't be damaged. This stops spawn camping.
 - **No friendly fire**: teammates' shots pass through each other.
+- **Return home**: press **Home** (or **R**) on foot to be carried back to your own hangar after 3 s. Getting hit cancels it. Useful when your mech is destroyed far from base.
+- **Hangar repair**: a mech standing on its owner's hangar pad repairs (12% of its armour per second) once it hasn't been hit for 2 s. Pilots on their own pad heal too.
+- **Health pods** are scattered around the map. Touching one heals a hurt pilot or mech: green pods (75%) restore half health, gold pods (25%) restore full health. A used pod reappears at a new random spot 12–30 s later. Players at full health don't use them up.
 
 ## 3. The Five Mechs
 
@@ -39,7 +42,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | 1 | **Scout** | 20 ft | ★★★★★ | ★ | Twin machine guns | Rocket pods (limited ammo) | **Jetpack**: hover over water/obstacles, short burst |
 | 2 | **Striker** | 28 ft | ★★★★ | ★★ | Heavy machine gun | Light missiles | **Jetpack** (shorter) |
 | 3 | **Warden** | 35 ft | ★★★ | ★★★ | Autocannon | Shotgun burst | Ground thrusters; shield bubble (later) |
-| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Flamethrower / laser | Grenade launcher | Ground thrusters; stomp (later) |
+| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Rotary machine gun (long range) | Grenade launcher | Ground thrusters; stomp (later) |
 | 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Ground thrusters; crushes trees, immune to mud slow |
 
 - Small mechs are fast and fragile; big mechs are slow tanks.
@@ -50,13 +53,14 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
 | Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
 | Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
-| Breaker | 42 ft | 820 | 94 | Flamethrower (burns trees fast) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
+| Breaker | 42 ft | 820 | 94 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
 | Titan | 50 ft | 1150 | 68 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
 - Rockets and grenades come down where you aim; bullets and shells fly on until they hit something.
 - **Deep water**: every mech can wade through it at half speed (the legs disappear under the surface). Jetpack mechs can also fly over it. Pilots on foot swim slowly.
 - **Ground thrusters** (Warden, Breaker, Titan): hold Space while moving for a burst of speed. The feet stay on the ground; it drains a fuel bar that refills after a short rest, like the jetpack. Thrusting heavies smash trees even faster.
-- **Art**: each mech has its own paint scheme (Scout gunmetal and brass, Striker white and yellow, Warden blue and gold, Breaker red, Titan dark steel on tank-track feet). The owner's team colour shows on stripes, lights and a ring on the ground. Pilots climb in and out at the front, where the canopy opens.
+- **Art**: each mech has its own paint scheme (Scout gunmetal and brass, Striker white and yellow, Warden blue and gold, Breaker red, Titan dark steel on tank-track feet). Every mech is drawn from the front (facing down), the back (facing up) and the side. Parked mechs face the camera. Pilots climb in and out at the front, where the canopy opens.
+- **Team colour**: once a pilot is inside, the mech's trim stripes and lights turn the pilot's colour (blue, red, yellow or green) and it gets a glowing outline in that colour, so you can tell whose mech is whose. Empty mechs have grey trim.
 - The Warden's shield and the Breaker's stomp (Section 3 specials) are planned for a later step. Speed, turn rate, hitbox size, and armor all scale with height.
 - **Jetpack**: hold Space to rise. While airborne the mech ignores terrain slowdown and water, and only anti-air weapons (missiles, flak) hit it at full damage; other weapons do reduced damage (proposal, tune in playtesting). It drains a fuel bar. **A mech carrying a flag cannot fly.**
 - Mechs have two weapon slots (primary/secondary) plus a special ability.
@@ -109,20 +113,24 @@ All environments share the same structure: a tile-based **ground layer** (affect
 - **Trees can be shot down.** Health grows with size (a small tree takes ~2 pistol hits, a big one ~8; mech weapons much fewer). A destroyed tree topples away from the shooter and leaves a stump that doesn't block. **Rocks can never be destroyed.**
 - **Ground with depth:** hill shading from the terrain's elevation, curved natural boundaries, earth banks dropping into water, shoreline foam, water darkening with depth, animated ripples, and upright grass tufts, reeds, ferns and flowers.
 - **Only the trunk or rock base blocks movement and bullets.** Canopies don't block, so the map stays open (about 1% of the jungle is blocked). Bushes and pebbles slow pilots but never block.
-- Density is set by a small table per environment (`JUNGLE_DENSITY` in `shared/src/map/jungle.ts`).
+- Each environment is a small settings table (`JUNGLE`, `DESERT`, `SWAMP` in `shared/src/map/biomes.ts`): how the ground is laid out, rivers and pools, and how many groves, outcrops and thickets it gets.
 
 | Terrain | Effect |
 |---|---|
 | Grass/dirt | Normal speed |
-| Sand (deep) | −40% speed for mechs, −20% for pilots |
-| Shallow water | −30% mechs; pilots swim slowly |
-| Deep water | Impassable for walking mechs (jetpack OK), pilots swim |
-| Mud | −50% mechs (Titan immune?) |
-| Road/rock floor | +10% speed |
+| Sand (dunes) | −35% speed for mechs, −20% for pilots |
+| Shallow water | −25% mechs, −30% pilots |
+| Deep water | −50% mechs (they wade, jetpacks fly over), pilots swim at −55% |
+| Mud | −40% mechs (Titan immune), −40% pilots |
+| Hangar floor | +5% mechs, +10% pilots |
 
-**Jungle**: tree groves (incl. palms), mossy rock outcrops, bush thickets, rivers, lakes and mud. Plenty of cover without being a maze.
-**Desert**: mostly open, with dunes of deep sand, mesas/rock formations, and a few ruins. Long sight lines favor rockets.
-**Swamp**: wet everywhere (a mild slow on all ground), big mud pools, shrubs (destructible, block vision), and murky water. Possibly fog that reduces visibility.
+**Jungle** ✅: tree groves (incl. palms), mossy rock outcrops, bush thickets, rivers, lakes and mud. Plenty of cover without being a maze.
+**Desert** ✅: mostly open, sun-baked cracked earth with long dunes of soft sand (slow), big red sandstone outcrops, saguaro cacti, dead trees and dry scrub, and a few small oases with palms, reeds and a green ring. Long sight lines favour rockets. (Ruins later.)
+**Swamp** ✅: water everywhere: pools, sluggish channels and murky lakes, wide mud flats, moss-hung cypress trees and stilt-rooted mangroves standing in the shallows, dark mossy rocks, lily pads, reeds and mushrooms. Slow going for everyone. (Fog later.)
+
+Ground boundaries are rounded: the ground type at any point is a weighted vote of the four nearest tiles plus a gentle noise warp, so ponds and dunes get natural outlines instead of square steps. Gameplay uses exactly the same lookup as the picture.
+
+Pick an environment with **M** (next environment) or **N** (new map, random environment), or with `?env=desert` in the address.
 
 Map creation options:
 - Hand-made maps (designed in the free **Tiled** editor), or

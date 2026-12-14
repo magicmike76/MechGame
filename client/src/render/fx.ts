@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { Bullet, GameEvent } from '@mech/shared';
+import type { Bullet, Environment, GameEvent } from '@mech/shared';
 import { DEPTH_OVERLAY, bulletHeight } from './view.ts';
 
 interface Particle {
@@ -24,10 +24,16 @@ export class Fx {
   readonly graphics: Phaser.GameObjects.Graphics;
   readonly glow: Phaser.GameObjects.Graphics;
   private particles: Particle[] = [];
+  /** Colours of falling leaves (or cactus bits, or swamp foliage). */
+  private leafColors: [number, number] = [0x4f8a35, 0x77a84a];
 
   constructor(scene: Phaser.Scene) {
     this.graphics = scene.add.graphics().setDepth(DEPTH_OVERLAY);
     this.glow = scene.add.graphics().setDepth(DEPTH_OVERLAY + 1).setBlendMode(Phaser.BlendModes.ADD);
+  }
+
+  setEnvironment(env: Environment): void {
+    this.leafColors = env === 'desert' ? [0x6d8f4a, 0xa89a62] : env === 'swamp' ? [0x3f5a2a, 0x8a9474] : [0x4f8a35, 0x77a84a];
   }
 
   get objects(): Phaser.GameObjects.GameObject[] {
@@ -131,7 +137,7 @@ export class Fx {
         rise: 0,
         life,
         maxLife: life,
-        color: Math.random() < 0.5 ? 0x4f8a35 : 0x77a84a,
+        color: Math.random() < 0.5 ? this.leafColors[0] : this.leafColors[1],
         size: 1.2 + Math.random(),
         grow: 1,
         ring: false,

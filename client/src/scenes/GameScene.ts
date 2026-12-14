@@ -18,6 +18,8 @@ import {
   Terrain,
   World,
   generateMap,
+  ENVIRONMENTS,
+  type Environment,
   inBush,
   mapPixelHeight,
   mapPixelWidth,
@@ -27,6 +29,7 @@ import {
   tileCenter,
 } from '@mech/shared';
 import { KeyboardMouseInput } from '../input/actions.ts';
+import { propPrefix } from '../render/biomeArt.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
@@ -179,11 +182,12 @@ export class GameScene extends Phaser.Scene {
     super('game');
   }
 
-  create(data: { seed?: number; bots?: boolean }): void {
+  create(data: { seed?: number; bots?: boolean; environment?: Environment }): void {
     const seed = data.seed ?? seedFromUrl() ?? randomSeed();
-    writeSeedToUrl(seed);
+    const environment = data.environment ?? environmentFromUrl() ?? ENVIRONMENTS[seed % ENVIRONMENTS.length];
+    writeMapToUrl(seed, environment);
     this.botsEnabled = data.bots ?? true;
-    this.map = generateMap('jungle', seed);
+    this.map = generateMap(environment, seed);
     this.world = new World(this.map);
     this.player = this.world.addPilot(0, 'You');
     this.bots = [];
@@ -222,7 +226,7 @@ export class GameScene extends Phaser.Scene {
     worldObjects.push(...this.buildHangars());
     worldObjects.push(...this.buildProps());
     for (const d of placeDecor(this.map)) {
-      worldObjects.push(placeUpright(this.add.image(d.x, d.y, d.key), d.key).setScale(d.scale).setDepth(depthFor(d.y)));
+      worldObjects.push(placeUpright(this.add.image(d.x, d.y, d.key), d.key).setScale(d.scale).setDepth(d.flat ? DEPTH_WATER_FX + 0.5 : depthFor(d.y)));
     }
     for (const pod of this.world.pods) {
       const key = pod.full ? 'pod_full' : 'pod_half';
@@ -239,6 +243,7 @@ export class GameScene extends Phaser.Scene {
     for (const p of this.world.pilots) worldObjects.push(...this.buildPilotView(p));
     this.worldOverlay = this.add.graphics().setDepth(DEPTH_OVERLAY - 1);
     this.fx = new Fx(this);
+    this.fx.setEnvironment(this.map.environment);
     worldObjects.push(this.worldOverlay, ...this.fx.objects);
 
     // Main camera follows the pilot (or their mech) around a map much bigger than the screen.
@@ -315,11 +320,16 @@ export class GameScene extends Phaser.Scene {
     const myMech = this.world.mechById(this.player.mechId);
     const ground = myMech ?? this.player;
     const actions = this.controls.read(ground.x, ground.y);
-    if (actions.newMap) {
+    if (actions.newMap || actions.nextEnvironment) {
+      // N: new map in a random environment. M: new map in the next environment.
+      const current = ENVIRONMENTS.indexOf(this.map.environment);
+      const environment = actions.nextEnvironment
+        ? ENVIRONMENTS[(current + 1) % ENVIRONMENTS.length]
+        : ENVIRONMENTS[Math.floor(Math.random() * ENVIRONMENTS.length)];
       // Show the "generating" message first, then build the new map.
       document.getElementById('loading')?.classList.remove('hidden');
       this.scene.pause();
-      setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled }), 50);
+      setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled, environment }), 50);
       return;
     }
     if (actions.toggleHelp) this.showHelp = !this.showHelp;
@@ -545,7 +555,7 @@ export class GameScene extends Phaser.Scene {
   private buildProps(): Phaser.GameObjects.GameObject[] {
     const objects: Phaser.GameObjects.GameObject[] = [];
     for (const p of this.map.props) {
-      const key = `${PROP_TEXTURE[p.kind]}${p.variant}`;
+      const key = `${propPrefix(this.map.environment)}${PROP_TEXTURE[p.kind]}${p.variant}`;
       const image = placeUpright(this.add.image(p.x, p.y, key), key).setScale(p.scale).setDepth(depthFor(p.y));
       this.propSprites.set(p.id, image);
       this.propKinds.set(p.id, p.kind);
@@ -1032,7 +1042,7 @@ export class GameScene extends Phaser.Scene {
     const mech = this.world.mechById(p.mechId);
     const stats = this.world.statsFor(p.id);
 
-    this.infoText.setText(`MECH ARENA  ·  Jungle  ·  seed ${this.map.seed}${this.botsEnabled ? '' : '  ·  bots off'}`);
+    this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}${this.botsEnabled ? '' : '  ·  bots off'}`);
     this.scoreText.setText(`Kills ${stats.kills}   ·   Mechs destroyed ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
 
     const g = this.hud;
@@ -1168,7 +1178,7 @@ export class GameScene extends Phaser.Scene {
         'Mouse wheel     zoom',
         'Home / R        return to your hangar (on foot)',
         'B               enemy bots on / off',
-        'N               new random map',
+        'N               new map, random environment',
         'M               new map, next environment',
         'H               hide this help',
         '',
@@ -1196,6 +1206,8 @@ export class GameScene extends Phaser.Scene {
   }
 }
 
+const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp' };
+
 function seedFromUrl(): number | undefined {
   const raw = new URLSearchParams(window.location.search).get('seed');
   if (raw === null) return undefined;
@@ -1203,9 +1215,15 @@ function seedFromUrl(): number | undefined {
   return Number.isFinite(n) ? Math.abs(Math.floor(n)) : undefined;
 }
 
-/** Puts the seed in the address bar so a map can be shared or replayed. */
-function writeSeedToUrl(seed: number): void {
+function environmentFromUrl(): Environment | undefined {
+  const raw = new URLSearchParams(window.location.search).get('env');
+  return ENVIRONMENTS.find((e) => e === raw);
+}
+
+/** Puts the seed and environment in the address bar so a map can be shared or replayed. */
+function writeMapToUrl(seed: number, environment: Environment): void {
   const url = new URL(window.location.href);
   url.searchParams.set('seed', String(seed));
+  url.searchParams.set('env', environment);
   window.history.replaceState(null, '', url);
 }

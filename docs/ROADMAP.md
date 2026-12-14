@@ -9,8 +9,8 @@ Each phase ends with something playable in the browser. Phases are built in orde
 | 1b ✅ | **Map & view rework** | Three-quarter camera view with upright, depth-sorted sprites; trees/rocks/bushes as grouped props of varied sizes; only trunks and rock bases block |
 | 2 ✅ | **Mechs & the hangar** | Per-player roster of 5 mechs in the hangar with destroyed-mech cooldowns; walk up + press E to enter at the front canopy; eject; mech movement, weapons, armor, jetpack for Scout/Striker, ground thrusters for Warden/Breaker/Titan, wading through deep water |
 | 3 ✅ | **Combat & damage** | Teams and no friendly fire, kill credit and scores, three sparring bots that take mechs and fight, mech wrecks and smoke, pilot ejection, death screen and respawn with spawn protection, safe hangars, kill feed, damage numbers, hit direction indicator, Tab scoreboard |
-| 4 | **Environments** | Jungle, Desert, Swamp map generators; terrain slowdown (sand/mud/water); destructible shrubs/trees |
-| 5 | **AI bots** | Pathfinding + behavior states; bots pick mechs, hunt, collect pickups; difficulty levels |
+| 4 ✅ | **Environments** | Jungle, Desert, Swamp map generators with their own ground colours, props and plants; terrain slowdown (sand/mud/water); destructible trees; rounded ground outlines; M/N/`?env=` to switch. Also: Home key to return to the hangar, hangar repair, health pods, front/back/side mech views with team-colour trim |
+| 5 | **AI bots** | Pathfinding + behavior states; bots pick mechs, hunt, collect pickups; difficulty levels (sparring bots from phase 3 already pick mechs, fight, grab health pods and return home) |
 | 6 | **Deathmatch** | Match flow: lobby → countdown → timer → scoreboard → results. First complete 1-player game |
 | 7 | **Pickups, upgrades & XP** | Weapon crates, upgrade cores, repair kits, pilot pickups, pilot XP levels & perks |
 | 8 | **Capture the Flag** | Teams, bases, flags, carry/drop/return/capture rules, timer |

@@ -10,6 +10,8 @@ export interface FrameActions {
   input: PlayerInput;
   zoom: number; // -1 zoom out, +1 zoom in, 0 none
   newMap: boolean;
+  /** New map in the next environment (jungle → desert → swamp). */
+  nextEnvironment: boolean;
   toggleHelp: boolean;
   toggleBots: boolean;
   /** Scoreboard shown while held. */
@@ -58,6 +60,7 @@ export class KeyboardMouseInput {
       },
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),
+      nextEnvironment: Phaser.Input.Keyboard.JustDown(k.M),
       toggleHelp: Phaser.Input.Keyboard.JustDown(k.H),
       toggleBots: Phaser.Input.Keyboard.JustDown(k.B),
       scoreboard: k.TAB.isDown,

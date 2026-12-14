@@ -1,14 +1,12 @@
 import Phaser from 'phaser';
-import { PropKind, Terrain, type GameMap } from '@mech/shared';
+import { PropKind, type GameMap } from '@mech/shared';
+import { groundColor } from './ground.ts';
 
-const COLORS: Record<number, [number, number, number]> = {
-  [Terrain.Grass]: [70, 112, 48],
-  [Terrain.Dirt]: [112, 90, 58],
-  [Terrain.ShallowWater]: [66, 134, 140],
-  [Terrain.DeepWater]: [34, 78, 112],
-  [Terrain.Mud]: [80, 64, 42],
-  [Terrain.Sand]: [200, 174, 116],
-  [Terrain.Rock]: [125, 126, 120],
+const PROP_COLORS: Record<string, [string, string, string]> = {
+  // bush, tree, rock
+  jungle: ['rgba(70,120,50,0.8)', 'rgba(22,58,22,0.95)', 'rgba(160,158,150,0.95)'],
+  desert: ['rgba(120,118,70,0.8)', 'rgba(52,96,44,0.95)', 'rgba(150,92,58,0.95)'],
+  swamp: ['rgba(48,72,36,0.8)', 'rgba(20,40,24,0.95)', 'rgba(110,112,100,0.95)'],
 };
 
 /** Corner minimap: the whole map at 1 pixel per tile, with player, target and view markers. */
@@ -45,16 +43,15 @@ export class Minimap {
     const ctx = tex.getContext();
     const img = ctx.createImageData(map.width, map.height);
     for (let i = 0; i < map.width * map.height; i++) {
-      const [r, g, b] = COLORS[map.terrain[i]] ?? [0, 0, 0];
+      const [r, g, b] = groundColor(map.environment, map.terrain[i]);
       img.data.set([r, g, b, 255], i * 4);
     }
     ctx.putImageData(img, 0, 0);
     // Props, drawn at their real size (1 minimap pixel = 1 tile).
     const k = 1 / map.tileSize;
+    const [bush, tree, rock] = PROP_COLORS[map.environment] ?? PROP_COLORS.jungle;
     for (const p of map.props) {
-      if (p.kind === PropKind.Bush) ctx.fillStyle = 'rgba(70,120,50,0.8)';
-      else if (p.kind === PropKind.Tree) ctx.fillStyle = 'rgba(22,58,22,0.95)';
-      else ctx.fillStyle = 'rgba(160,158,150,0.95)';
+      ctx.fillStyle = p.kind === PropKind.Bush ? bush : p.kind === PropKind.Tree ? tree : rock;
       const r = Math.max(0.6, (p.kind === PropKind.Rock ? p.spread * 0.8 : p.spread) * k);
       ctx.beginPath();
       ctx.arc(p.x * k, p.y * k, r, 0, Math.PI * 2);

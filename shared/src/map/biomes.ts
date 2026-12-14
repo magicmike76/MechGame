@@ -3,18 +3,147 @@ import { ValueNoise } from '../noise.ts';
 import { Rng } from '../rng.ts';
 import { ensureSpawnsConnected } from './connectivity.ts';
 import { PROP_SHAPES, VARIANTS_PER_PROP } from './props.ts';
-import { type GameMap, type Prop, type PropKindId, PropIndex, PropKind, Terrain, type TilePoint, inBounds, terrainAtPoint, tileCenter, tileIndex } from './types.ts';
+import { type Environment, type GameMap, type Prop, type PropKindId, PropIndex, PropKind, Terrain, type TerrainId, type TilePoint, inBounds, terrainAtPoint, tileCenter, tileIndex } from './types.ts';
 
 export interface MapOptions {
   width?: number;
   height?: number;
 }
 
+/** How much stuff a map gets (counts are for a standard 200x200-tile map). */
+export interface PropDensity {
+  groves: [number, number]; // tree (or cactus) groups
+  groveRadius: [number, number]; // px
+  /** Average px of ground per tree inside a grove (bigger = sparser groves). */
+  groveSpacing: number;
+  looseTrees: number;
+  rockOutcrops: [number, number];
+  outcropScale: [number, number];
+  looseStones: number;
+  bushThickets: number;
+}
+
+/** Everything that makes one environment different from another. */
+export interface Biome {
+  environment: Environment;
+  /** Ground type from elevation (0-1) and moisture (0-1). */
+  ground: (elevation: number, moisture: number) => TerrainId;
+  /** Moisture noise frequency per axis (unequal values stretch patches into dunes or bands). */
+  moistureFreq: [number, number];
+  rivers: [number, number];
+  riverWidth: [number, number];
+  /** Extra small pools dotted around (swamp). */
+  pools: number;
+  /** Ground around a hangar pad. */
+  clearing: TerrainId;
+  /** Trees may stand in shallow water (swamp cypress). */
+  treesInShallows: boolean;
+  density: PropDensity;
+}
+
+/** Lush jungle: lakes, rivers and mud, dense tree groves. */
+export const JUNGLE: Biome = {
+  environment: 'jungle',
+  ground: (e, m) => {
+    if (e < 0.3) return Terrain.DeepWater;
+    if (e < 0.345) return Terrain.ShallowWater;
+    if (m > 0.66 && e < 0.48) return Terrain.Mud;
+    if (m < 0.33) return Terrain.Dirt;
+    return Terrain.Grass;
+  },
+  moistureFreq: [0.05, 0.05],
+  rivers: [1, 2],
+  riverWidth: [2, 3.4],
+  pools: 0,
+  clearing: Terrain.Grass,
+  treesInShallows: false,
+  density: {
+    groves: [24, 30],
+    groveRadius: [45, 140],
+    groveSpacing: 34,
+    looseTrees: 40,
+    rockOutcrops: [14, 20],
+    outcropScale: [0.9, 1.45],
+    looseStones: 60,
+    bushThickets: 45,
+  },
+};
+
+/** Desert: hard-packed earth with long sand dunes (which slow you down), big rock outcrops, cacti and a few oases. */
+export const DESERT: Biome = {
+  environment: 'desert',
+  ground: (e, m) => {
+    if (e < 0.25) return Terrain.DeepWater; // oasis
+    if (e < 0.28) return Terrain.ShallowWater;
+    if (e < 0.315) return Terrain.Grass; // green ring round an oasis
+    if (m > 0.58) return Terrain.Sand; // dunes
+    return Terrain.Dirt;
+  },
+  moistureFreq: [0.075, 0.03],
+  rivers: [0, 0],
+  riverWidth: [0, 0],
+  pools: 0,
+  clearing: Terrain.Dirt,
+  treesInShallows: false,
+  density: {
+    groves: [12, 16],
+    groveRadius: [40, 100],
+    groveSpacing: 62,
+    looseTrees: 70,
+    rockOutcrops: [26, 34],
+    outcropScale: [1.1, 1.9],
+    looseStones: 90,
+    bushThickets: 28,
+  },
+};
+
+/** Swamp: pools and channels of murky water everywhere, wide mud flats, cypress trees standing in the shallows. */
+export const SWAMP: Biome = {
+  environment: 'swamp',
+  ground: (e, m) => {
+    if (e < 0.33) return Terrain.DeepWater;
+    if (e < 0.41) return Terrain.ShallowWater;
+    if (m > 0.57) return Terrain.Mud;
+    return Terrain.Grass;
+  },
+  moistureFreq: [0.06, 0.06],
+  rivers: [2, 3],
+  riverWidth: [1.4, 2.4],
+  pools: 70,
+  clearing: Terrain.Grass,
+  treesInShallows: true,
+  density: {
+    groves: [28, 34],
+    groveRadius: [40, 120],
+    groveSpacing: 36,
+    looseTrees: 45,
+    rockOutcrops: [5, 8],
+    outcropScale: [0.8, 1.2],
+    looseStones: 25,
+    bushThickets: 70,
+  },
+};
+
+export const BIOMES: Record<Environment, Biome> = { jungle: JUNGLE, desert: DESERT, swamp: SWAMP };
+
+/** Kept for tuning convenience: the jungle's prop density. */
+export const JUNGLE_DENSITY = JUNGLE.density;
+
+export function generateJungle(seed: number, options: MapOptions = {}): GameMap {
+  return generateBiome(JUNGLE, seed, options);
+}
+export function generateDesert(seed: number, options: MapOptions = {}): GameMap {
+  return generateBiome(DESERT, seed, options);
+}
+export function generateSwamp(seed: number, options: MapOptions = {}): GameMap {
+  return generateBiome(SWAMP, seed, options);
+}
+
 /**
- * Procedurally generates a jungle map: lakes, rivers and mud on the ground, with tree groves,
+ * Procedurally generates a map for a biome: water, mud or sand on the ground, with tree groves,
  * rock outcrops and bush thickets of mixed sizes on top. The same seed always gives the same map.
  */
-export function generateJungle(seed: number, options: MapOptions = {}): GameMap {
+export function generateBiome(biome: Biome, seed: number, options: MapOptions = {}): GameMap {
   const width = options.width ?? DEFAULT_MAP_TILES;
   const height = options.height ?? DEFAULT_MAP_TILES;
   const rng = new Rng(seed);
@@ -26,7 +155,7 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
   const n = width * height;
   const map: GameMap = {
     seed,
-    environment: 'jungle',
+    environment: biome.environment,
     width,
     height,
     tileSize: TILE_SIZE,
@@ -39,26 +168,32 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
     spawns: [],
   };
 
-  // 1. Ground: lakes in low areas, mud and dirt by moisture, grass elsewhere.
+  // 1. Ground from elevation and moisture.
+  const [mfx, mfy] = biome.moistureFreq;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = tileIndex(map, x, y);
       const e = elevation.fbm(x * 0.03, y * 0.03, 4);
-      const m = moisture.fbm(x * 0.05 + 50, y * 0.05 + 50, 3);
-      let t: number = Terrain.Grass;
-      if (e < 0.3) t = Terrain.DeepWater;
-      else if (e < 0.345) t = Terrain.ShallowWater;
-      else if (m > 0.66 && e < 0.48) t = Terrain.Mud;
-      else if (m < 0.33) t = Terrain.Dirt;
-      map.terrain[i] = t;
+      const m = moisture.fbm(x * mfx + 50, y * mfy + 50, 3);
+      map.terrain[i] = biome.ground(e, m);
       map.elevation[i] = e;
       map.variant[i] = rng.int(0, 3);
     }
   }
 
   // 2. Rivers: meandering channels from one edge of the map to the opposite edge.
-  const riverCount = rng.int(1, 2);
-  for (let r = 0; r < riverCount; r++) carveRiver(map, rng);
+  const riverCount = rng.int(biome.rivers[0], biome.rivers[1]);
+  for (let r = 0; r < riverCount; r++) carveRiver(map, rng, rng.float(biome.riverWidth[0], biome.riverWidth[1]));
+
+  // 3. Small pools (swamp).
+  const area = (width * height) / (DEFAULT_MAP_TILES * DEFAULT_MAP_TILES);
+  const pools = Math.round(biome.pools * area);
+  for (let p = 0; p < pools; p++) {
+    const px = rng.float(0, width);
+    const py = rng.float(0, height);
+    const r = rng.float(1.6, 4.5);
+    for (let k = 0; k < 3; k++) stampWater(map, px + rng.float(-r, r), py + rng.float(-r, r), r * rng.float(0.6, 1));
+  }
 
   // 4. Hangar pads: one per player slot, near the corners, with a clearing around them.
   const inset = Math.round(Math.min(width, height) * 0.13);
@@ -71,7 +206,7 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
   for (let s = 0; s < MAX_PLAYERS; s++) {
     const c = corners[s];
     const spawn = { tx: c.tx + rng.int(-4, 4), ty: c.ty + rng.int(-4, 4) };
-    clearHangarArea(map, spawn);
+    clearHangarArea(map, spawn, biome.clearing);
     map.spawns.push(spawn);
   }
 
@@ -79,7 +214,7 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
   buildWarp(map, new ValueNoise(rng), new ValueNoise(rng));
 
   // 6. Trees, rocks and bushes, grouped the way they are in nature.
-  placeProps(map, rng, forest, rocks);
+  placeProps(map, rng, forest, rocks, biome);
 
   // 7. Fairness: every hangar must be reachable from every other.
   ensureSpawnsConnected(map);
@@ -90,8 +225,8 @@ export function generateJungle(seed: number, options: MapOptions = {}): GameMap 
 export const HANGAR_PAD = { halfWidth: 9, halfHeight: 6 };
 const HANGAR_CLEAR_TILES = 13;
 
-/** Hangar pad: rock floor in the middle, a ring of open grass around it. */
-function clearHangarArea(map: GameMap, c: TilePoint): void {
+/** Hangar pad: rock floor in the middle, a ring of open ground around it. */
+function clearHangarArea(map: GameMap, c: TilePoint, clearing: TerrainId): void {
   const clearRadius = HANGAR_CLEAR_TILES;
   for (let oy = -clearRadius; oy <= clearRadius; oy++) {
     for (let ox = -clearRadius; ox <= clearRadius; ox++) {
@@ -102,12 +237,12 @@ function clearHangarArea(map: GameMap, c: TilePoint): void {
       if (d2 > clearRadius * clearRadius) continue;
       const i = tileIndex(map, tx, ty);
       if (Math.abs(ox) <= HANGAR_PAD.halfWidth && Math.abs(oy) <= HANGAR_PAD.halfHeight) map.terrain[i] = Terrain.Rock;
-      else map.terrain[i] = Terrain.Grass;
+      else map.terrain[i] = clearing;
     }
   }
 }
 
-function carveRiver(map: GameMap, rng: Rng): void {
+function carveRiver(map: GameMap, rng: Rng, halfWidth: number): void {
   const horizontal = rng.chance(0.5);
   const w = map.width;
   const h = map.height;
@@ -126,7 +261,6 @@ function carveRiver(map: GameMap, rng: Rng): void {
     targetX = rng.float(w * 0.25, w * 0.75);
     targetY = h - 1;
   }
-  const halfWidth = rng.float(2, 3.4);
   let heading = Math.atan2(targetY - y, targetX - x);
   for (let step = 0; step < (w + h) * 3; step++) {
     const toTarget = Math.atan2(targetY - y, targetX - x);
@@ -159,21 +293,9 @@ function stampWater(map: GameMap, cx: number, cy: number, halfWidth: number): vo
 
 const HANGAR_CLEAR_PX = HANGAR_CLEAR_TILES * TILE_SIZE;
 
-/**
- * How much stuff a jungle map gets (counts are for a standard 200x200-tile map).
- * Raise or lower these to make maps denser or more open.
- */
-export const JUNGLE_DENSITY = {
-  groves: [24, 30], // tree groups
-  groveRadius: [45, 140], // px
-  looseTrees: 40,
-  rockOutcrops: [14, 20],
-  looseStones: 60,
-  bushThickets: 45,
-};
-
 /** Places groves, outcrops, thickets and a few loose trees and rocks. */
-function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: ValueNoise): void {
+function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: ValueNoise, biome: Biome): void {
+  const D = biome.density;
   const area = (map.width * map.height) / (DEFAULT_MAP_TILES * DEFAULT_MAP_TILES);
   const W = map.width * map.tileSize;
   const H = map.height * map.tileSize;
@@ -193,7 +315,7 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
       maxHp: shape.hp(scale),
       variant: rng.int(0, VARIANTS_PER_PROP - 1),
     };
-    if (!canPlace(map, prop, W, H)) return null;
+    if (!canPlace(map, prop, W, H, biome.treesInShallows)) return null;
     nextId++;
     map.props.push(prop);
     map.propIndex.add(prop);
@@ -213,11 +335,11 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
   };
 
   // Tree groves: biggest trees in the middle, smaller toward the edge, bushes around the rim.
-  const groves = Math.round(rng.int(JUNGLE_DENSITY.groves[0], JUNGLE_DENSITY.groves[1]) * area);
+  const groves = Math.round(rng.int(D.groves[0], D.groves[1]) * area);
   for (let g = 0; g < groves; g++) {
     const c = pickCenter(forest, 0.06, 6);
-    const R = rng.float(JUNGLE_DENSITY.groveRadius[0], JUNGLE_DENSITY.groveRadius[1]);
-    const target = Math.max(4, Math.min(26, Math.round((Math.PI * R * R) / (34 * 34))));
+    const R = rng.float(D.groveRadius[0], D.groveRadius[1]);
+    const target = Math.max(4, Math.min(26, Math.round((Math.PI * R * R) / (D.groveSpacing * D.groveSpacing))));
     let placed = 0;
     for (let attempt = 0; attempt < target * 6 && placed < target; attempt++) {
       const d = R * Math.pow(rng.next(), 0.75);
@@ -234,14 +356,14 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
   }
 
   // Loose trees scattered across the open ground.
-  const loose = Math.round(JUNGLE_DENSITY.looseTrees * area);
+  const loose = Math.round(D.looseTrees * area);
   for (let i = 0; i < loose; i++) add(PropKind.Tree, rng.float(20, W - 20), rng.float(20, H - 20), rng.float(0.55, 1.25));
 
   // Rock outcrops: one big rock with smaller rocks piled around it.
-  const outcrops = Math.round(rng.int(JUNGLE_DENSITY.rockOutcrops[0], JUNGLE_DENSITY.rockOutcrops[1]) * area);
+  const outcrops = Math.round(rng.int(D.rockOutcrops[0], D.rockOutcrops[1]) * area);
   for (let o = 0; o < outcrops; o++) {
     const c = pickCenter(rockNoise, 0.08, 4);
-    const big = rng.float(0.9, 1.45);
+    const big = rng.float(D.outcropScale[0], D.outcropScale[1]);
     const centre = add(PropKind.Rock, c.x, c.y, big);
     if (!centre) continue;
     const extra = rng.int(2, 8);
@@ -254,11 +376,11 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
   }
 
   // Lone stones and pebbles.
-  const stones = Math.round(JUNGLE_DENSITY.looseStones * area);
+  const stones = Math.round(D.looseStones * area);
   for (let i = 0; i < stones; i++) add(PropKind.Rock, rng.float(20, W - 20), rng.float(20, H - 20), rng.float(0.2, 0.7));
 
   // Bush thickets.
-  const thickets = Math.round(JUNGLE_DENSITY.bushThickets * area);
+  const thickets = Math.round(D.bushThickets * area);
   for (let t = 0; t < thickets; t++) {
     const cx = rng.float(30, W - 30);
     const cy = rng.float(30, H - 30);
@@ -272,14 +394,14 @@ function placeProps(map: GameMap, rng: Rng, forest: ValueNoise, rockNoise: Value
   }
 }
 
-function canPlace(map: GameMap, p: Prop, W: number, H: number): boolean {
+function canPlace(map: GameMap, p: Prop, W: number, H: number, treesInShallows: boolean): boolean {
   const margin = Math.max(p.radius, 6);
   if (p.x < margin || p.y < margin || p.x > W - margin || p.y > H - margin) return false;
 
   const t = terrainAtPoint(map, p.x, p.y);
   if (t === Terrain.DeepWater) return false;
   if (t === Terrain.Rock) return false; // hangar pads
-  if (p.kind !== PropKind.Rock && t === Terrain.ShallowWater) return false;
+  if (t === Terrain.ShallowWater && p.kind !== PropKind.Rock && !(treesInShallows && p.kind === PropKind.Tree)) return false;
 
   for (const s of map.spawns) {
     const d = Math.hypot(p.x - tileCenter(s.tx, map.tileSize), p.y - tileCenter(s.ty, map.tileSize));

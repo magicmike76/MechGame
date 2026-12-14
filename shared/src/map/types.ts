@@ -165,12 +165,55 @@ export function warpAt(map: GameMap, x: number, y: number): [number, number] {
   return [lerp2(w.dx), lerp2(w.dy)];
 }
 
-/** Ground type under a world position (px), with natural curved boundaries. Outside the map counts as grass. */
+/** Ground type under a world position (px), with natural curved boundaries. Outside the map, the nearest edge tile counts. */
 export function terrainAtPoint(map: GameMap, x: number, y: number): TerrainId {
   const [dx, dy] = warpAt(map, x, y);
-  const tx = worldToTile(x + dx, map.tileSize);
-  const ty = worldToTile(y + dy, map.tileSize);
-  return inBounds(map, tx, ty) ? terrainAt(map, tx, ty) : Terrain.Grass;
+  return terrainAtWarped(map, x + dx, y + dy);
+}
+
+/**
+ * Ground type at an already-warped position. Instead of taking the tile the point falls in
+ * (which gives square stair-step edges), the four nearest tiles vote, weighted by closeness;
+ * that rounds off corners so ponds and dunes get natural outlines. At a tile centre the
+ * answer is always that tile's own type.
+ */
+export function terrainAtWarped(map: GameMap, wx: number, wy: number): TerrainId {
+  const ts = map.tileSize;
+  const fx = wx / ts - 0.5;
+  const fy = wy / ts - 0.5;
+  const ix = Math.floor(fx);
+  const iy = Math.floor(fy);
+  const ax = fx - ix;
+  const ay = fy - iy;
+  const t00 = tileOrGrass(map, ix, iy);
+  const t10 = tileOrGrass(map, ix + 1, iy);
+  const t01 = tileOrGrass(map, ix, iy + 1);
+  const t11 = tileOrGrass(map, ix + 1, iy + 1);
+  if (t00 === t10 && t00 === t01 && t00 === t11) return t00;
+  const w00 = (1 - ax) * (1 - ay);
+  const w10 = ax * (1 - ay);
+  const w01 = (1 - ax) * ay;
+  const w11 = ax * ay;
+  const weight = (t: number) => (t00 === t ? w00 : 0) + (t10 === t ? w10 : 0) + (t01 === t ? w01 : 0) + (t11 === t ? w11 : 0);
+  // The tile the point is closest to wins ties.
+  let best: TerrainId = ax < 0.5 ? (ay < 0.5 ? t00 : t01) : ay < 0.5 ? t10 : t11;
+  let bestW = weight(best);
+  for (const t of [t00, t10, t01, t11]) {
+    if (t === best) continue;
+    const w = weight(t);
+    if (w > bestW) {
+      best = t;
+      bestW = w;
+    }
+  }
+  return best;
+}
+
+function tileOrGrass(map: GameMap, tx: number, ty: number): TerrainId {
+  // Clamp to the map edge so the border doesn't turn to grass.
+  const cx = tx < 0 ? 0 : tx >= map.width ? map.width - 1 : tx;
+  const cy = ty < 0 ? 0 : ty >= map.height ? map.height - 1 : ty;
+  return terrainAt(map, cx, cy);
 }
 
 export function worldToTile(px: number, tileSize = TILE_SIZE): number {

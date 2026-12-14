@@ -1,6 +1,6 @@
 import { HANGAR_REPAIR, HEALTH_POD, PILOT, RECALL_SECONDS, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
-import { HANGAR_PAD } from '../map/jungle.ts';
+import { HANGAR_PAD } from '../map/biomes.ts';
 import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
 import {
   BOARD_REACH,

@@ -27,14 +27,16 @@ Then open http://localhost:5173 in your browser.
 | E | Climb into / out of a mech |
 | Space (hold) | Jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan) |
 | Tab (hold) | Scoreboard |
+| Home or R | Return to your hangar (on foot) |
 | B | Enemy bots on/off |
 | Mouse wheel | Zoom in/out |
-| N | New random map |
+| N | New map, random environment |
+| M | New map, next environment (jungle → desert → swamp) |
 | H | Show/hide help |
 
-Walk up to one of the five mechs parked in your hangar and press **E** to climb in. Three computer opponents (Red, Yellow and Green) take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot.
+Walk up to one of the five mechs parked in your hangar and press **E** to climb in. Three computer opponents (Red, Yellow and Green) take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and it repairs your mech. Health pods around the map heal you: green = half, gold = full.
 
-Each map is generated from a **seed**, shown in the top-left corner and in the address bar (`?seed=12345`). Open the same address to replay the same map.
+Each map is generated from a **seed** and an **environment** (jungle, desert or swamp), shown in the top-left corner and in the address bar (`?seed=12345&env=desert`). Open the same address to replay the same map.
 
 ## Project layout
 

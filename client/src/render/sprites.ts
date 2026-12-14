@@ -14,14 +14,14 @@ export interface SpriteArt {
 
 type Ctx = CanvasRenderingContext2D;
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
+export function makeCanvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return [c, c.getContext('2d')!];
 }
 
-function groundShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number, alpha = 0.32) {
+export function groundShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number, alpha = 0.32) {
   ctx.fillStyle = `rgba(10,20,8,${alpha})`;
   ctx.beginPath();
   ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
@@ -94,7 +94,7 @@ export function paintTree(variant: number): SpriteArt {
   return { canvas: c, originX: bx / W, originY: by / H };
 }
 
-function paintPalm(): SpriteArt {
+export function paintPalm(): SpriteArt {
   const W = 60;
   const H = 84;
   const bx = 30;
@@ -149,7 +149,27 @@ function paintPalm(): SpriteArt {
 }
 
 /** Rock, standard size: ~32 px wide, ~20 px tall. Lit from the top-left; some have moss. */
-export function paintRock(variant: number): SpriteArt {
+export interface RockStyle {
+  /** Light, mid and dark tone per variant. */
+  tones: string[][];
+  /** Which variants get moss on top: 'even', 'all' or 'none'. */
+  moss: 'even' | 'all' | 'none';
+  mossColors?: [string, string];
+  /** Horizontal rock layers (sandstone). */
+  strata?: boolean;
+}
+
+const JUNGLE_ROCK: RockStyle = {
+  tones: [
+    ['#b3b0a6', '#86837a', '#57544e'],
+    ['#a8a196', '#7d7568', '#514a40'],
+    ['#9ea3a0', '#737977', '#4a4f4d'],
+    ['#b0a99a', '#857d6d', '#585143'],
+  ],
+  moss: 'even',
+};
+
+export function paintRock(variant: number, style: RockStyle = JUNGLE_ROCK): SpriteArt {
   const W = 44;
   const H = 40;
   const bx = 22;
@@ -174,12 +194,7 @@ export function paintRock(variant: number): SpriteArt {
     ctx.closePath();
   };
   const body = ctx.createLinearGradient(bx - 12, by - 20, bx + 10, by + 6);
-  const tones = [
-    ['#b3b0a6', '#86837a', '#57544e'],
-    ['#a8a196', '#7d7568', '#514a40'],
-    ['#9ea3a0', '#737977', '#4a4f4d'],
-    ['#b0a99a', '#857d6d', '#585143'],
-  ][variant % 4];
+  const tones = style.tones[variant % style.tones.length];
   body.addColorStop(0, tones[0]);
   body.addColorStop(0.55, tones[1]);
   body.addColorStop(1, tones[2]);
@@ -208,10 +223,22 @@ export function paintRock(variant: number): SpriteArt {
     ctx.lineTo(x + rng.float(-3, 3), by + 2);
     ctx.stroke();
   }
-  if (variant % 2 === 0) {
-    // Jungle moss on top.
+  if (style.strata) {
+    // Sandstone layers.
+    for (let k = 0; k < 4; k++) {
+      const y = by - 17 + k * 5 + rng.float(-1, 1);
+      ctx.strokeStyle = k % 2 ? 'rgba(90,40,20,0.35)' : 'rgba(255,230,190,0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(bx - 20, y);
+      ctx.quadraticCurveTo(bx, y + rng.float(-2, 2), bx + 20, y + rng.float(-1, 1));
+      ctx.stroke();
+    }
+  }
+  if (style.moss === 'all' || (style.moss === 'even' && variant % 2 === 0)) {
+    const [m1, m2] = style.mossColors ?? ['rgba(76,120,46,0.8)', 'rgba(110,150,60,0.7)'];
     for (let i = 0; i < 18; i++) {
-      ctx.fillStyle = rng.chance(0.5) ? 'rgba(76,120,46,0.8)' : 'rgba(110,150,60,0.7)';
+      ctx.fillStyle = rng.chance(0.5) ? m1 : m2;
       ctx.beginPath();
       ctx.arc(bx + rng.float(-11, 9), by - 16 + rng.float(-3, 4), rng.float(1, 2.4), 0, Math.PI * 2);
       ctx.fill();
@@ -222,7 +249,14 @@ export function paintRock(variant: number): SpriteArt {
 }
 
 /** Bush, standard size: ~16 px wide, ~12 px tall. */
-export function paintBush(variant: number): SpriteArt {
+const JUNGLE_BUSH = [
+  ['#2c5a22', '#3d732d', '#548f3b', '#7bb259'],
+  ['#3a5520', '#4d6d29', '#668a35', '#91ad55'],
+  ['#24513a', '#306a4a', '#43855e', '#6eae84'],
+  ['#335a1f', '#467a2a', '#5c9638', '#86bd5a'],
+];
+
+export function paintBush(variant: number, palettes: string[][] = JUNGLE_BUSH, flowers = true): SpriteArt {
   const W = 26;
   const H = 22;
   const bx = 13;
@@ -230,12 +264,7 @@ export function paintBush(variant: number): SpriteArt {
   const [c, ctx] = makeCanvas(W, H);
   const rng = new Rng(7100 + variant * 7);
   groundShadow(ctx, bx + 2, by, 9, 3.2, 0.3);
-  const pal = [
-    ['#2c5a22', '#3d732d', '#548f3b', '#7bb259'],
-    ['#3a5520', '#4d6d29', '#668a35', '#91ad55'],
-    ['#24513a', '#306a4a', '#43855e', '#6eae84'],
-    ['#335a1f', '#467a2a', '#5c9638', '#86bd5a'],
-  ][variant % 4];
+  const pal = palettes[variant % palettes.length];
   pal.forEach((col, layer) => {
     ctx.fillStyle = col;
     const count = layer === 3 ? 3 : 6;
@@ -247,7 +276,7 @@ export function paintBush(variant: number): SpriteArt {
       ctx.fill();
     }
   });
-  if (variant === 1) {
+  if (flowers && variant === 1) {
     // a few flowers
     for (let i = 0; i < 4; i++) {
       ctx.fillStyle = rng.chance(0.5) ? '#e8c547' : '#e86a8a';

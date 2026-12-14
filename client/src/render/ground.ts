@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { type GameMap, Rng, Terrain, TERRAIN_COUNT } from '@mech/shared';
+import { type Environment, type GameMap, Rng, Terrain, TERRAIN_COUNT, terrainAtWarped } from '@mech/shared';
 import { DEPTH_GROUND } from './view.ts';
 
 /**
@@ -15,26 +15,85 @@ const CHUNK = 512;
 const TEX = 128; // terrain detail textures are 128x128 and tile seamlessly
 const BANK = 6; // px height of the earth bank face above the water
 const BANK_SHADOW = 7; // px of shadow on the water below a bank
+const SIDE = 8; // extra columns classified either side of a chunk, for colour blending
 
 type Rgb = [number, number, number];
 
-const BASE: Record<number, Rgb> = {
-  [Terrain.Grass]: [70, 112, 46],
-  [Terrain.Dirt]: [112, 88, 56],
-  [Terrain.ShallowWater]: [58, 128, 136],
-  [Terrain.DeepWater]: [26, 70, 106],
-  [Terrain.Mud]: [76, 60, 40],
-  [Terrain.Sand]: [204, 178, 120],
-  [Terrain.Rock]: [118, 119, 114],
+/** Ground colours and grass tufts for one environment. */
+interface GroundPalette {
+  base: Record<number, Rgb>;
+  bankTop: Rgb;
+  bankBottom: Rgb;
+  foam: Rgb;
+  /** Tuft colours: roots, then two tip colours. */
+  tuft: [string, string, string];
+  /** Chance that a scattered tuft is kept, per ground type. */
+  tuftOn: Partial<Record<number, number>>;
+}
+
+const PALETTES: Record<Environment, GroundPalette> = {
+  jungle: {
+    base: {
+      [Terrain.Grass]: [70, 112, 46],
+      [Terrain.Dirt]: [112, 88, 56],
+      [Terrain.ShallowWater]: [58, 128, 136],
+      [Terrain.DeepWater]: [26, 70, 106],
+      [Terrain.Mud]: [76, 60, 40],
+      [Terrain.Sand]: [204, 178, 120],
+      [Terrain.Rock]: [118, 119, 114],
+    },
+    bankTop: [122, 96, 62],
+    bankBottom: [62, 46, 30],
+    foam: [214, 236, 230],
+    tuft: ['#2c4a1a', '#a6c46a', '#86ad4f'],
+    tuftOn: { [Terrain.Grass]: 1, [Terrain.Mud]: 0.3, [Terrain.Dirt]: 0.15 },
+  },
+  desert: {
+    base: {
+      [Terrain.Grass]: [118, 126, 62], // green ring round an oasis
+      [Terrain.Dirt]: [184, 144, 98], // hard-packed earth
+      [Terrain.ShallowWater]: [62, 150, 148],
+      [Terrain.DeepWater]: [28, 98, 122],
+      [Terrain.Mud]: [132, 100, 66],
+      [Terrain.Sand]: [214, 180, 124], // dunes
+      [Terrain.Rock]: [160, 150, 136],
+    },
+    bankTop: [200, 164, 114],
+    bankBottom: [122, 90, 58],
+    foam: [230, 240, 226],
+    tuft: ['#6b5a34', '#d8c482', '#bfa966'],
+    tuftOn: { [Terrain.Grass]: 1, [Terrain.Dirt]: 0.07, [Terrain.Sand]: 0.02 },
+  },
+  swamp: {
+    base: {
+      [Terrain.Grass]: [62, 84, 42],
+      [Terrain.Dirt]: [92, 80, 54],
+      [Terrain.ShallowWater]: [66, 92, 64], // murky green
+      [Terrain.DeepWater]: [32, 54, 44],
+      [Terrain.Mud]: [74, 62, 42],
+      [Terrain.Sand]: [150, 140, 100],
+      [Terrain.Rock]: [108, 108, 100],
+    },
+    bankTop: [88, 74, 48],
+    bankBottom: [44, 36, 24],
+    foam: [146, 160, 112], // pond scum rather than white foam
+    tuft: ['#1f2e14', '#7b9446', '#5c7638'],
+    tuftOn: { [Terrain.Grass]: 1, [Terrain.Mud]: 0.45 },
+  },
 };
-const BANK_TOP: Rgb = [122, 96, 62];
-const BANK_BOTTOM: Rgb = [62, 46, 30];
-const FOAM: Rgb = [214, 236, 230];
+
+/** Flat colour of a ground type in an environment (used by the minimap). */
+export function groundColor(env: Environment, terrain: number): Rgb {
+  return (PALETTES[env] ?? PALETTES.jungle).base[terrain] ?? [0, 0, 0];
+}
+
+/** Sample offsets (dx, dy pairs) for blending land colours: the pixel itself twice, then two rings. */
+const BLEND = [0, 0, 0, 0, 3, 0, -3, 0, 0, 3, 0, -3, 6, 2, -6, -2, 2, -6, -2, 6, 5, -4, -5, 4, 4, 5, -4, -5];
 
 const isWater = (t: number) => t === Terrain.ShallowWater || t === Terrain.DeepWater;
 
 /** A seamless 128x128 detail texture per terrain type, as RGB values around 1.0 (multiplied onto the base colour). */
-function paintDetailTextures(): Float32Array[] {
+function paintDetailTextures(env: Environment): Float32Array[] {
   const out: Float32Array[] = [];
   const canvas = document.createElement('canvas');
   canvas.width = TEX;
@@ -69,8 +128,8 @@ function paintDetailTextures(): Float32Array[] {
         blots(300, 1, 2.5, -30, 0.4);
         break;
       case Terrain.Dirt:
-        blots(50, 5, 14, 16, 0.4);
-        blots(50, 5, 14, -16, 0.4);
+        blots(50, 5, 14, env === 'desert' ? 9 : 16, 0.4);
+        blots(50, 5, 14, env === 'desert' ? -9 : -16, 0.4);
         // pebbles: lit top, shadowed bottom
         for (let i = 0; i < 70; i++) {
           const x = rng.float(0, TEX);
@@ -86,6 +145,28 @@ function paintDetailTextures(): Float32Array[] {
             ctx.arc(x + ox, y + oy, r * 0.8, 0, Math.PI * 2);
             ctx.fill();
           });
+        }
+        if (env === 'desert') {
+          // sun-baked cracks
+          ctx.strokeStyle = 'rgba(70,70,70,0.45)';
+          ctx.lineWidth = 0.8;
+          for (let i = 0; i < 14; i++) {
+            let x = rng.float(0, TEX);
+            let y = rng.float(0, TEX);
+            let a = rng.float(0, Math.PI * 2);
+            const pts: [number, number][] = [[x, y]];
+            for (let k = 0; k < 5; k++) {
+              a += rng.float(-0.9, 0.9);
+              x += Math.cos(a) * 7;
+              y += Math.sin(a) * 7;
+              pts.push([x, y]);
+            }
+            wrapped((ox, oy) => {
+              ctx.beginPath();
+              pts.forEach(([px, py], j) => (j ? ctx.lineTo(px + ox, py + oy) : ctx.moveTo(px + ox, py + oy)));
+              ctx.stroke();
+            });
+          }
         }
         break;
       case Terrain.Mud:
@@ -148,7 +229,7 @@ function paintDetailTextures(): Float32Array[] {
 }
 
 /** Grass tuft: shaded roots, sunlit tips. Drawn onto the ground in many places. */
-function paintTufts(): HTMLCanvasElement[] {
+function paintTufts(colors: [string, string, string]): HTMLCanvasElement[] {
   const tufts: HTMLCanvasElement[] = [];
   for (let v = 0; v < 6; v++) {
     const c = document.createElement('canvas');
@@ -166,8 +247,8 @@ function paintTufts(): HTMLCanvasElement[] {
       const h = rng.float(3.5, 7);
       const lean = rng.float(-1.8, 1.8);
       const g = ctx.createLinearGradient(0, 8, 0, 8 - h);
-      g.addColorStop(0, '#2c4a1a');
-      g.addColorStop(1, v % 3 === 0 ? '#a6c46a' : '#86ad4f');
+      g.addColorStop(0, colors[0]);
+      g.addColorStop(1, v % 3 === 0 ? colors[1] : colors[2]);
       ctx.strokeStyle = g;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -182,18 +263,21 @@ function paintTufts(): HTMLCanvasElement[] {
 
 export class GroundRenderer {
   readonly images: Phaser.GameObjects.Image[] = [];
+  private readonly pal: GroundPalette;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly map: GameMap,
-  ) {}
+  ) {
+    this.pal = PALETTES[map.environment] ?? PALETTES.jungle;
+  }
 
   build(): Phaser.GameObjects.Image[] {
     const m = this.map;
     const W = m.width * m.tileSize;
     const H = m.height * m.tileSize;
-    const detail = paintDetailTextures();
-    const tufts = paintTufts();
+    const detail = paintDetailTextures(m.environment);
+    const tufts = paintTufts(this.pal.tuft);
     const light = this.tileLighting();
     const deepness = this.tileDeepness();
     const rng = new Rng(m.seed ^ 0x9e3779b9);
@@ -209,7 +293,7 @@ export class GroundRenderer {
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d')!;
-        const cls = this.classify(cx, cy - BANK - BANK_SHADOW, w, h + BANK + BANK_SHADOW + 2);
+        const cls = this.classify(cx - SIDE, cy - BANK - BANK_SHADOW, w + SIDE * 2, h + BANK + BANK_SHADOW + 8);
         const img = ctx.createImageData(w, h);
         this.paintChunk(img.data, cls, cx, cy, w, h, detail, light, deepness);
         ctx.putImageData(img, 0, 0);
@@ -225,7 +309,6 @@ export class GroundRenderer {
   /** Terrain type per pixel for a rectangle (rows may start above the chunk for bank lookups). */
   private classify(x0: number, y0: number, w: number, h: number): Uint8Array {
     const m = this.map;
-    const ts = m.tileSize;
     const warp = m.warp;
     const out = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
@@ -243,11 +326,7 @@ export class GroundRenderer {
         const dxBot = warp.dx[i + warp.cols] + (warp.dx[i + warp.cols + 1] - warp.dx[i + warp.cols]) * ax;
         const dyTop = warp.dy[i] + (warp.dy[i + 1] - warp.dy[i]) * ax;
         const dyBot = warp.dy[i + warp.cols] + (warp.dy[i + warp.cols + 1] - warp.dy[i + warp.cols]) * ax;
-        let tx = Math.floor((wx + dxTop + (dxBot - dxTop) * ay) / ts);
-        let ty = Math.floor((wy + dyTop + (dyBot - dyTop) * ay) / ts);
-        tx = tx < 0 ? 0 : tx >= m.width ? m.width - 1 : tx;
-        ty = ty < 0 ? 0 : ty >= m.height ? m.height - 1 : ty;
-        out[y * w + x] = m.terrain[ty * m.width + tx];
+        out[y * w + x] = terrainAtWarped(m, wx + dxTop + (dxBot - dxTop) * ay, wy + dyTop + (dyBot - dyTop) * ay);
       }
     }
     return out;
@@ -307,9 +386,12 @@ export class GroundRenderer {
     const m = this.map;
     const ts = m.tileSize;
     const top = BANK + BANK_SHADOW; // rows of cls above the chunk
-    const clsW = w;
-    const clsH = h + top + 2;
-    const at = (x: number, y: number) => cls[Math.min(clsH - 1, y + top) * clsW + (x < 0 ? 0 : x >= w ? w - 1 : x)];
+    const clsW = w + SIDE * 2; // columns of cls either side of the chunk
+    const clsH = h + top + 8;
+    const at = (x: number, y: number) => {
+      const cx2 = x + SIDE;
+      return cls[Math.max(0, Math.min(clsH - 1, y + top)) * clsW + (cx2 < 0 ? 0 : cx2 >= clsW ? clsW - 1 : cx2)];
+    };
     const bilinear = (field: Float32Array, wx: number, wy: number) => {
       const fx = Math.max(0, Math.min(m.width - 1.001, wx / ts - 0.5));
       const fy = Math.max(0, Math.min(m.height - 1.001, wy / ts - 0.5));
@@ -334,10 +416,22 @@ export class GroundRenderer {
         let b: number;
         if (!isWater(t)) {
           const l = bilinear(light, wx, wy) * tex;
-          const base = BASE[t];
-          r = base[0] * l;
-          g = base[1] * l;
-          b = base[2] * l;
+          // Blend colours where two land types meet, so dunes and mud fade into each other.
+          let br = 0;
+          let bg = 0;
+          let bb = 0;
+          let n = 0;
+          for (let k = 0; k < BLEND.length; k += 2) {
+            const nt = at(x + BLEND[k], y + BLEND[k + 1]);
+            const c = this.pal.base[isWater(nt) ? t : nt];
+            br += c[0];
+            bg += c[1];
+            bb += c[2];
+            n++;
+          }
+          r = (br / n) * l;
+          g = (bg / n) * l;
+          b = (bb / n) * l;
           // Lit lip where land meets water just below (south shore seen from above).
           if (isWater(at(x, y + 1)) || isWater(at(x, y + 2))) {
             r = r * 1.18 + 10;
@@ -356,14 +450,16 @@ export class GroundRenderer {
           if (landAbove > 0 && landAbove <= BANK) {
             const f = (landAbove - 1) / (BANK - 1);
             const l = bilinear(light, wx, wy) * (0.85 + 0.15 * tex);
-            r = (BANK_TOP[0] + (BANK_BOTTOM[0] - BANK_TOP[0]) * f) * l;
-            g = (BANK_TOP[1] + (BANK_BOTTOM[1] - BANK_TOP[1]) * f) * l;
-            b = (BANK_TOP[2] + (BANK_BOTTOM[2] - BANK_TOP[2]) * f) * l;
+            const top = this.pal.bankTop;
+            const bot = this.pal.bankBottom;
+            r = (top[0] + (bot[0] - top[0]) * f) * l;
+            g = (top[1] + (bot[1] - top[1]) * f) * l;
+            b = (top[2] + (bot[2] - top[2]) * f) * l;
           } else {
             const d = bilinear(deepness, wx, wy);
             const k = d * d * (3 - 2 * d);
-            const s = BASE[Terrain.ShallowWater];
-            const dp = BASE[Terrain.DeepWater];
+            const s = this.pal.base[Terrain.ShallowWater];
+            const dp = this.pal.base[Terrain.DeepWater];
             const shimmer = 0.9 + 0.1 * tex;
             r = (s[0] + (dp[0] - s[0]) * k) * shimmer;
             g = (s[1] + (dp[1] - s[1]) * k) * shimmer;
@@ -379,9 +475,10 @@ export class GroundRenderer {
             // Foam where water touches land at the sides or below.
             if (!isWater(at(x - 2, y)) || !isWater(at(x + 2, y)) || !isWater(at(x, y + 2)) || !isWater(at(x - 1, y)) || !isWater(at(x + 1, y)) || !isWater(at(x, y + 1))) {
               const foam = 0.45 + 0.25 * (tex - 1);
-              r += (FOAM[0] - r) * foam;
-              g += (FOAM[1] - g) * foam;
-              b += (FOAM[2] - b) * foam;
+              const fc = this.pal.foam;
+              r += (fc[0] - r) * foam;
+              g += (fc[1] - g) * foam;
+              b += (fc[2] - b) * foam;
             }
           }
         }
@@ -400,10 +497,12 @@ export class GroundRenderer {
     for (let i = 0; i < count; i++) {
       const x = rng.int(0, w - 1);
       const y = rng.int(0, h - 1);
-      const t = cls[(y + top) * w + x];
-      if (t !== Terrain.Grass && !(t === Terrain.Mud && rng.chance(0.3)) && !(t === Terrain.Dirt && rng.chance(0.15))) continue;
+      const cw = w + SIDE * 2;
+      const t = cls[(y + top) * cw + x + SIDE];
+      const keep = this.pal.tuftOn[t] ?? 0;
+      if (keep <= 0 || (keep < 1 && !rng.chance(keep))) continue;
       // keep tufts away from the shoreline
-      if (isWater(cls[Math.min(cls.length - 1, (y + top + 8) * w + x)] ?? 0)) continue;
+      if (isWater(cls[Math.min(cls.length - 1, (y + top + 8) * cw + x + SIDE)] ?? 0)) continue;
       ctx.drawImage(tufts[rng.int(0, tufts.length - 1)], x - 5, y - 8);
     }
   }

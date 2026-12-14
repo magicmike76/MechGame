@@ -10,6 +10,8 @@ export interface DecorItem {
   x: number;
   y: number;
   scale: number;
+  /** Lies flat on the ground or water (lily pads): drawn under everything standing. */
+  flat?: boolean;
 }
 
 const isWater = (t: number) => t === Terrain.ShallowWater || t === Terrain.DeepWater;
@@ -30,6 +32,9 @@ export function placeDecor(map: GameMap): DecorItem[] {
     return near;
   };
 
+  const env = map.environment;
+  const reedChance = env === 'swamp' ? 0.65 : env === 'desert' ? 0.5 : 0.4;
+
   // Reeds along shorelines, in the shallows.
   for (let ty = 1; ty < map.height - 1; ty++) {
     for (let tx = 1; tx < map.width - 1; tx++) {
@@ -40,7 +45,7 @@ export function placeDecor(map: GameMap): DecorItem[] {
         !isWater(map.terrain[ty * map.width + tx + 1]) ||
         !isWater(map.terrain[(ty - 1) * map.width + tx]) ||
         !isWater(map.terrain[(ty + 1) * map.width + tx]);
-      if (!shore || !rng.chance(0.4)) continue;
+      if (!shore || !rng.chance(reedChance)) continue;
       const x = tileCenter(tx, ts) + rng.float(-7, 7);
       const y = tileCenter(ty, ts) + rng.float(-7, 7);
       if (terrainAtPoint(map, x, y) !== Terrain.ShallowWater) continue;
@@ -48,17 +53,39 @@ export function placeDecor(map: GameMap): DecorItem[] {
     }
   }
 
-  // Ferns and flowers on the jungle floor, a little more of them near trees.
   const area = (W * H) / (3200 * 3200);
-  const tries = Math.round(1400 * area);
+
+  // Lily pads floating in swamp water.
+  if (env === 'swamp') {
+    for (let i = 0; i < Math.round(700 * area); i++) {
+      const x = rng.float(10, W - 10);
+      const y = rng.float(10, H - 10);
+      if (!isWater(terrainAtPoint(map, x, y))) continue;
+      out.push({ key: `lily${rng.int(0, 3)}`, x, y, scale: rng.float(0.8, 1.3), flat: true });
+    }
+  }
+
+  // Ground plants: ferns and flowers in the jungle, dry grass and agave in the desert,
+  // ferns and mushrooms in the swamp. A little more of them near trees.
+  const tries = Math.round((env === 'desert' ? 1000 : 1400) * area);
   for (let i = 0; i < tries; i++) {
     const x = rng.float(10, W - 10);
     const y = rng.float(10, H - 10);
     const t = terrainAtPoint(map, x, y);
-    if (t !== Terrain.Grass && t !== Terrain.Mud) continue;
     if (nearHangar(x, y) || nearTrunk(x, y)) continue;
-    if (rng.chance(0.75)) out.push({ key: `fern${rng.int(0, 3)}`, x, y, scale: rng.float(0.7, 1.3) });
-    else out.push({ key: `flowers${rng.int(0, 3)}`, x, y, scale: rng.float(0.8, 1.2) });
+    const v = rng.int(0, 3);
+    const scale = rng.float(0.75, 1.25);
+    if (env === 'desert') {
+      if (t !== Terrain.Dirt && t !== Terrain.Sand && t !== Terrain.Grass) continue;
+      if (t === Terrain.Sand && rng.chance(0.6)) continue; // dunes are mostly bare
+      out.push({ key: rng.chance(0.78) ? `drygrass${v}` : `agave${v}`, x, y, scale });
+    } else if (env === 'swamp') {
+      if (t !== Terrain.Grass && t !== Terrain.Mud) continue;
+      out.push({ key: rng.chance(0.7) ? `fern${v}` : `shroom${v}`, x, y, scale });
+    } else {
+      if (t !== Terrain.Grass && t !== Terrain.Mud) continue;
+      out.push({ key: rng.chance(0.75) ? `fern${v}` : `flowers${v}`, x, y, scale });
+    }
   }
   return out;
 }

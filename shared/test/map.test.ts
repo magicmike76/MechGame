@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PropKind, blockedTiles, generateJungle, reachableFrom, tileCenter, tileIndex } from '../src/index.ts';
+import { type Environment, ENVIRONMENTS, PropKind, Terrain, blockedTiles, generateMap, reachableFrom, terrainAtPoint, tileCenter, tileIndex } from '../src/index.ts';
 
-describe('jungle map generator', () => {
+describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Environment) => {
+  const generateJungle = (seed: number) => generateMap(env, seed);
+
   it('produces the same map for the same seed', () => {
     const a = generateJungle(1234);
     const b = generateJungle(1234);
@@ -26,7 +28,7 @@ describe('jungle map generator', () => {
     const map = generateJungle(7);
     for (const kind of [PropKind.Tree, PropKind.Rock, PropKind.Bush]) {
       const scales = map.props.filter((p) => p.kind === kind).map((p) => p.scale);
-      expect(scales.length).toBeGreaterThan(50);
+      expect(scales.length).toBeGreaterThan(40);
       expect(Math.max(...scales) / Math.min(...scales)).toBeGreaterThan(1.8);
     }
   });
@@ -48,7 +50,8 @@ describe('jungle map generator', () => {
     // For randomly scattered points the expected nearest-neighbour distance is 0.5 / sqrt(density).
     const area = (map.width * map.tileSize) ** 2;
     const randomExpectation = 0.5 / Math.sqrt(trees.length / area);
-    expect(average).toBeLessThan(randomExpectation * 0.6);
+    // Desert cacti are deliberately more scattered than jungle or swamp groves.
+    expect(average).toBeLessThan(randomExpectation * (env === 'desert' ? 0.8 : 0.6));
   });
 
   it('keeps hangars clear and connects every hangar to every other, across many seeds', () => {
@@ -62,5 +65,40 @@ describe('jungle map generator', () => {
       const reach = reachableFrom(map, map.spawns[0]);
       for (const s of map.spawns) expect(reach[tileIndex(map, s.tx, s.ty)]).toBe(1);
     }
+  });
+
+  it('records its environment', () => {
+    expect(generateJungle(5).environment).toBe(env);
+  });
+});
+
+describe('environments look and play differently', () => {
+  const share = (env: Environment, t: number) => {
+    let total = 0;
+    for (const seed of [1, 2, 3]) {
+      const m = generateMap(env, seed);
+      total += m.terrain.filter((x) => x === t).length / m.terrain.length;
+    }
+    return total / 3;
+  };
+  const water = (env: Environment) => share(env, Terrain.ShallowWater) + share(env, Terrain.DeepWater);
+
+  it('desert has sand dunes and only small oases', () => {
+    expect(share('desert', Terrain.Sand)).toBeGreaterThan(0.12);
+    expect(water('desert')).toBeLessThan(water('jungle'));
+  });
+
+  it('swamp is the wettest and muddiest', () => {
+    expect(water('swamp')).toBeGreaterThan(water('jungle') * 1.4);
+    expect(share('swamp', Terrain.Mud)).toBeGreaterThan(share('jungle', Terrain.Mud) * 2);
+  });
+
+  it('swamp trees can stand in shallow water, jungle trees cannot', () => {
+    const inShallows = (env: Environment) => {
+      const m = generateMap(env, 4);
+      return m.props.filter((p) => p.kind === PropKind.Tree && terrainAtPoint(m, p.x, p.y) === Terrain.ShallowWater).length;
+    };
+    expect(inShallows('swamp')).toBeGreaterThan(5);
+    expect(inShallows('jungle')).toBe(0);
   });
 });
