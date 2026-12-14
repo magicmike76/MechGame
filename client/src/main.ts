@@ -5,6 +5,7 @@ import { BootScene } from './scenes/BootScene.ts';
 import { GameScene } from './scenes/GameScene.ts';
 import { LobbyScene } from './scenes/LobbyScene.ts';
 import { OnlineScene } from './scenes/OnlineScene.ts';
+import { SettingsScene } from './scenes/SettingsScene.ts';
 
 new Phaser.Game({
   type: Phaser.AUTO,
@@ -14,7 +15,7 @@ new Phaser.Game({
   render: { antialias: true },
   input: { gamepad: true }, // enabled now so controller support can be added later
   audio: { noAudio: true }, // our own sound engine (src/audio) plays everything
-  scene: [BootScene, LobbyScene, OnlineScene, GameScene],
+  scene: [BootScene, LobbyScene, OnlineScene, GameScene, SettingsScene],
 });
 
 // For automated tests and debugging in the browser console.

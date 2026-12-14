@@ -21,14 +21,6 @@ import {
 
 const FONT = 'Segoe UI, Roboto, sans-serif';
 
-/** 0..1 volume shown as ten bars. */
-function volumeText(v: number): string {
-  const n = Math.round(v * 10);
-  return n === 0 ? 'off' : '▮'.repeat(n) + '▯'.repeat(10 - n);
-}
-function stepVolume(v: number, dir: number): number {
-  return Math.max(0, Math.min(1, Math.round(v * 10 + dir) / 10));
-}
 
 interface Row {
   label: string;
@@ -50,6 +42,8 @@ export class LobbyScene extends Phaser.Scene {
   private slotsText!: Phaser.GameObjects.Text;
   private startButton!: Phaser.GameObjects.Text;
   private onlineButton!: Phaser.GameObjects.Text;
+  private settingsButton!: Phaser.GameObjects.Text;
+  private controlsButton!: Phaser.GameObjects.Text;
   private mechs: Phaser.GameObjects.Image[] = [];
   private starting = false;
 
@@ -93,8 +87,6 @@ export class LobbyScene extends Phaser.Scene {
       { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamSetupsFor(s.mode), s.teams, d)) },
       { label: 'Bots', value: () => DIFFICULTY_NAMES[s.difficulty], change: (d) => (s.difficulty = cycle(BOT_DIFFICULTIES, s.difficulty, d)) },
       { label: 'Wildlife', value: () => WILDLIFE_NAMES[s.wildlife], change: (d) => (s.wildlife = cycle(WILDLIFE_LEVELS, s.wildlife, d)) },
-      { label: 'Music', value: () => volumeText(audio.prefs.music), change: (d) => audio.setPrefs({ music: stepVolume(audio.prefs.music, d), muted: false }) },
-      { label: 'Sound effects', value: () => volumeText(audio.prefs.effects), change: (d) => audio.setPrefs({ effects: stepVolume(audio.prefs.effects, d), muted: false }) },
     ];
     music.set('menu');
 
@@ -131,8 +123,20 @@ export class LobbyScene extends Phaser.Scene {
     this.onlineButton.on('pointerdown', () => this.scene.start('online'));
     this.onlineButton.on('pointerover', () => this.onlineButton.setBackgroundColor('#3f6445'));
     this.onlineButton.on('pointerout', () => this.onlineButton.setBackgroundColor('#2f4a33'));
+    const small = (label: string, action: () => void) => {
+      const b = this.add
+        .text(0, 0, label, { fontFamily: FONT, fontSize: '16px', color: '#cfd8c8', backgroundColor: '#1f2f22', fontStyle: 'bold', padding: { x: 12, y: 5 } })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+      b.on('pointerdown', action);
+      b.on('pointerover', () => b.setBackgroundColor('#2f4a33'));
+      b.on('pointerout', () => b.setBackgroundColor('#1f2f22'));
+      return b;
+    };
+    this.settingsButton = small('⚙  SETTINGS', () => this.openSettings('settings'));
+    this.controlsButton = small('🎮  CONTROLS', () => this.openSettings('controls'));
     this.add
-      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends   ·   V sound on/off   ·   Controller: A start, Y online', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
+      .text(0, 0, '↑ ↓ choose  ·  ← → change  ·  Enter start  ·  O online  ·  S settings  ·  C controls  ·  V sound  ·  Controller: A start, Y online, X settings', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
       .setOrigin(0.5)
       .setName('hint');
 
@@ -144,6 +148,9 @@ export class LobbyScene extends Phaser.Scene {
     kb.on('keydown-ENTER', () => this.start());
     kb.on('keydown-SPACE', () => this.start());
     kb.on('keydown-O', () => this.scene.start('online'));
+    kb.on('keydown-S', () => this.openSettings('settings'));
+    kb.on('keydown-C', () => this.openSettings('controls'));
+    this.events.on('resume', () => this.refresh());
 
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -158,6 +165,7 @@ export class LobbyScene extends Phaser.Scene {
     if (!pad.connected || this.starting) return;
     if (pad.pressed(PAD.A) || pad.pressed(PAD.Menu)) return this.start();
     if (pad.pressed(PAD.Y)) return void this.scene.start('online');
+    if (pad.pressed(PAD.X)) return this.openSettings('settings');
     const dir =
       pad.down(PAD.Up) || pad.moveY < -0.6 ? 'up' : pad.down(PAD.Down) || pad.moveY > 0.6 ? 'down' : pad.down(PAD.Left) || pad.moveX < -0.6 ? 'left' : pad.down(PAD.Right) || pad.moveX > 0.6 ? 'right' : '';
     if (!dir) {
@@ -169,6 +177,13 @@ export class LobbyScene extends Phaser.Scene {
     if (dir === 'up') this.select((this.selected + this.rows.length - 1) % this.rows.length);
     else if (dir === 'down') this.select((this.selected + 1) % this.rows.length);
     else this.change(this.selected, dir === 'left' ? -1 : 1);
+  }
+
+  private openSettings(page: 'settings' | 'controls'): void {
+    if (this.starting) return;
+    audio.play('uiClick');
+    this.scene.pause();
+    this.scene.launch('settings', { from: 'lobby', page });
   }
 
   private select(i: number): void {
@@ -246,7 +261,15 @@ export class LobbyScene extends Phaser.Scene {
     const below = this.slotsText.y + this.slotsText.displayHeight * (1 - this.slotsText.originY);
     this.startButton.setPosition(cx, below + 22 + this.startButton.displayHeight * this.startButton.originY);
     const under = this.startButton.y + this.startButton.displayHeight * (1 - this.startButton.originY);
-    this.onlineButton.setPosition(cx, under + 30);
+    this.onlineButton.setPosition(cx - 80, under + 30);
+    this.settingsButton.setPosition(cx + 70, under + 30);
+    this.controlsButton.setPosition(this.settingsButton.x + this.settingsButton.width / 2 + 12 + this.controlsButton.width / 2, under + 30);
+    this.onlineButton.setX(this.settingsButton.x - this.settingsButton.width / 2 - 12 - this.onlineButton.width / 2);
+    // Centre the three as a group.
+    const left = this.onlineButton.x - this.onlineButton.width / 2;
+    const right = this.controlsButton.x + this.controlsButton.width / 2;
+    const shift = cx - (left + right) / 2;
+    for (const b of [this.onlineButton, this.settingsButton, this.controlsButton]) b.x += shift;
     (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, under + 66);
   }
 

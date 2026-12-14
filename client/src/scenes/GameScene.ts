@@ -2,6 +2,8 @@ import { audio } from '../audio/engine.ts';
 import { GameAudio } from '../audio/gameAudio.ts';
 import { music } from '../audio/music.ts';
 import { gamepad } from '../input/gamepad.ts';
+import { AIM_ASSIST_STRENGTH, prefs } from '../prefs.ts';
+import { settingsClosedFrame } from './SettingsScene.ts';
 import Phaser from 'phaser';
 import {
   type MatchStart,
@@ -324,6 +326,7 @@ export class GameScene extends Phaser.Scene {
     // Snapshots that arrived while this scene was being set up.
     if (online) for (const msg of online.net.release()) this.onNetMessage(msg);
     this.overSaved = null;
+    this.showHelp = prefs.helpAtStart;
     this.podSprites.clear();
     this.accumulator = 0;
     this.lastFrameAt = 0;
@@ -554,6 +557,12 @@ export class GameScene extends Phaser.Scene {
     const ground = myMech ?? this.player;
     const over = this.match.phase === 'over';
     const actions = this.controls.read(ground.x, ground.y, over ? 'results' : this.paused ? 'pause' : 'none');
+    // The settings screen is open on top (or just closed this frame): its keys aren't for the game.
+    if (this.scene.isActive('settings') || this.game.loop.frame - settingsClosedFrame <= 1) {
+      Object.assign(actions, { zoom: 0, newMap: false, nextEnvironment: false, toggleHelp: false, toggleBots: false, number: 0, scoreboard: false, pause: false, endMatch: false, lobby: false, confirm: false, settings: false, menuMove: 0, menuPick: false });
+      actions.input = { ...actions.input, moveX: 0, moveY: 0, fire: false, fire2: false, jet: false, interact: false, home: false, throw: false };
+    }
+    if (actions.settings) this.scene.launch('settings', { from: 'game' });
     const practice = this.settings.mode === 'practice';
     this.usingPad = actions.usingPad;
     this.input.setDefaultCursor(actions.usingPad ? 'none' : 'crosshair');
@@ -746,6 +755,8 @@ export class GameScene extends Phaser.Scene {
    * it points (within about 10°), at that enemy's distance (so grenades land on it).
    */
   private aimAssist(input: PlayerInput, x: number, y: number): void {
+    const strength = AIM_ASSIST_STRENGTH[prefs.aimAssist];
+    if (strength.pull === 0) return;
     const team = this.player.team;
     const range = 650;
     const candidates: { x: number; y: number }[] = [];
@@ -761,12 +772,12 @@ export class GameScene extends Phaser.Scene {
       const angle = Math.atan2(c.y - y, c.x - x);
       const off = Math.abs(Phaser.Math.Angle.Wrap(angle - input.aimAngle));
       // Wider for close things (they cover more of the view).
-      const allowed = 0.17 + 18 / dist;
+      const allowed = (0.17 + 18 / dist) * strength.angle;
       if (off > allowed) continue;
       if (!best || off / allowed + dist / range < best.off) best = { angle, dist, off: off / allowed + dist / range };
     }
     if (!best) return;
-    input.aimAngle += Phaser.Math.Angle.Wrap(best.angle - input.aimAngle) * 0.85;
+    input.aimAngle += Phaser.Math.Angle.Wrap(best.angle - input.aimAngle) * strength.pull;
     input.aimDistance = best.dist;
   }
 
@@ -1070,7 +1081,7 @@ export class GameScene extends Phaser.Scene {
     const killer = event.killerId === this.player.id ? 'You' : event.killerId !== null ? this.pilotName(event.killerId) : null;
     this.pushFeed(killer ? `${killer} destroyed ${whose} ${name}` : `${capitalize(whose)} ${name} was destroyed`, ours || event.killerId === this.player.id);
     if (event.kind === 'core') {
-      this.cameras.main.shake(600, 0.02);
+      if (prefs.screenShake) this.cameras.main.shake(600, 0.02);
       for (let i = 0; i < 9; i++) this.time.delayedCall(i * 120, () => this.fx.explosion(event.x + (Math.random() - 0.5) * HANGAR_ART.width, event.y - Math.random() * 40, 40));
     } else if (event.killerId === this.player.id) this.showBanner(`You destroyed ${whose} ${name}!`, '#ffd166', 1600);
     else if (ours) this.showBanner(`Your ${name} was destroyed!`, '#ff9a7a', 1600);
@@ -1099,7 +1110,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     // The player hit something: floating damage numbers (merged for rapid fire).
-    if (event.attackerId === this.player.id) {
+    if (event.attackerId === this.player.id && prefs.damageNumbers) {
       const now = this.time.now;
       const existing = this.damageNumbers.get(event.targetId);
       if (existing && now - existing.last < 300 && existing.text.active) {
@@ -1148,7 +1159,7 @@ export class GameScene extends Phaser.Scene {
     );
     this.tweens.add({ targets: wreck, alpha: 0, delay: 7000, duration: 2500, onComplete: () => wreck.destroy() });
     this.wrecks.push({ x: mech.x, y: mech.y - mech.def.height * 0.5, until: this.time.now + 8000, size: mech.def.radius / 12 });
-    this.cameras.main.shake(250, mech.pilotId === this.player.id || event.pilotId === this.player.id ? 0.012 : 0.004);
+    if (prefs.screenShake) this.cameras.main.shake(250, mech.pilotId === this.player.id || event.pilotId === this.player.id ? 0.012 : 0.004);
     // The pilot is thrown out of the cockpit.
     if (event.pilotId !== null) {
       const pv = this.pilotViews.get(event.pilotId);
@@ -2037,7 +2048,7 @@ export class GameScene extends Phaser.Scene {
     if (this.online && this.net) {
       const ping = this.net.connected ? `ping ${Math.round(this.net.rtt)} ms` : 'reconnecting…';
       this.infoText.setText(`MECH ARENA  ·  ONLINE  ·  room ${this.net.room?.code ?? '—'}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${ping}`);
-    } else this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
+    } else this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}${prefs.showInfo ? `  ·  seed ${this.map.seed}` : ''}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
     const match = this.match;
     const myScore = match.scoreOf(p.id);
     const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
@@ -2231,7 +2242,7 @@ export class GameScene extends Phaser.Scene {
     const speed = mech ? Math.round((Math.hypot(mech.vx, mech.vy) / mech.def.speed) * 100) : Math.round(pilotSpeedFactor(this.map, p.x, p.y) * 100);
     const fps = Math.round(this.game.loop.actualFps);
     const who = (mech ? `In ${mech.def.name}` : p.alive ? 'On foot' : 'Down') + (p.alive && !mech && p.poisoned > 0 ? '  ·  POISONED (slowed)' : '');
-    this.statusText.setText(`Pilot HP ${Math.ceil(p.hp)}/${p.maxHp}  ·  ${who}  ·  Ground: ${ground} (speed ${speed}%)  ·  ${fps} FPS`);
+    this.statusText.setText(`Pilot HP ${Math.ceil(p.hp)}/${p.maxHp}  ·  ${who}  ·  Ground: ${ground} (speed ${speed}%)${prefs.showInfo ? `  ·  ${fps} FPS` : ''}`);
 
     // Kill feed (newest at the bottom), fading out after 8 s.
     const feed = this.killFeed.filter((f) => now - f.at < 8000);
@@ -2275,7 +2286,7 @@ export class GameScene extends Phaser.Scene {
     if (match.phase === 'over') {
       g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
       this.overlayPanel.show(this.resultsSections());
-    } else if (this.paused) {
+    } else if (this.paused && !this.scene.isActive('settings')) {
       g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
       const host = this.net?.isHost ?? false;
       const keys: [string, string][] = this.online
@@ -2283,13 +2294,15 @@ export class GameScene extends Phaser.Scene {
             [this.padKey('Esc', 'Menu or A'), 'Back to the game (it keeps going while this is open)'],
             ...(host ? ([[this.padKey('Q', 'Y'), 'End the match for everyone (see results)']] as [string, string][]) : []),
             [this.padKey('L', 'X'), 'Leave the room'],
-            ['V', 'Sound on / off  (volumes: in the lobby)'],
+            [this.padKey('O', 'B'), 'Settings (sound, controller, screen)'],
+            ['V', 'Sound on / off'],
           ]
         : [
             [this.padKey('Esc', 'Menu or A'), 'Resume'],
             [this.padKey('Q', 'Y'), match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
             [this.padKey('L', 'X'), 'Leave to the lobby'],
-            ['V', 'Sound on / off  (volumes: in the lobby)'],
+            [this.padKey('O', 'B'), 'Settings (sound, controller, screen)'],
+            ['V', 'Sound on / off'],
           ];
       this.overlayPanel.show([
         { type: 'title', text: this.online ? 'MENU' : 'PAUSED', size: 30 },
@@ -2299,7 +2312,7 @@ export class GameScene extends Phaser.Scene {
       ]);
     } else this.overlayPanel.setVisible(false);
 
-    if (this.showHelp && !this.scoreboardPanel.visible && !this.overlayPanel.visible && !this.buildPanel.visible) {
+    if (this.showHelp && !this.scoreboardPanel.visible && !this.overlayPanel.visible && !this.buildPanel.visible && !this.scene.isActive('settings')) {
       this.helpPanel.show(this.helpSections());
     } else this.helpPanel.setVisible(false);
 
@@ -2614,6 +2627,7 @@ export class GameScene extends Phaser.Scene {
         size: 13,
       },
       ...(this.online && this.overSaved ? [{ type: 'text' as const, text: 'Your stats were saved', color: '#7dffa0', size: 13 }] : []),
+      ...(this.online && m.competitive && m.endReason === 'ended' ? [{ type: 'text' as const, text: 'Ended early by the host: this match doesn\'t count for the Top 10', color: '#9fb39a', size: 13 }] : []),
       { type: 'gap', height: 10 },
       this.online
         ? keyTable(

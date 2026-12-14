@@ -20,7 +20,7 @@ Then open http://localhost:5173 in your browser.
 
 ### Playing online with friends
 
-In the lobby press **O** (or click **Play online**), type a nickname and **Create a room**. You get a 4-letter room code: friends open the game, choose Play online, type the code and press **Join** (or click the code to copy an invite link and send them that). Everyone picks a hangar slot; the host sets up the match and presses **Start match**; bots fill the empty slots. Tick "Save my stats" to get onto the **Top 10** (shown on the Play online screen). If your connection drops (or you reload the page) during a match, you get back in automatically; a bot plays for you meanwhile.
+In the lobby press **O** (or click **Play online**), type a nickname and **Create a room**. You get a 4-letter room code: friends open the game, choose Play online, type the code and press **Join** (or click the code to copy an invite link and send them that). Everyone picks a hangar slot; the host sets up the match and presses **Start match**; bots fill the empty slots. Tick "Save my stats" to get onto the **Top 10** (shown on the Play online screen); matches the host ends early don't count. If your connection drops (or you reload the page) during a match, you get back in automatically; a bot plays for you meanwhile.
 
 To test it alone, open the game in two browser windows (or a normal and a private window) and join your own room from the second.
 
@@ -40,11 +40,16 @@ Friends on the same home network can open `http://<your computer's address>:5173
 | Esc / P | Pause: resume, Q end the match, L back to the lobby |
 | R R (double-tap, or Home twice) | Jump straight back to your hangar (on foot) |
 | Mouse wheel | Zoom in/out |
-| V | Sound on / off (anywhere; music and effects volumes are in the lobby) |
+| V | Sound on / off (anywhere) |
+| O (in the pause menu) | Settings |
 | B | Enemy bots on/off (Practice only) |
 | 1 / 2 / 3 | Bots easy / normal / hard (Practice only) |
 | N | New map, random environment (Practice only) |
 | M | New map, next environment, jungle → desert → swamp (Practice only) |
+
+### Settings
+
+**Settings** in the lobby (S, or X on a controller), or from the pause menu (O, or B): master, music and effects volume; aim assist (off / low / normal / strong), right-stick reach and rumble for controllers; screen shake, damage numbers, the controls help at the start of a match, and the map seed and FPS in the corner. **Controls** (C in the lobby, or Tab in Settings) lists every action on keyboard & mouse and on a controller. Everything is remembered in the browser.
 
 ### Controller
 

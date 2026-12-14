@@ -296,7 +296,8 @@ export class Room {
   /** Saves the match for everyone who asked to. Returns whether anything was saved. */
   private recordStats(game: ServerGame): boolean {
     const { world, match } = game;
-    if (!this.stats || !match.competitive) return false;
+    // Matches the host ended early don't count (no banking a win while ahead).
+    if (!this.stats || !match.competitive || match.endReason === 'ended') return false;
     const winner = match.winner();
     let any = false;
     for (const { playerId, pilotId } of game.people()) {

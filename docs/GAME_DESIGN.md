@@ -235,6 +235,12 @@ Map creation options:
 - **Rumble** when hit, near explosions, losing your mech and firing heavy weapons (where the browser supports it).
 - Lobby, pause menu, results and the online screen work with the controller; typing a nickname or code still needs a keyboard.
 
+## 7d. Menus & Settings
+
+- **Built:** a Settings screen over the lobby (S / controller X) or a match (pause menu O / controller B; online the match keeps going underneath): **Sound** master, music, effects; **Controller** aim assist off/low/normal/strong (how wide it looks and how hard it pulls), right-stick reach short/normal/far, rumble; **Screen** shake, damage numbers, controls help at match start, map seed & FPS. Reset to defaults. A **Controls** page lists every action for keyboard & mouse and controller. Saved in the browser (`client/src/prefs.ts`; volumes with the sound engine). Mouse, keyboard and controller all work in it.
+- Lobby: Play online, Settings and Controls buttons under Start.
+- **Top 10:** online matches the host ends early aren't saved (the results say so), so a win can't be banked by ending a match while ahead.
+
 ## 8. Technology (Recommendation)
 
 | Layer | Choice | Why |

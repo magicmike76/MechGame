@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { PlayerInput } from '@mech/shared';
 import { AIM_HEIGHT } from '../render/view.ts';
+import { AIM_REACH_SCALE, prefs } from '../prefs.ts';
 import { PAD, gamepad } from './gamepad.ts';
 
 /**
@@ -27,6 +28,8 @@ export interface FrameActions {
   lobby: boolean;
   /** Enter: play again (on the results screen). */
   confirm: boolean;
+  /** O (or B on a controller) in the pause menu: the settings screen. */
+  settings: boolean;
   /** Aiming with a controller (draw our own crosshair, hide the mouse cursor). */
   usingPad: boolean;
   /** Controller D-pad ↑ ↓ in the build/perk menu (-1 / +1), and Y to pick. */
@@ -55,7 +58,7 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,P,Q,L,ENTER,G') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,P,Q,L,ENTER,G,O') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
     // Double-tap R (or Home) within half a second: jump back to your hangar. Timed from the
     // key events themselves, so a slow frame between the taps doesn't matter.
@@ -109,7 +112,7 @@ export class KeyboardMouseInput {
         // Light push: close in; full push: near the edge of the view (whatever the zoom).
         const view = this.scene.cameras.main.worldView;
         const reach = Math.min(view.width, view.height) / 2;
-        this.padDistance = reach * (0.3 + 0.55 * Math.min(1, Math.hypot(pad.aimX, pad.aimY)));
+        this.padDistance = reach * (0.3 + (AIM_REACH_SCALE[prefs.aimReach] - 0.3) * Math.min(1, Math.hypot(pad.aimX, pad.aimY)));
       } else if (this.padAngle === null && (moveX !== 0 || moveY !== 0)) this.padAngle = Math.atan2(moveY, moveX);
       aimAngle = this.padAngle ?? 0;
       aimDistance = this.padDistance;
@@ -160,6 +163,7 @@ export class KeyboardMouseInput {
       endMatch: Phaser.Input.Keyboard.JustDown(k.Q) || (menu === 'pause' && pressed(PAD.Y)),
       lobby: Phaser.Input.Keyboard.JustDown(k.L) || (menu !== 'none' && pressed(PAD.X)),
       confirm: Phaser.Input.Keyboard.JustDown(k.ENTER) || (menu === 'results' && pressed(PAD.A)),
+      settings: Phaser.Input.Keyboard.JustDown(k.O) && menu === 'pause' ? true : menu === 'pause' && pressed(PAD.B),
       usingPad: this.padAim,
       menuMove: play ? (pressed(PAD.Down) ? 1 : pressed(PAD.Up) ? -1 : 0) : 0,
       menuPick: play && pressed(PAD.Y),

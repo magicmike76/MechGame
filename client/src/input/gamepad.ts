@@ -11,6 +11,8 @@
  *   Menu        pause menu
  */
 
+import { prefs } from '../prefs.ts';
+
 /** Standard mapping button numbers. */
 export const PAD = {
   A: 0,
@@ -106,6 +108,7 @@ export class GamepadReader {
 
   /** A short rumble (if the controller and browser support it). */
   rumble(strength: number, ms: number): void {
+    if (!prefs.rumble) return;
     const pad = this.pad();
     const actuator = (pad as (Gamepad & { vibrationActuator?: { playEffect?: (type: string, params: object) => Promise<unknown> } }) | null)?.vibrationActuator;
     if (!actuator?.playEffect) return;

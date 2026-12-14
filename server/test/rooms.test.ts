@@ -111,10 +111,12 @@ describe('multiplayer rooms', () => {
     advance(1);
     expect(bo2.state).toEqual(captureState(game.world, game.match));
 
-    // The host ends it: results are saved for Ann (who asked), not for Bo.
-    lobby.handle(ann, { type: 'end' });
+    // The clock runs out (Ann a kill ahead): results are saved for Ann (who asked), not for Bo.
+    game.world.statsFor(game.pilotOf(ann.id)!).kills += 1;
+    game.match.timeLeft = 0.2;
     advance(0.5);
     expect(game.match.phase).toBe('over');
+    expect(game.match.endReason).toBe('time');
     expect(ann.last('over')!.saved).toBe(true);
     expect(stats.top().map((r) => r.name)).toEqual(['Ann']);
     lobby.handle(ann, { type: 'toLobby' });
@@ -156,5 +158,20 @@ describe('multiplayer rooms', () => {
     lobby.handle(hosts[0], { type: 'leave' });
     lobby.handle(hosts[2], { type: 'create', name: 'c', save: false, settings: DEFAULT_SETTINGS });
     expect(hosts[2].last('joined')).toBeDefined();
+  });
+
+  it("doesn't save matches the host ended early", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mech-stats-'));
+    const stats = new StatsStore(join(dir, 'stats.json'));
+    const { clock, advance } = fakeClock();
+    const lobby = new Lobby({ clock, stats });
+    const ann = new Browser('a');
+    lobby.handle(ann, { type: 'create', name: 'Ann', save: true, settings: { ...DEFAULT_SETTINGS, mode: 'deathmatch', teams: 'ffa' } });
+    lobby.handle(ann, { type: 'start' });
+    advance(1);
+    lobby.handle(ann, { type: 'end' });
+    advance(0.5);
+    expect(ann.last('over')!.saved).toBe(false);
+    expect(stats.top()).toEqual([]);
   });
 });
