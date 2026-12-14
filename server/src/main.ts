@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { type Conn, Lobby } from './rooms.ts';
 import { StatsStore } from './stats.ts';
@@ -14,7 +15,8 @@ import { StatsStore } from './stats.ts';
  *   CLIENT_DIR  built client to serve (default client/dist)
  *   MAX_ROOMS   most rooms open at once (default 40)
  */
-const here = new URL('.', import.meta.url).pathname;
+// fileURLToPath (not URL.pathname): right on Windows and with spaces in folder names.
+const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 2567);
 const STATS_FILE = process.env.STATS_FILE ?? resolve(here, '../data/stats.json');
 const CLIENT_DIR = resolve(process.env.CLIENT_DIR ?? resolve(here, '../../client/dist'));

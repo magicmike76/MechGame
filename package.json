@@ -19,6 +19,9 @@
     "server": "npm run start -w server",
     "dev:server": "npm run dev -w server"
   },
+  "engines": {
+    "node": ">=22.6"
+  },
   "devDependencies": {
     "typescript": "^5.9.3"
   }
