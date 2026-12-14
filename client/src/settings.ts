@@ -1,51 +1,23 @@
 import {
-  BOT_DIFFICULTIES,
   type BotDifficulty,
-  CAPTURE_LIMITS,
-  ENVIRONMENTS,
+  DEFAULT_SETTINGS,
   type Environment,
-  MATCH_MINUTES,
-  MATCH_MODES,
+  type GameSettings,
   type MatchMode,
-  TEAM_SETUPS,
-  type TeamSetupId,
-  WILDLIFE_LEVELS,
+  TEAM_NAMES,
   type WildlifeLevel,
-  hasBases,
-  teamSetupsFor,
+  resolveEnvironment as resolveSharedEnvironment,
+  sanitizeSettings,
 } from '@mech/shared';
 
-/** What the lobby sets up. Remembered in the browser between visits. */
-export interface GameSettings {
-  mode: MatchMode;
-  environment: Environment | 'random';
-  minutes: number;
-  teams: TeamSetupId;
-  difficulty: BotDifficulty;
-  /** Capture the Flag: captures to win. */
-  captures: number;
-  /** Tigers, scorpions or alligators (by environment): none, a few dens or many. */
-  wildlife: WildlifeLevel;
-}
-
-export const DEFAULT_SETTINGS: GameSettings = { mode: 'deathmatch', environment: 'random', minutes: 10, teams: 'ffa', difficulty: 'easy', captures: 3, wildlife: 'few' };
+export type { GameSettings } from '@mech/shared';
+export { DEFAULT_SETTINGS, TEAM_NAMES, fitTeamsToMode } from '@mech/shared';
 
 const KEY = 'mech-arena-settings';
 
 export function loadSettings(): GameSettings {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<GameSettings>;
-    const s = { ...DEFAULT_SETTINGS, ...raw };
-    // Ignore anything stale or invalid.
-    if (!MATCH_MODES.includes(s.mode)) s.mode = DEFAULT_SETTINGS.mode;
-    if (s.environment !== 'random' && !ENVIRONMENTS.includes(s.environment)) s.environment = 'random';
-    if (!(MATCH_MINUTES as readonly number[]).includes(s.minutes)) s.minutes = DEFAULT_SETTINGS.minutes;
-    if (!(s.teams in TEAM_SETUPS)) s.teams = 'ffa';
-    fitTeamsToMode(s);
-    if (!(CAPTURE_LIMITS as readonly number[]).includes(s.captures)) s.captures = DEFAULT_SETTINGS.captures;
-    if (!BOT_DIFFICULTIES.includes(s.difficulty)) s.difficulty = 'easy';
-    if (!WILDLIFE_LEVELS.includes(s.wildlife)) s.wildlife = DEFAULT_SETTINGS.wildlife;
-    return s;
+    return sanitizeSettings(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -64,19 +36,11 @@ export const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', n
 export const WILDLIFE_NAMES: Record<WildlifeLevel, string> = { off: 'Off', few: 'A few dens', many: 'Lots of dens' };
 export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', base: 'Base Defense', practice: 'Practice (no timer)' };
 
-/** Capture the Flag and Base Defense have their own two-team layouts: switch to a matching one when the mode changes. */
-export function fitTeamsToMode(s: GameSettings): void {
-  const allowed = teamSetupsFor(s.mode);
-  if (allowed.includes(s.teams)) return;
-  const twin = (hasBases(s.mode) ? `ctf${s.teams}` : s.teams.replace(/^ctf/, '')) as TeamSetupId;
-  s.teams = allowed.includes(twin) ? twin : hasBases(s.mode) ? 'ctf2v2' : 'ffa';
-}
-export const TEAM_NAMES = ['Blue', 'Red', 'Yellow', 'Green'];
 export { TEAM_COLORS } from './render/sprites.ts';
 
 /** Picks the environment for a new map. */
 export function resolveEnvironment(s: GameSettings): Environment {
-  return s.environment === 'random' ? ENVIRONMENTS[Math.floor(Math.random() * ENVIRONMENTS.length)] : s.environment;
+  return resolveSharedEnvironment(s, Math.random());
 }
 
 /** Name for the pilot in a slot: "You", or a bot named after its team ("Red Bot", or "Red Bot 2" if the team has two bots). */

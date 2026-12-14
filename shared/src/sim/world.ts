@@ -120,6 +120,8 @@ export class World {
   private readonly rng: Rng;
   /** Remaining health of damaged trees (undamaged trees aren't listed). */
   private readonly propHp = new Map<number, number>();
+  /** Trees knocked down during the match (by prop id). */
+  private readonly felled = new Set<number>();
   /** Which edge of each hangar pad is its back (+1 = the bottom edge), by slot. Base Defense turns some around. */
   private readonly padBacks = new Map<number, number>();
   /** Seconds until a destroyed mech returns to its hangar bay, keyed by mech id. */
@@ -2461,6 +2463,7 @@ export class World {
       return;
     }
     this.propHp.delete(prop.id);
+    this.felled.add(prop.id);
     removeProp(this.map, prop);
     this.events.push({ type: 'propDestroyed', propId: prop.id, x: prop.x, y: prop.y, angle: fromAngle });
   }

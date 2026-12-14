@@ -216,6 +216,8 @@ Map creation options:
   - **Authoritative server** (Node.js + WebSockets) runs the game simulation. Browsers send inputs and receive state, so cheating is hard and the game stays in sync.
   - Client-side prediction + interpolation keeps movement smooth.
   - Single player runs the *same* simulation code locally in the browser. One code path serves both.
+  - **Built:** Play online (O in the lobby) → nickname (+ "save my stats") → **create a room** (4-letter code, also an invite link `?room=CODE`) or **join** with a code. In the room everyone picks a hangar slot; the host sets the mode, environment, time, teams, bots and wildlife and starts; bots fill empty slots (up to 4 people). The server (`server/`, Node.js + `ws`) builds the match from the settings, seed and slots exactly as every browser does, runs it at 60 Hz with the bots, and sends a snapshot 20 times a second: only what changed since the last one (about 25–30 KB/s per player, compressed), plus the events in between. Browsers send their input every tick. **Prediction:** each browser plays its own inputs at once on its own copy; on each snapshot it loads the server's state and replays the inputs the server hasn't used yet; others are assumed to keep doing what they last did, and corrections glide in over 0.1 s instead of jumping. The match never pauses online: Esc opens a menu; the host can end the match and, on the results screen, take everyone back to the room. Dropped connections (or a reload) rejoin automatically within 2 minutes; meanwhile a bot plays for you. The server checks every input and setting it gets. Leaving mid-match hands your pilot to a bot (and the host role to someone else).
+  - **Stats & Top 10:** at the end of a competitive match the server adds each player's result (if they ticked "save my stats") to a JSON file per nickname: matches, wins, kills, deaths, mechs destroyed, captures, hangars destroyed, score. The Top 10 (most wins, then kills) is on the Play online screen.
 
 ## 8. Technology (Recommendation)
 
@@ -224,7 +226,7 @@ Map creation options:
 | Language | **TypeScript** | Shared types between client & server, fewer bugs |
 | Rendering/game client | **Phaser 3** | Mature 2D engine: tilemaps, cameras, sprites, input, audio |
 | Build tool | **Vite** | Fast dev server, simple builds |
-| Multiplayer server | **Node.js + Colyseus** (WebSocket rooms, state sync) | Purpose-built for room-based browser games |
+| Multiplayer server | **Node.js + WebSockets (`ws`)**, our own rooms and delta snapshots | Planned as Colyseus; changed when building it: its state sync wasn't needed (we send our own snapshots of the shared simulation) and its new major version changed the API, so a plain WebSocket server is simpler |
 | Shared game logic | `shared/` package (pure TS, no rendering) | Same simulation in single player & server |
 | Art (start) | Generated vector shapes / placeholder sprites | Replace with real sprite art later |
 | Hosting | Client: GitHub Pages/Netlify. Server: Render/Fly.io/Railway | Free/cheap tiers to start |
@@ -236,7 +238,7 @@ Alternatives considered: PixiJS (rendering only, more DIY), Godot (exports to we
 ```
 mech-arena/
   client/        Phaser game: scenes, rendering, input, UI, audio
-  server/        Colyseus server: rooms, lobby, authoritative sim
+  server/        WebSocket server: rooms, lobby, authoritative sim
   shared/        Game rules: entities, mechs, weapons, physics, modes, AI, map gen
   assets/        Sprites, tiles, sounds
   docs/          Design docs

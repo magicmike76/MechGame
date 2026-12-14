@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import {
+  type MatchStart,
+  type ServerMessage,
+  createMatch,
   BOARDING_SECONDS,
   PILOT_JETPACK,
   BotBrain,
@@ -20,13 +23,11 @@ import {
   SIM_DT,
   Terrain,
   World,
-  generateMap,
   ENVIRONMENTS,
   type Environment,
   inBush,
   type Pickup,
   type Flag,
-  flagBases,
   CREATURES,
   WILDLIFE_LEVELS,
   type WildlifeLevel,
@@ -66,7 +67,9 @@ import {
   siegeScale,
   upgradeCost,
 } from '@mech/shared';
-import { KeyboardMouseInput } from '../input/actions.ts';
+import { type FrameActions, KeyboardMouseInput } from '../input/actions.ts';
+import type { NetClient } from '../net/connection.ts';
+import { OnlinePlay } from '../net/onlinePlay.ts';
 import { propPrefix } from '../render/biomeArt.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
@@ -189,6 +192,12 @@ export class GameScene extends Phaser.Scene {
   /** Team of each slot (slot 0 is the player). */
   private teams: readonly number[] = [0, 1, 2, 3];
   private paused = false;
+  /** Playing online: the connection and our predicted copy of the server's match (null in single player). */
+  private net: NetClient | null = null;
+  private online: OnlinePlay | null = null;
+  private netUnsubscribe: (() => void) | null = null;
+  /** Online, once the match is over: whether our stats were saved (null until the server says). */
+  private overSaved: boolean | null = null;
   /** "+100" popups under the score line. */
   private scorePopups: { text: string; at: number }[] = [];
   private matchText!: Phaser.GameObjects.Text;
@@ -272,46 +281,34 @@ export class GameScene extends Phaser.Scene {
    * pass a seed. Opened straight from a link (?play=1): saved settings, with the map and bot
    * difficulty taken from the address bar if given.
    */
-  create(data: { settings?: GameSettings; seed?: number; environment?: Environment; bots?: boolean }): void {
-    const fromLink = !data.settings;
-    this.settings = data.settings ?? settingsFromUrl();
-    const seed = data.seed ?? (fromLink ? seedFromUrl() : undefined) ?? randomSeed();
-    const environment = data.environment ?? (fromLink ? environmentFromUrl() : undefined) ?? resolveEnvironment(this.settings);
+  create(data: { settings?: GameSettings; seed?: number; environment?: Environment; bots?: boolean; online?: { net: NetClient; start: MatchStart } }): void {
+    const online = data.online;
+    const fromLink = !data.settings && !online;
+    this.settings = online?.start.settings ?? data.settings ?? settingsFromUrl();
+    const seed = online?.start.seed ?? data.seed ?? (fromLink ? seedFromUrl() : undefined) ?? randomSeed();
+    const environment = online?.start.environment ?? data.environment ?? (fromLink ? environmentFromUrl() : undefined) ?? resolveEnvironment(this.settings);
     this.difficulty = this.settings.difficulty;
-    writeMapToUrl(seed, environment, this.difficulty);
+    if (!online) writeMapToUrl(seed, environment, this.difficulty);
     this.botsEnabled = data.bots ?? true;
     this.paused = false;
     this.scorePopups = [];
     this.teams = TEAM_SETUPS[this.settings.teams].teams;
-    this.map = generateMap(environment, seed);
-    this.world = new World(this.map);
-    this.player = this.world.addPilot(0, pilotName(0, this.teams), { team: this.teams[0] });
-    this.bots = [];
-    const slots = Math.min(this.teams.length, this.map.spawns.length);
-    for (let slot = 1; slot < slots; slot++) {
-      const bot = this.world.addPilot(slot, pilotName(slot, this.teams), { bot: true, team: this.teams[slot] });
-      this.bots.push(new BotBrain(bot.id, seed * 31 + slot, this.difficulty));
-    }
-    this.match = new Match(this.world, { mode: this.settings.mode, minutes: this.settings.minutes, captureLimit: this.settings.captures });
-    for (let slot = 0; slot < slots; slot++) this.world.addHangarRoster(slot);
-    if (this.settings.mode === 'base') this.world.addBases(flagBases(this.teams));
-    if (this.settings.mode === 'ctf' || this.settings.mode === 'base') {
-      if (this.settings.mode === 'ctf') this.world.addFlags(flagBases(this.teams));
-      // Roles: on your team the first bot guards the flag (you're expected to attack);
-      // on the other team the first bot attacks. After that they alternate.
-      const count = new Map<number, number>();
-      for (const brain of this.bots) {
-        const team = this.world.pilotById(brain.pilotId)!.team;
-        const n = count.get(team) ?? 0;
-        count.set(team, n + 1);
-        const firstDefends = team === this.teams[0];
-        brain.ctfRole = (n % 2 === 0) === firstDefends ? 'defend' : 'attack';
-      }
-    }
-    this.world.addTrainingTargets(0, 6);
-    this.world.addHealthPods();
-    this.world.addPickups();
-    this.world.addWildlife(this.settings.wildlife);
+    // Single player: you in slot 0, bots in the rest. Online: whoever the server says.
+    const slots = online?.start.slots ?? this.teams.map((_, slot) => ({ name: pilotName(slot, this.teams), bot: slot !== 0 }));
+    const setup = createMatch(this.settings, environment, seed, slots);
+    this.map = setup.map;
+    this.world = setup.world;
+    this.match = setup.match;
+    this.bots = online ? [] : setup.brains.filter((b): b is BotBrain => b !== null);
+    const mySlot = online ? Math.max(0, online.start.slots.findIndex((sl) => sl.playerId === online.net.you)) : 0;
+    this.player = this.world.pilots.find((p) => p.slot === mySlot) ?? this.world.pilots[0];
+    this.net = online?.net ?? null;
+    this.online = online ? new OnlinePlay(online.net, setup, this.player.id) : null;
+    this.netUnsubscribe?.();
+    this.netUnsubscribe = online ? online.net.on((msg) => this.onNetMessage(msg)) : null;
+    // Snapshots that arrived while this scene was being set up.
+    if (online) for (const msg of online.net.release()) this.onNetMessage(msg);
+    this.overSaved = null;
     this.podSprites.clear();
     this.accumulator = 0;
     this.lastFrameAt = 0;
@@ -486,7 +483,46 @@ export class GameScene extends Phaser.Scene {
     this.layout();
     document.getElementById('loading')?.classList.add('hidden');
     this.scale.on('resize', this.layout, this);
-    this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', this.layout, this);
+      this.netUnsubscribe?.();
+      this.netUnsubscribe = null;
+    });
+  }
+
+  /** Messages from the server while playing online. */
+  private onNetMessage(msg: ServerMessage): void {
+    if (!this.online) return;
+    switch (msg.type) {
+      case 'snap':
+        this.online.receive(msg.snap);
+        break;
+      case 'over':
+        this.overSaved = msg.saved;
+        break;
+      case 'room':
+        // The host took everyone back to the room for the next match.
+        if (msg.room.phase === 'lobby') this.scene.start('online');
+        break;
+      case 'error':
+        if (this.net?.lost) {
+          this.showBanner('Lost the connection to the game server', '#ff6b5e', 4000);
+          this.time.delayedCall(2500, () => this.scene.start('online'));
+        } else this.showBanner(msg.message, '#ff9a7a', 3000);
+        break;
+    }
+  }
+
+  /** The team setup's name (online, without the single-player "you + a bot" note). */
+  private setupName(): string {
+    const name = TEAM_SETUPS[this.settings.teams].name;
+    return this.online ? name.split('(')[0].trim() : name;
+  }
+
+  /** Online: leave the room and go back to the online menu. */
+  private leaveOnline(): void {
+    this.net?.leaveRoom();
+    this.scene.start('online');
   }
 
   /** Any world object created after setup must be hidden from the HUD camera. */
@@ -502,14 +538,26 @@ export class GameScene extends Phaser.Scene {
     const practice = this.settings.mode === 'practice';
     const over = this.match.phase === 'over';
     // Results screen: Enter plays again on a new map, L goes back to the lobby.
-    if (over && actions.confirm) return this.restartMatch();
-    if ((over || this.paused) && actions.lobby) return this.toLobby();
-    if (!over && actions.pause) this.paused = !this.paused;
-    if (this.paused && actions.endMatch) {
-      this.paused = false;
-      this.match.end();
+    if (this.online) {
+      // Online the match never stops for anyone: Esc just opens a menu. The host ends it or takes everyone back to the room.
+      const host = this.net?.isHost ?? false;
+      if (over && actions.confirm && host) this.net?.send({ type: 'toLobby' });
+      if ((over || this.paused) && actions.lobby) return this.leaveOnline();
+      if (!over && actions.pause) this.paused = !this.paused;
+      if (this.paused && actions.endMatch && host) {
+        this.paused = false;
+        this.net?.send({ type: 'end' });
+      }
+    } else {
+      if (over && actions.confirm) return this.restartMatch();
+      if ((over || this.paused) && actions.lobby) return this.toLobby();
+      if (!over && actions.pause) this.paused = !this.paused;
+      if (this.paused && actions.endMatch) {
+        this.paused = false;
+        this.match.end();
+      }
     }
-    if (practice && (actions.newMap || actions.nextEnvironment)) {
+    if (practice && !this.online && (actions.newMap || actions.nextEnvironment)) {
       // N: new map in a random environment. M: new map in the next environment.
       const current = ENVIRONMENTS.indexOf(this.map.environment);
       const environment = actions.nextEnvironment
@@ -526,7 +574,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (actions.toggleHelp) this.showHelp = !this.showHelp;
-    if (practice && actions.toggleBots) {
+    if (practice && !this.online && actions.toggleBots) {
       this.botsEnabled = !this.botsEnabled;
       this.showBanner(this.botsEnabled ? 'Enemy bots ON' : 'Enemy bots OFF (they stay where they are)', '#e8eedd');
     }
@@ -537,7 +585,7 @@ export class GameScene extends Phaser.Scene {
       this.pendingBuild = actions.number;
     } else if (difficulty && this.player.perkOffers.length > 0) {
       this.pendingPerk = actions.number;
-    } else if (practice && difficulty && difficulty !== this.difficulty) {
+    } else if (practice && !this.online && difficulty && difficulty !== this.difficulty) {
       this.difficulty = difficulty;
       for (const bot of this.bots) bot.setDifficulty(this.difficulty);
       writeMapToUrl(this.map.seed, this.map.environment, this.difficulty);
@@ -550,6 +598,10 @@ export class GameScene extends Phaser.Scene {
     const now = performance.now();
     const realDt = this.lastFrameAt ? Math.min((now - this.lastFrameAt) / 1000, 0.25) : 0;
     this.lastFrameAt = now;
+    if (this.online) {
+      this.updateOnline(actions, realDt);
+      return;
+    }
     // Frozen while paused, during the countdown and after the final whistle.
     const live = this.match.running && !this.paused;
     const dt = this.paused ? 0 : realDt;
@@ -576,7 +628,45 @@ export class GameScene extends Phaser.Scene {
     for (const event of this.world.drainEvents()) this.handleEvent(event);
     this.match.update(dt);
     for (const event of this.match.drainEvents()) this.handleMatchEvent(event);
+    this.render(dt);
+  }
 
+  /**
+   * Online: load what the server sent, then play our own ticks straight away (they go to the server
+   * too). The match never pauses; the server runs the clock.
+   */
+  private updateOnline(actions: FrameActions, dt: number): void {
+    const online = this.online!;
+    const { events, matchEvents } = online.catchUp();
+    if (!online.ready) this.showBanner('Connecting to the match…', '#e8eedd', 500);
+    else if (this.net && !this.net.connected) this.showBanner('Connection lost: reconnecting…', '#ff9a7a', 500);
+    const live = this.match.running && online.ready;
+    if (live) {
+      if (actions.input.interact) this.pendingInteract = true;
+      if (actions.input.home) this.pendingHome = true;
+      if (actions.input.throw) this.pendingThrow = true;
+      this.accumulator += dt;
+    } else this.accumulator = 0;
+    while (live && this.accumulator >= SIM_DT) {
+      const input: PlayerInput = { ...actions.input, interact: this.pendingInteract, home: this.pendingHome, throw: this.pendingThrow, perk: this.pendingPerk, build: this.pendingBuild };
+      this.pendingThrow = false;
+      this.pendingPerk = 0;
+      this.pendingBuild = 0;
+      this.pendingInteract = false;
+      this.pendingHome = false;
+      for (const event of online.tick(input)) this.handleEvent(event);
+      this.accumulator -= SIM_DT;
+    }
+    for (const event of events) this.handleEvent(event);
+    for (const event of matchEvents) this.handleMatchEvent(event);
+    // Draw with the corrections still gliding in.
+    online.beginRender(dt);
+    this.render(dt);
+    online.endRender();
+  }
+
+  /** Brings every sprite and the HUD up to date with the world. */
+  private render(dt: number): void {
     this.syncMechs(dt);
     this.syncPilots();
     this.syncTargets();
@@ -1061,7 +1151,7 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(0xe8c547, 0.6).fillRect(p.x - spacing / 2 + 3, front > 0 ? p.y + 16 : p.y - 18, spacing - 6, 2);
       });
       const label = this.add
-        .text(cx, cy + front * 5.2 * ts, `HANGAR ${slot + 1}${slot === 0 ? ' (YOURS)' : team === this.teams[0] ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
+        .text(cx, cy + front * 5.2 * ts, `HANGAR ${slot + 1}${slot === this.player.slot ? ' (YOURS)' : team === this.player.team ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
         .setOrigin(0.5)
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
@@ -1822,7 +1912,10 @@ export class GameScene extends Phaser.Scene {
     const mech = this.world.mechById(p.mechId);
     const stats = this.world.statsFor(p.id);
 
-    this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
+    if (this.online && this.net) {
+      const ping = this.net.connected ? `ping ${Math.round(this.net.rtt)} ms` : 'reconnecting…';
+      this.infoText.setText(`MECH ARENA  ·  ONLINE  ·  room ${this.net.room?.code ?? '—'}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${ping}`);
+    } else this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
     const match = this.match;
     const myScore = match.scoreOf(p.id);
     const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
@@ -2031,7 +2124,7 @@ export class GameScene extends Phaser.Scene {
     if (this.showScoreboard && match.phase !== 'over' && !this.paused) {
       this.scoreboardPanel.show([
         { type: 'title', text: 'SCOREBOARD' },
-        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, color: '#9fb39a' },
+        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${this.setupName()}`, color: '#9fb39a' },
         { type: 'gap', height: 8 },
         this.scoreTable(true),
         {
@@ -2055,15 +2148,23 @@ export class GameScene extends Phaser.Scene {
       this.overlayPanel.show(this.resultsSections());
     } else if (this.paused) {
       g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
+      const host = this.net?.isHost ?? false;
+      const keys: [string, string][] = this.online
+        ? [
+            ['Esc', 'Back to the game (it keeps going while this is open)'],
+            ...(host ? ([['Q', 'End the match for everyone (see results)']] as [string, string][]) : []),
+            ['L', 'Leave the room'],
+          ]
+        : [
+            ['Esc', 'Resume'],
+            ['Q', match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
+            ['L', 'Leave to the lobby'],
+          ];
       this.overlayPanel.show([
-        { type: 'title', text: 'PAUSED', size: 30 },
-        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, color: '#9fb39a' },
+        { type: 'title', text: this.online ? 'MENU' : 'PAUSED', size: 30 },
+        { type: 'text', text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${this.setupName()}`, color: '#9fb39a' },
         { type: 'gap', height: 12 },
-        keyTable([
-          ['Esc', 'Resume'],
-          ['Q', match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
-          ['L', 'Leave to the lobby'],
-        ]),
+        keyTable(keys),
       ]);
     } else this.overlayPanel.setVisible(false);
 
@@ -2291,7 +2392,7 @@ export class GameScene extends Phaser.Scene {
       row('Space (hold)', 'Jetpack (Scout, Striker), thrusters (others)'),
       group('GAME'),
       row('Tab (hold)', 'Scoreboard'),
-      row('Esc', 'Pause / end match / lobby'),
+      row('Esc', this.online ? 'Menu (end match / leave room)' : 'Pause / end match / lobby'),
       row('H', 'Hide this help'),
     ];
     if (this.settings.mode === 'practice')
@@ -2363,15 +2464,28 @@ export class GameScene extends Phaser.Scene {
       this.scoreTable(false),
       {
         type: 'text',
-        text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}  ·  bots ${DIFFICULTY_NAMES[this.difficulty]}${played ? `  ·  played ${played}` : ''}`,
+        text: `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${this.setupName()}  ·  bots ${DIFFICULTY_NAMES[this.difficulty]}${played ? `  ·  played ${played}` : ''}`,
         color: '#9fb39a',
         size: 13,
       },
+      ...(this.online && this.overSaved ? [{ type: 'text' as const, text: 'Your stats were saved', color: '#7dffa0', size: 13 }] : []),
       { type: 'gap', height: 10 },
-      keyTable([
-        ['Enter', 'Play again (new map)'],
-        ['L', 'Back to the lobby'],
-      ]),
+      this.online
+        ? keyTable(
+            this.net?.isHost
+              ? [
+                  ['Enter', 'Back to the room for the next match'],
+                  ['L', 'Leave the room'],
+                ]
+              : [
+                  ['…', 'Waiting for the host to start the next match'],
+                  ['L', 'Leave the room'],
+                ],
+          )
+        : keyTable([
+            ['Enter', 'Play again (new map)'],
+            ['L', 'Back to the lobby'],
+          ]),
     ];
   }
 }

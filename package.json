@@ -6,14 +6,17 @@
   "type": "module",
   "workspaces": [
     "shared",
-    "client"
+    "client",
+    "server"
   ],
   "scripts": {
     "dev": "npm run dev -w client",
     "build": "npm run build -w client",
     "preview": "npm run preview -w client",
     "test": "npm run test -w shared",
-    "typecheck": "npm run typecheck -w shared && npm run typecheck -w client"
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w client && npm run typecheck -w server",
+    "server": "npm run start -w server",
+    "dev:server": "npm run dev -w server"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

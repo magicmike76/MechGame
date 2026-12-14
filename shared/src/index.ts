@@ -16,3 +16,8 @@ export * from './ai/bot.ts';
 export * from './ai/nav.ts';
 export * from './match/match.ts';
 export * from './pickups/defs.ts';
+export * from './match/settings.ts';
+export * from './match/setup.ts';
+export * from './net/diff.ts';
+export * from './net/state.ts';
+export * from './net/protocol.ts';

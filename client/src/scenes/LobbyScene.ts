@@ -28,7 +28,7 @@ interface Row {
 
 /**
  * The match lobby: pick the mode, environment, time limit, teams, bot difficulty and wildlife, then start.
- * Keyboard (arrows + Enter) or mouse. Online rooms with codes and nicknames come in Phase 10.
+ * Keyboard (arrows + Enter) or mouse. Play online (O) opens the online rooms.
  */
 export class LobbyScene extends Phaser.Scene {
   private settings!: GameSettings;
@@ -37,6 +37,7 @@ export class LobbyScene extends Phaser.Scene {
   private rowTexts: { label: Phaser.GameObjects.Text; value: Phaser.GameObjects.Text; left: Phaser.GameObjects.Text; right: Phaser.GameObjects.Text }[] = [];
   private slotsText!: Phaser.GameObjects.Text;
   private startButton!: Phaser.GameObjects.Text;
+  private onlineButton!: Phaser.GameObjects.Text;
   private mechs: Phaser.GameObjects.Image[] = [];
   private starting = false;
 
@@ -108,8 +109,15 @@ export class LobbyScene extends Phaser.Scene {
     this.startButton.on('pointerdown', () => this.start());
     this.startButton.on('pointerover', () => this.startButton.setBackgroundColor('#ffd866'));
     this.startButton.on('pointerout', () => this.startButton.setBackgroundColor('#f5c542'));
+    this.onlineButton = this.add
+      .text(0, 0, '  PLAY ONLINE  ', { fontFamily: FONT, fontSize: '18px', color: '#e8eedd', backgroundColor: '#2f4a33', fontStyle: 'bold', padding: { x: 14, y: 6 } })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    this.onlineButton.on('pointerdown', () => this.scene.start('online'));
+    this.onlineButton.on('pointerover', () => this.onlineButton.setBackgroundColor('#3f6445'));
+    this.onlineButton.on('pointerout', () => this.onlineButton.setBackgroundColor('#2f4a33'));
     this.add
-      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
+      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
       .setOrigin(0.5)
       .setName('hint');
 
@@ -120,6 +128,7 @@ export class LobbyScene extends Phaser.Scene {
     kb.on('keydown-RIGHT', () => this.change(this.selected, 1));
     kb.on('keydown-ENTER', () => this.start());
     kb.on('keydown-SPACE', () => this.start());
+    kb.on('keydown-O', () => this.scene.start('online'));
 
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -198,7 +207,9 @@ export class LobbyScene extends Phaser.Scene {
     const cx = this.scale.width / 2;
     const below = this.slotsText.y + this.slotsText.displayHeight * (1 - this.slotsText.originY);
     this.startButton.setPosition(cx, below + 22 + this.startButton.displayHeight * this.startButton.originY);
-    (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, this.startButton.y + this.startButton.displayHeight * (1 - this.startButton.originY) + 16);
+    const under = this.startButton.y + this.startButton.displayHeight * (1 - this.startButton.originY);
+    this.onlineButton.setPosition(cx, under + 30);
+    (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, under + 66);
   }
 
   private start(): void {

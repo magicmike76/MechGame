@@ -72,6 +72,8 @@ export class BootScene extends Phaser.Scene {
     });
     add('pod_half', paintHealthPod(false));
     add('pod_full', paintHealthPod(true));
-    this.scene.start(new URLSearchParams(location.search).get('play') === '1' ? 'game' : 'lobby');
+    const params = new URLSearchParams(location.search);
+    // ?room=CODE: an invite link (or a reload while in a room) goes to online play.
+    this.scene.start(params.get('room') ? 'online' : params.get('play') === '1' ? 'game' : 'lobby');
   }
 }
