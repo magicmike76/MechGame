@@ -24,6 +24,9 @@ import {
   ENVIRONMENTS,
   type Environment,
   inBush,
+  Match,
+  type MatchEvent,
+  TEAM_SETUPS,
   mapPixelHeight,
   mapPixelWidth,
   pilotSpeedFactor,
@@ -42,6 +45,7 @@ import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
 import { SPRITE_ORIGINS } from './BootScene.ts';
+import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES, loadSettings, pilotName, resolveEnvironment } from '../settings.ts';
 
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 4;
@@ -52,7 +56,6 @@ const CANOPY_FADE_ALPHA = 0.4;
 const CANOPY_OPEN_MS = 650;
 /** Climbing down from the cockpit (ms). */
 const CLIMB_DOWN_MS = 500;
-const TEAM_NAMES = ['Blue', 'Red', 'Yellow', 'Green'];
 
 const TERRAIN_NAMES: Record<number, string> = {
   [Terrain.Grass]: 'Grass',
@@ -136,6 +139,17 @@ export class GameScene extends Phaser.Scene {
   private bots: BotBrain[] = [];
   private botsEnabled = true;
   private difficulty: BotDifficulty = 'easy';
+  private settings!: GameSettings;
+  private match!: Match;
+  /** Team of each slot (slot 0 is the player). */
+  private teams: readonly number[] = [0, 1, 2, 3];
+  private paused = false;
+  /** "+100" popups under the score line. */
+  private scorePopups: { text: string; at: number }[] = [];
+  private matchText!: Phaser.GameObjects.Text;
+  private popupText!: Phaser.GameObjects.Text;
+  private countdownText!: Phaser.GameObjects.Text;
+  private overlayText!: Phaser.GameObjects.Text;
   private controls!: KeyboardMouseInput;
   private fx!: Fx;
   private minimap!: Minimap;
@@ -188,20 +202,31 @@ export class GameScene extends Phaser.Scene {
     super('game');
   }
 
-  create(data: { seed?: number; bots?: boolean; environment?: Environment; difficulty?: BotDifficulty }): void {
-    const seed = data.seed ?? seedFromUrl() ?? randomSeed();
-    const environment = data.environment ?? environmentFromUrl() ?? ENVIRONMENTS[seed % ENVIRONMENTS.length];
+  /**
+   * From the lobby: `settings` (+ the environment it rolled). Restarts (N / M / play again) also
+   * pass a seed. Opened straight from a link (?play=1): saved settings, with the map and bot
+   * difficulty taken from the address bar if given.
+   */
+  create(data: { settings?: GameSettings; seed?: number; environment?: Environment; bots?: boolean }): void {
+    const fromLink = !data.settings;
+    this.settings = data.settings ?? settingsFromUrl();
+    const seed = data.seed ?? (fromLink ? seedFromUrl() : undefined) ?? randomSeed();
+    const environment = data.environment ?? (fromLink ? environmentFromUrl() : undefined) ?? resolveEnvironment(this.settings);
+    this.difficulty = this.settings.difficulty;
     writeMapToUrl(seed, environment, this.difficulty);
     this.botsEnabled = data.bots ?? true;
-    this.difficulty = data.difficulty ?? difficultyFromUrl() ?? 'easy';
+    this.paused = false;
+    this.scorePopups = [];
+    this.teams = TEAM_SETUPS[this.settings.teams].teams;
     this.map = generateMap(environment, seed);
     this.world = new World(this.map);
-    this.player = this.world.addPilot(0, 'You');
+    this.player = this.world.addPilot(0, pilotName(0, this.teams), { team: this.teams[0] });
     this.bots = [];
     for (let slot = 1; slot < this.map.spawns.length; slot++) {
-      const bot = this.world.addPilot(slot, `${TEAM_NAMES[slot]} Bot`, { bot: true });
+      const bot = this.world.addPilot(slot, pilotName(slot, this.teams), { bot: true, team: this.teams[slot] });
       this.bots.push(new BotBrain(bot.id, seed * 31 + slot, this.difficulty));
     }
+    this.match = new Match(this.world, { mode: this.settings.mode, minutes: this.settings.minutes });
     for (let slot = 0; slot < this.map.spawns.length; slot++) this.world.addHangarRoster(slot);
     this.world.addTrainingTargets(0, 6);
     this.world.addHealthPods();
@@ -290,6 +315,14 @@ export class GameScene extends Phaser.Scene {
       .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '15px', backgroundColor: 'rgba(0,0,0,0.75)', padding: { x: 18, y: 14 } })
       .setOrigin(0.5)
       .setLineSpacing(6);
+    this.matchText = this.add.text(0, 12, '', { ...textStyle, fontSize: '22px', fontStyle: 'bold' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 3);
+    this.popupText = this.add.text(0, 66, '', { ...textStyle, fontSize: '18px', fontStyle: 'bold', color: '#f5c542', align: 'center' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 3).setLineSpacing(2);
+    this.countdownText = this.add.text(0, 0, '', { ...textStyle, fontSize: '96px', fontStyle: 'bold', color: '#f5c542' }).setOrigin(0.5).setShadow(3, 3, '#000', 6);
+    this.overlayText = this.add
+      .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '16px', align: 'left', backgroundColor: 'rgba(8,14,10,0.88)', padding: { x: 28, y: 22 } })
+      .setOrigin(0.5)
+      .setLineSpacing(7)
+      .setVisible(false);
     const hudObjects = [
       ...this.minimap.objects,
       this.hud,
@@ -303,6 +336,10 @@ export class GameScene extends Phaser.Scene {
       this.bannerText,
       this.deathText,
       this.scoreboardText,
+      this.matchText,
+      this.popupText,
+      this.countdownText,
+      this.overlayText,
     ];
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
     cam.ignore(hudObjects);
@@ -327,7 +364,17 @@ export class GameScene extends Phaser.Scene {
     const myMech = this.world.mechById(this.player.mechId);
     const ground = myMech ?? this.player;
     const actions = this.controls.read(ground.x, ground.y);
-    if (actions.newMap || actions.nextEnvironment) {
+    const practice = this.settings.mode === 'practice';
+    const over = this.match.phase === 'over';
+    // Results screen: Enter plays again on a new map, L goes back to the lobby.
+    if (over && actions.confirm) return this.restartMatch();
+    if ((over || this.paused) && actions.lobby) return this.toLobby();
+    if (!over && actions.pause) this.paused = !this.paused;
+    if (this.paused && actions.endMatch) {
+      this.paused = false;
+      this.match.end();
+    }
+    if (practice && (actions.newMap || actions.nextEnvironment)) {
       // N: new map in a random environment. M: new map in the next environment.
       const current = ENVIRONMENTS.indexOf(this.map.environment);
       const environment = actions.nextEnvironment
@@ -340,15 +387,15 @@ export class GameScene extends Phaser.Scene {
         loading.classList.remove('hidden');
       }
       this.scene.pause();
-      setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled, environment, difficulty: this.difficulty }), 50);
+      setTimeout(() => this.scene.restart({ settings: { ...this.settings, difficulty: this.difficulty }, seed: randomSeed(), bots: this.botsEnabled, environment }), 50);
       return;
     }
     if (actions.toggleHelp) this.showHelp = !this.showHelp;
-    if (actions.toggleBots) {
+    if (practice && actions.toggleBots) {
       this.botsEnabled = !this.botsEnabled;
       this.showBanner(this.botsEnabled ? 'Enemy bots ON' : 'Enemy bots OFF (they stay where they are)', '#e8eedd');
     }
-    if (actions.difficulty && actions.difficulty !== this.difficulty) {
+    if (practice && actions.difficulty && actions.difficulty !== this.difficulty) {
       this.difficulty = actions.difficulty;
       for (const bot of this.bots) bot.setDifficulty(this.difficulty);
       writeMapToUrl(this.map.seed, this.map.environment, this.difficulty);
@@ -356,16 +403,20 @@ export class GameScene extends Phaser.Scene {
     }
     this.showScoreboard = actions.scoreboard;
     if (actions.zoom !== 0) this.zoomScale = Phaser.Math.Clamp(this.zoomScale * (actions.zoom > 0 ? 1.15 : 1 / 1.15), 0.5, 2);
-    if (actions.input.interact) this.pendingInteract = true;
-    if (actions.input.home) this.pendingHome = true;
-
     // Fixed-rate simulation: identical to what the multiplayer server will run.
     // Uses the real elapsed time (not Phaser's smoothed delta) so slow computers don't run in slow motion.
     const now = performance.now();
-    const dt = this.lastFrameAt ? Math.min((now - this.lastFrameAt) / 1000, 0.25) : 0;
+    const realDt = this.lastFrameAt ? Math.min((now - this.lastFrameAt) / 1000, 0.25) : 0;
     this.lastFrameAt = now;
-    this.accumulator += dt;
-    while (this.accumulator >= SIM_DT) {
+    // Frozen while paused, during the countdown and after the final whistle.
+    const live = this.match.running && !this.paused;
+    const dt = this.paused ? 0 : realDt;
+    if (live) {
+      if (actions.input.interact) this.pendingInteract = true;
+      if (actions.input.home) this.pendingHome = true;
+      this.accumulator += dt;
+    }
+    while (live && this.accumulator >= SIM_DT) {
       // A key press counts once, on the first simulation tick after it happened.
       const inputs = new Map<number, PlayerInput>([[this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome }]]);
       this.pendingInteract = false;
@@ -375,6 +426,8 @@ export class GameScene extends Phaser.Scene {
       this.accumulator -= SIM_DT;
     }
     for (const event of this.world.drainEvents()) this.handleEvent(event);
+    this.match.update(dt);
+    for (const event of this.match.drainEvents()) this.handleMatchEvent(event);
 
     this.syncMechs(dt);
     this.syncPilots();
@@ -556,6 +609,49 @@ export class GameScene extends Phaser.Scene {
     if (this.killFeed.length > 6) this.killFeed.shift();
   }
 
+  private handleMatchEvent(event: MatchEvent): void {
+    if (event.type === 'scored') {
+      const pilot = this.world.pilotById(event.pilotId);
+      if (!pilot) return;
+      const what = event.points >= 100 ? 'mech destroyed' : 'pilot down';
+      if (pilot.id === this.player.id) this.scorePopups.push({ text: `+${event.points}  ${what}`, at: this.time.now });
+      else if (pilot.team === this.player.team) this.scorePopups.push({ text: `+${event.points}  ${pilot.name}`, at: this.time.now });
+      return;
+    }
+    if (event.phase === 'playing') this.showBanner(this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : 'FIGHT!', '#f5c542', 1500);
+    else if (event.phase === 'suddenDeath') this.showBanner("SUDDEN DEATH\nTied at the buzzer: the next point wins", '#ff6b5e', 4000);
+    else if (event.phase === 'over') {
+      this.showScoreboard = false;
+      this.banner = null;
+    }
+  }
+
+  /** Same settings, new map (new environment if it was set to random). */
+  private restartMatch(): void {
+    const environment = resolveEnvironment(this.settings);
+    const loading = document.getElementById('loading');
+    if (loading) {
+      loading.textContent = `Generating ${environment}…`;
+      loading.classList.remove('hidden');
+    }
+    this.scene.pause();
+    setTimeout(() => this.scene.restart({ settings: { ...this.settings, difficulty: this.difficulty }, seed: randomSeed(), environment }), 50);
+  }
+
+  private toLobby(): void {
+    const url = new URL(window.location.href);
+    url.search = '';
+    window.history.replaceState(null, '', url);
+    this.scene.start('lobby');
+  }
+
+  /** "Blue team" in team games; the pilot's own name in free-for-all. */
+  private teamLabel(team: number): string {
+    const members = this.world.pilots.filter((p) => p.team === team);
+    if (members.length === 1) return members[0].name;
+    return `${TEAM_NAMES[team % TEAM_NAMES.length]} team`;
+  }
+
   private showBanner(text: string, color: string, ms = 2500): void {
     this.banner = { text, color, until: this.time.now + ms };
   }
@@ -580,7 +676,8 @@ export class GameScene extends Phaser.Scene {
     const objects: Phaser.GameObjects.GameObject[] = [];
     const ts = this.map.tileSize;
     this.map.spawns.forEach((s, slot) => {
-      const color = hexToNumber(TEAM_COLORS[slot]);
+      const team = this.teams[slot] ?? slot;
+      const color = hexToNumber(teamColor(team));
       const cx = tileCenter(s.tx, ts);
       const cy = tileCenter(s.ty, ts);
       const g = this.add.graphics().setDepth(DEPTH_GROUND_MARKINGS);
@@ -592,7 +689,7 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(0xe8c547, 0.6).fillRect(p.x - spacing / 2 + 3, p.y + 16, spacing - 6, 2);
       });
       const label = this.add
-        .text(cx, cy + 5.2 * ts, `HANGAR ${slot + 1}${slot === 0 ? ' (YOURS)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: TEAM_COLORS[slot], fontStyle: 'bold' })
+        .text(cx, cy + 5.2 * ts, `HANGAR ${slot + 1}${slot === 0 ? ' (YOURS)' : team === this.teams[0] ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
         .setOrigin(0.5)
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
@@ -639,7 +736,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildPilotView(p: Pilot): Phaser.GameObjects.GameObject[] {
-    const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_front_0`;
+    const bodyKey = `pilot${p.team % TEAM_COLORS.length}_front_0`;
     const view: PilotView = {
       shadow: this.add.image(p.x, p.y, 'shadow').setDepth(DEPTH_SHADOWS).setScale(0.24, 0.26),
       body: placeUpright(this.add.image(p.x, p.y, bodyKey), bodyKey).setScale(1 / PILOT_ART_RES),
@@ -805,7 +902,7 @@ export class GameScene extends Phaser.Scene {
       const pose = sinA > 0.6 ? 'front' : sinA < -0.6 ? 'back' : 'side';
       const flying = p.altitude > 1;
       const step = p.moving && !flying ? Math.floor(now / 110) % PILOT_FRAMES : 0;
-      const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_${pose}_${step}`;
+      const bodyKey = `pilot${p.team % TEAM_COLORS.length}_${pose}_${step}`;
       const sink = swimming && !flying ? 9 : 0;
       let x = p.x;
       let y = p.y + sink;
@@ -851,7 +948,7 @@ export class GameScene extends Phaser.Scene {
       const visible = p.alive && !inMech;
       const climbing = !!p.boarding || !!v.anim;
       v.body
-        .setTexture(climbing ? `pilot${p.slot % TEAM_COLORS.length}_side_0` : bodyKey)
+        .setTexture(climbing ? `pilot${p.team % TEAM_COLORS.length}_side_0` : bodyKey)
         .setVisible(visible)
         .setAlpha(alpha)
         .setPosition(x, y - lift)
@@ -1061,6 +1158,10 @@ export class GameScene extends Phaser.Scene {
     this.bannerText.setPosition(width / 2, height * 0.24);
     this.deathText.setPosition(width / 2, height * 0.42);
     this.scoreboardText.setPosition(width / 2, height / 2);
+    this.matchText.setX(width / 2);
+    this.popupText.setX(width / 2);
+    this.countdownText.setPosition(width / 2, height * 0.38);
+    this.overlayText.setPosition(width / 2, height / 2);
   }
 
   private drawHud(): void {
@@ -1072,7 +1173,25 @@ export class GameScene extends Phaser.Scene {
     const stats = this.world.statsFor(p.id);
 
     this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}  ·  seed ${this.map.seed}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
-    this.scoreText.setText(`Kills ${stats.kills}   ·   Mechs destroyed ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
+    const match = this.match;
+    const myScore = match.scoreOf(p.id);
+    const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
+    const teamGame = this.world.pilots.some((o) => o.id !== p.id && o.team === p.team);
+    const scoreLine = teamGame ? `Score ${myScore}  (team ${teamScore})` : `Score ${myScore}`;
+    if (match.timed) {
+      const place = match.placeOf(p.team);
+      const of = match.standings().length;
+      const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
+      const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
+      this.matchText.setText(clock).setColor(low ? '#ff6b5e' : '#e8eedd').setVisible(true);
+      this.scoreText.setText(`${scoreLine}   ·   ${ordinal(place)} of ${of}   ·   Kills ${stats.kills}   ·   Mechs ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
+    } else {
+      this.matchText.setText('PRACTICE').setColor('#9fb39a').setVisible(true);
+      this.scoreText.setText(`${scoreLine}   ·   Kills ${stats.kills}   ·   Mechs destroyed ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
+    }
+    this.scorePopups = this.scorePopups.filter((pop) => now - pop.at < 2200);
+    this.popupText.setText(this.scorePopups.map((pop) => pop.text).join('\n'));
+    this.popupText.setAlpha(this.scorePopups.length ? Math.min(1, (2200 - (now - this.scorePopups[this.scorePopups.length - 1].at)) / 500) : 0);
 
     const g = this.hud;
     g.clear();
@@ -1170,27 +1289,42 @@ export class GameScene extends Phaser.Scene {
     } else this.bannerText.setVisible(false);
 
     // Death screen.
-    if (!p.alive) {
+    if (!p.alive && match.phase !== 'over') {
       g.fillStyle(0x1a0606, 0.45).fillRect(0, 0, width, height);
       const by = this.lastDeath ? `Killed by ${this.lastDeath.by}  ·  ${this.lastDeath.weapon}` : 'You were killed';
       this.deathText.setText(`${by}\n\nRespawning at your hangar in ${Math.max(1, Math.ceil(p.respawnTimer))}…`).setVisible(true);
     } else this.deathText.setVisible(false);
 
     // Scoreboard (hold Tab).
-    if (this.showScoreboard) {
-      const rows = this.world.pilots
-        .map((pl) => ({ pl, s: this.world.statsFor(pl.id) }))
-        .sort((a, b) => b.s.kills + b.s.mechsDestroyed - (a.s.kills + a.s.mechsDestroyed));
-      const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
-      const lines = ['SCOREBOARD', '', `${pad('Pilot', 14)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 9)}Doing`];
-      for (const { pl, s } of rows) {
-        const brain = this.bots.find((b) => b.pilotId === pl.id);
-        const doing = brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
-        lines.push(`${pad(pl.name, 14)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 9)}${doing}`);
-      }
-      lines.push('', `Bots: ${DIFFICULTY_NAMES[this.difficulty]}   (1 easy · 2 normal · 3 hard)`);
+    if (this.showScoreboard && match.phase !== 'over' && !this.paused) {
+      const lines = [`SCOREBOARD  ·  ${MODE_NAMES[this.settings.mode]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`, '', ...this.scoreTable(true)];
+      lines.push('', `Bots: ${DIFFICULTY_NAMES[this.difficulty]}${this.settings.mode === 'practice' ? '   (1 easy · 2 normal · 3 hard)' : ''}`);
       this.scoreboardText.setText(lines.join('\n')).setVisible(true);
     } else this.scoreboardText.setVisible(false);
+
+    // Countdown before the start.
+    if (match.phase === 'countdown') {
+      this.countdownText.setText(String(Math.max(1, Math.ceil(match.countdownLeft)))).setVisible(true);
+      this.countdownText.setScale(1 + (match.countdownLeft % 1) * 0.4);
+    } else this.countdownText.setVisible(false);
+
+    // Pause menu and results screen.
+    if (match.phase === 'over') {
+      g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
+      this.overlayText.setText(this.resultsText()).setVisible(true);
+    } else if (this.paused) {
+      g.fillStyle(0x000000, 0.5).fillRect(0, 0, width, height);
+      const lines = [
+        'PAUSED',
+        '',
+        `${MODE_NAMES[this.settings.mode]}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}`,
+        '',
+        'Esc     resume',
+        match.timed ? 'Q       end the match now (see results)' : 'Q       end practice (see results)',
+        'L       leave to the lobby',
+      ];
+      this.overlayText.setText(lines.join('\n')).setVisible(true);
+    } else this.overlayText.setVisible(false);
 
     this.helpText.setVisible(this.showHelp).setText(
       [
@@ -1206,16 +1340,17 @@ export class GameScene extends Phaser.Scene {
         'Mouse wheel     zoom',
         'Space (on foot) pilot jetpack',
         'R R (double)    jump back to your hangar (on foot)',
-        'B               enemy bots on / off',
-        '1 / 2 / 3       bots easy / normal / hard',
-        'N               new map, random environment',
-        'M               new map, next environment',
+        'Esc             pause / end match / lobby',
+        ...(this.settings.mode === 'practice'
+          ? ['B               enemy bots on / off', '1 / 2 / 3       bots easy / normal / hard', 'N               new map, random environment', 'M               new map, next environment']
+          : []),
         'H               hide this help',
         '',
-        'Three enemy bots take mechs from their hangars',
-        'and come for you. Grab a mech from your hangar!',
-        'Your hangar repairs your mech and heals you.',
-        'Health pods: green = +50%, gold = full heal.',
+        'Destroy a mech with a pilot inside: +100.',
+        'Take down a pilot: +25.  Empty mechs: 0.',
+        'Grab a mech from your hangar! It repairs',
+        'your mech and heals you. Health pods:',
+        'green = +50%, gold = full heal.',
       ].join('\n'),
     );
 
@@ -1224,9 +1359,9 @@ export class GameScene extends Phaser.Scene {
       .map((pl) => ({ x: pl.x, y: pl.y, color: hexToNumber(teamColor(pl.team)) }));
     this.minimap.draw(
       cam.worldView,
-      p.alive && !mech ? { x: p.x, y: p.y, color: hexToNumber(TEAM_COLORS[p.slot]) } : null,
+      p.alive && !mech ? { x: p.x, y: p.y, color: hexToNumber(teamColor(p.team)) } : null,
       this.world.targets.filter((t) => t.alive),
-      this.map.spawns.map((s, slot) => ({ x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize), color: hexToNumber(TEAM_COLORS[slot]) })),
+      this.map.spawns.map((s, slot) => ({ x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize), color: hexToNumber(teamColor(this.teams[slot] ?? slot)) })),
       this.world.mechs
         .filter((m) => m.alive && m.pilotId !== null)
         .map((m) => ({ x: m.x, y: m.y, color: hexToNumber(teamColor(this.world.mechTeam(m))), mine: m.pilotId === p.id })),
@@ -1234,9 +1369,74 @@ export class GameScene extends Phaser.Scene {
       this.world.pods.filter((pod) => pod.active).map((pod) => ({ x: pod.x, y: pod.y, color: pod.full ? 0xffd166 : 0x5be37d })),
     );
   }
+
+  /** Rows of the scoreboard / results: pilots grouped by team, best first. */
+  private scoreTable(withDoing: boolean): string[] {
+    const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
+    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Score', 7)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
+    const standings = this.match.standings();
+    const teamGame = standings.some((t) => t.pilots.length > 1);
+    for (const t of standings) {
+      const place = this.match.placeOf(t.team);
+      if (teamGame) lines.push(`${pad(ordinal(place), 4)}${this.teamLabel(t.team).toUpperCase()}  ·  ${t.score}`);
+      for (const id of t.pilots) {
+        const pl = this.world.pilotById(id)!;
+        const s = this.world.statsFor(id);
+        const brain = this.bots.find((b) => b.pilotId === id);
+        const doing = withDoing && brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
+        const lead = teamGame ? '   ' : pad(ordinal(place), 3);
+        const me = id === this.player.id ? '»' : ' ';
+        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(this.match.scoreOf(id)), 7)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
+      }
+    }
+    return lines;
+  }
+
+  private resultsText(): string {
+    const m = this.match;
+    const winner = m.winner();
+    const mine = this.player.team;
+    let title: string;
+    if (!m.timed) title = 'PRACTICE OVER';
+    else if (winner === null) title = 'DRAW';
+    else if (winner === mine) title = 'VICTORY!';
+    else title = 'DEFEAT';
+    const why = m.endReason === 'suddenDeath' ? 'won in sudden death' : m.endReason === 'time' ? "time's up" : 'match ended early';
+    const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.timed ? `No winner  ·  ${why}` : '';
+    const played = m.timed ? formatClock(m.duration - m.timeLeft) : '';
+    return [
+      title,
+      sub,
+      '',
+      ...this.scoreTable(false),
+      '',
+      `${ENV_NAMES[this.map.environment]}  ·  ${TEAM_SETUPS[this.settings.teams].name}  ·  bots ${DIFFICULTY_NAMES[this.difficulty]}${played ? `  ·  played ${played}` : ''}`,
+      '',
+      'Enter   play again (new map)        L   back to the lobby',
+    ].join('\n');
+  }
 }
 
-const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp' };
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function ordinal(n: number): string {
+  return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
+}
+
+/** Settings for a game opened straight from a link: the saved ones, with ?bots= and ?mode= applied. */
+function settingsFromUrl(): GameSettings {
+  const s = loadSettings();
+  const params = new URLSearchParams(window.location.search);
+  s.difficulty = difficultyFromUrl() ?? s.difficulty;
+  const mode = params.get('mode');
+  if (mode === 'deathmatch' || mode === 'practice') s.mode = mode;
+  const teams = params.get('teams');
+  if (teams && teams in TEAM_SETUPS) s.teams = teams as GameSettings['teams'];
+  return s;
+}
 
 function seedFromUrl(): number | undefined {
   const raw = new URLSearchParams(window.location.search).get('seed');
@@ -1250,7 +1450,6 @@ function difficultyFromUrl(): BotDifficulty | undefined {
   return BOT_DIFFICULTIES.find((d) => d === raw);
 }
 
-const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 const BOT_STATE_NAMES: Record<BotState, string> = {
   getMech: 'getting a mech',
   heal: 'grabbing a health pod',
@@ -1274,5 +1473,6 @@ function writeMapToUrl(seed: number, environment: Environment, difficulty: BotDi
   url.searchParams.set('seed', String(seed));
   url.searchParams.set('env', environment);
   url.searchParams.set('bots', difficulty);
+  url.searchParams.set('play', '1');
   window.history.replaceState(null, '', url);
 }

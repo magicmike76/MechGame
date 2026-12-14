@@ -944,7 +944,8 @@ export class World {
       pilot.hp = Math.min(pilot.hp, EJECT_HP);
     }
     for (const p of this.pilots) if (p.boarding?.mechId === mech.id) p.boarding = null;
-    const killer = source.pilotId !== null && source.pilotId !== pilot?.id ? source.pilotId : null;
+    // Only a mech with someone inside counts (no farming points off empty mechs).
+    const killer = pilot && source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
     if (killer !== null) this.statsFor(killer).mechsDestroyed++;
     mech.pilotId = null;
     mech.reservedBy = null;

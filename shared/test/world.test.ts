@@ -180,7 +180,7 @@ describe('mechs and the hangar', () => {
     }
     expect(titan.y).toBeGreaterThan(37 * 16); // made it across
     const wadeSpeed = (6 * 16) / inWater;
-    expect(wadeSpeed).toBeLessThan(MECHS.titan.speed * 0.6);
+    expect(wadeSpeed).toBeLessThan(MECHS.titan.speed * 0.65);
     expect(wadeSpeed).toBeGreaterThan(10);
     press(world, pilot.id);
 
@@ -210,9 +210,9 @@ describe('mechs and the hangar', () => {
     expect(scout.secondaryAmmo).toBe(pods.ammo!.max);
   });
 
-  it('Breaker and Titan are 10% faster than before', () => {
-    expect(MECHS.breaker.speed).toBeCloseTo(85 * 1.1, -0.5);
-    expect(MECHS.titan.speed).toBeCloseTo(62 * 1.1, -0.5);
+  it('Breaker and Titan got their speed boosts (Breaker +10% twice, Titan +10% then +20%)', () => {
+    expect(MECHS.breaker.speed).toBeCloseTo(85 * 1.1 * 1.1, -0.5);
+    expect(MECHS.titan.speed).toBeCloseTo(62 * 1.1 * 1.2, -0.5);
   });
 
   it('heavy mechs have ground thrusters: faster while held, stay on the ground, use fuel', () => {

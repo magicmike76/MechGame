@@ -1,0 +1,195 @@
+import Phaser from 'phaser';
+import { BOT_DIFFICULTIES, ENVIRONMENTS, MATCH_MINUTES, MECH_ORDER, TEAM_SETUPS, type TeamSetupId } from '@mech/shared';
+import { ART_RES } from '../render/mechArt.ts';
+import {
+  DIFFICULTY_NAMES,
+  ENV_NAMES,
+  type GameSettings,
+  MODE_NAMES,
+  TEAM_COLORS,
+  TEAM_NAMES,
+  loadSettings,
+  pilotName,
+  resolveEnvironment,
+  saveSettings,
+} from '../settings.ts';
+
+const FONT = 'Segoe UI, Roboto, sans-serif';
+
+interface Row {
+  label: string;
+  value: () => string;
+  change: (dir: number) => void;
+  /** Greyed out (e.g. the clock in practice). */
+  disabled?: () => boolean;
+}
+
+/**
+ * The match lobby: pick the mode, environment, time limit, teams and bot difficulty, then start.
+ * Keyboard (arrows + Enter) or mouse. Online rooms with codes and nicknames come in Phase 10.
+ */
+export class LobbyScene extends Phaser.Scene {
+  private settings!: GameSettings;
+  private rows: Row[] = [];
+  private selected = 0;
+  private rowTexts: { label: Phaser.GameObjects.Text; value: Phaser.GameObjects.Text; left: Phaser.GameObjects.Text; right: Phaser.GameObjects.Text }[] = [];
+  private slotsText!: Phaser.GameObjects.Text;
+  private startButton!: Phaser.GameObjects.Text;
+  private mechs: Phaser.GameObjects.Image[] = [];
+  private starting = false;
+
+  constructor() {
+    super('lobby');
+  }
+
+  create(): void {
+    document.getElementById('loading')?.classList.add('hidden');
+    this.settings = loadSettings();
+    (window as unknown as { __lobby: unknown }).__lobby = this;
+    this.starting = false;
+    this.selected = 0;
+    this.rowTexts = [];
+    this.mechs = [];
+    const s = this.settings;
+    const cycle = <T>(list: readonly T[], current: T, dir: number): T => list[(list.indexOf(current) + dir + list.length) % list.length];
+    const envs = ['random', ...ENVIRONMENTS] as const;
+    const teamIds = Object.keys(TEAM_SETUPS) as TeamSetupId[];
+    this.rows = [
+      { label: 'Mode', value: () => MODE_NAMES[s.mode], change: (d) => (s.mode = cycle(['deathmatch', 'practice'] as const, s.mode, d)) },
+      { label: 'Environment', value: () => (s.environment === 'random' ? 'Random' : ENV_NAMES[s.environment]), change: (d) => (s.environment = cycle(envs, s.environment, d)) },
+      {
+        label: 'Time limit',
+        value: () => (s.mode === 'practice' ? 'none' : `${s.minutes} minutes`),
+        change: (d) => (s.minutes = cycle(MATCH_MINUTES, s.minutes as (typeof MATCH_MINUTES)[number], d)),
+        disabled: () => s.mode === 'practice',
+      },
+      { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamIds, s.teams, d)) },
+      { label: 'Bots', value: () => DIFFICULTY_NAMES[s.difficulty], change: (d) => (s.difficulty = cycle(BOT_DIFFICULTIES, s.difficulty, d)) },
+    ];
+
+    this.add.text(0, 0, 'MECH ARENA', { fontFamily: FONT, fontSize: '54px', color: '#e8eedd', fontStyle: 'bold' }).setOrigin(0.5).setName('title');
+    this.add.text(0, 0, 'Set up a match', { fontFamily: FONT, fontSize: '16px', color: '#9fb39a' }).setOrigin(0.5).setName('subtitle');
+
+    // The five mechs standing in a row behind the menu.
+    for (const id of MECH_ORDER) this.mechs.push(this.add.image(0, 0, `mech_${id}_front_0`).setScale(1.3 / ART_RES).setOrigin(0.5, 1).setAlpha(0.9));
+
+    this.rows.forEach((row, i) => {
+      const label = this.add.text(0, 0, row.label, { fontFamily: FONT, fontSize: '20px', color: '#9fb39a' }).setOrigin(1, 0.5);
+      const left = this.add.text(0, 0, '◀', { fontFamily: FONT, fontSize: '20px', color: '#e8eedd' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      const value = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      const right = this.add.text(0, 0, '▶', { fontFamily: FONT, fontSize: '20px', color: '#e8eedd' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      left.on('pointerdown', () => this.change(i, -1));
+      right.on('pointerdown', () => this.change(i, 1));
+      value.on('pointerdown', () => this.change(i, 1));
+      for (const t of [label, value]) t.on('pointerover', () => this.select(i));
+      this.rowTexts.push({ label, value, left, right });
+    });
+
+    this.slotsText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '16px', color: '#cfd8c8', align: 'center', lineSpacing: 6 }).setOrigin(0.5, 0);
+    this.startButton = this.add
+      .text(0, 0, '  START  ', { fontFamily: FONT, fontSize: '28px', color: '#0b130d', backgroundColor: '#f5c542', fontStyle: 'bold', padding: { x: 18, y: 8 } })
+      .setOrigin(0.5)
+      .setInteractive({ useHandCursor: true });
+    this.startButton.on('pointerdown', () => this.start());
+    this.startButton.on('pointerover', () => this.startButton.setBackgroundColor('#ffd866'));
+    this.startButton.on('pointerout', () => this.startButton.setBackgroundColor('#f5c542'));
+    this.add
+      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
+      .setOrigin(0.5)
+      .setName('hint');
+
+    const kb = this.input.keyboard!;
+    kb.on('keydown-UP', () => this.select((this.selected + this.rows.length - 1) % this.rows.length));
+    kb.on('keydown-DOWN', () => this.select((this.selected + 1) % this.rows.length));
+    kb.on('keydown-LEFT', () => this.change(this.selected, -1));
+    kb.on('keydown-RIGHT', () => this.change(this.selected, 1));
+    kb.on('keydown-ENTER', () => this.start());
+    kb.on('keydown-SPACE', () => this.start());
+
+    this.scale.on('resize', this.layout, this);
+    this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
+    this.layout();
+    this.refresh();
+  }
+
+  private select(i: number): void {
+    this.selected = i;
+    this.refresh();
+  }
+
+  private change(i: number, dir: number): void {
+    const row = this.rows[i];
+    if (row.disabled?.()) return;
+    this.selected = i;
+    row.change(dir);
+    saveSettings(this.settings);
+    this.refresh();
+  }
+
+  private refresh(): void {
+    this.rows.forEach((row, i) => {
+      const t = this.rowTexts[i];
+      const off = row.disabled?.() ?? false;
+      const sel = i === this.selected;
+      t.value.setText(row.value()).setColor(off ? '#5d6a58' : sel ? '#f5c542' : '#ffffff');
+      t.label.setColor(sel ? '#e8eedd' : '#9fb39a');
+      t.left.setVisible(!off).setColor(sel ? '#f5c542' : '#7f8f7a');
+      t.right.setVisible(!off).setColor(sel ? '#f5c542' : '#7f8f7a');
+    });
+    // Who's playing, and on which team.
+    const teams = TEAM_SETUPS[this.settings.teams].teams;
+    const lines = teams.map((team, slot) => `${pilotName(slot, teams)}   —   ${TEAM_NAMES[team]} team`);
+    this.slotsText.setText(lines.join('\n'));
+    this.slotsLegend(teams);
+  }
+
+  private legend: Phaser.GameObjects.Rectangle[] = [];
+  /** Small coloured squares beside each slot line. */
+  private slotsLegend(teams: readonly number[]): void {
+    for (const r of this.legend) r.destroy();
+    this.legend = [];
+    const lineH = this.slotsText.height / teams.length;
+    teams.forEach((team, i) => {
+      const r = this.add.rectangle(this.slotsText.x - this.slotsText.width / 2 - 16, this.slotsText.y + lineH * (i + 0.5), 10, 10, Phaser.Display.Color.HexStringToColor(TEAM_COLORS[team]).color);
+      this.legend.push(r);
+    });
+  }
+
+  private layout(): void {
+    const { width, height } = this.scale;
+    const cx = width / 2;
+    const top = Math.max(40, height * 0.08);
+    (this.children.getByName('title') as Phaser.GameObjects.Text).setPosition(cx, top + 10);
+    (this.children.getByName('subtitle') as Phaser.GameObjects.Text).setPosition(cx, top + 52);
+    // Mechs along the bottom, left to right from small to big.
+    const spacing = Math.min(170, width / 6);
+    this.mechs.forEach((m, i) => m.setPosition(cx + (i - 2) * spacing, height - 10).setAlpha(0.85));
+    const y0 = top + 110;
+    this.rows.forEach((_, i) => {
+      const t = this.rowTexts[i];
+      const y = y0 + i * 44;
+      t.label.setPosition(cx - 140, y);
+      t.left.setPosition(cx - 100, y);
+      t.value.setPosition(cx + 110, y);
+      t.right.setPosition(cx + 320, y);
+    });
+    this.slotsText.setPosition(cx, y0 + this.rows.length * 44 + 10);
+    this.startButton.setPosition(cx, y0 + this.rows.length * 44 + 150);
+    (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, y0 + this.rows.length * 44 + 200);
+    this.refresh();
+  }
+
+  private start(): void {
+    if (this.starting) return;
+    this.starting = true;
+    saveSettings(this.settings);
+    const environment = resolveEnvironment(this.settings);
+    const loading = document.getElementById('loading');
+    if (loading) {
+      loading.textContent = `Generating ${environment}…`;
+      loading.classList.remove('hidden');
+    }
+    // Let the "generating" message show before the map is built.
+    setTimeout(() => this.scene.start('game', { settings: { ...this.settings }, environment }), 50);
+  }
+}

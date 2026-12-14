@@ -161,7 +161,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
     height: 67, // 20% smaller than first drawn
     radius: 16,
     maxHp: 820,
-    speed: 94,
+    speed: 103, // +10% again (was 94)
     acceleration: 3,
     crush: 160,
     flattensBushes: true,
@@ -179,7 +179,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
     height: 80, // 20% smaller than first drawn
     radius: 20,
     maxHp: 1150,
-    speed: 68,
+    speed: 82, // +20% (was 68)
     acceleration: 2.2,
     crush: 500,
     flattensBushes: true,

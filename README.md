@@ -27,17 +27,20 @@ Then open http://localhost:5173 in your browser.
 | E | Climb into / out of a mech |
 | Space (hold) | Pilot jetpack on foot; in a mech: jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan) |
 | Tab (hold) | Scoreboard |
+| Esc / P | Pause: resume, Q end the match, L back to the lobby |
 | R R (double-tap, or Home twice) | Jump straight back to your hangar (on foot) |
-| B | Enemy bots on/off |
-| 1 / 2 / 3 | Bots easy / normal / hard |
 | Mouse wheel | Zoom in/out |
-| N | New map, random environment |
-| M | New map, next environment (jungle → desert → swamp) |
+| B | Enemy bots on/off (Practice only) |
+| 1 / 2 / 3 | Bots easy / normal / hard (Practice only) |
+| N | New map, random environment (Practice only) |
+| M | New map, next environment, jungle → desert → swamp (Practice only) |
 | H | Show/hide help |
 
-Walk up to one of the five mechs parked in your hangar and press **E** to climb in. Three computer opponents (Red, Yellow and Green) take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and it repairs your mech. Health pods around the map heal you: green = half, gold = full.
+The game opens on the **lobby**: pick Deathmatch or Practice, the environment (or random), the time limit, the teams (free-for-all, 2v2, 1v3, 3v1, 2v1v1) and how good the bots are, then press **Start** (arrow keys + Enter, or the mouse). After a 3-2-1 countdown the clock starts: destroy a mech with a pilot inside for **100 points**, take down a pilot for **25**. Highest team score when time runs out wins; a tie goes to sudden death. On the results screen, Enter plays again on a new map and L goes back to the lobby.
 
-Each map is generated from a **seed** and an **environment** (jungle, desert or swamp), shown in the top-left corner and in the address bar (`?seed=12345&env=desert&bots=easy`). Open the same address to replay the same map.
+Walk up to one of the five mechs parked in your hangar and press **E** to climb in. The computer opponents take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and it repairs your mech. Health pods around the map heal you: green = half, gold = full.
+
+Each map is generated from a **seed** and an **environment** (jungle, desert or swamp), shown in the top-left corner and in the address bar (`?seed=12345&env=desert&bots=easy&play=1`). Open the same address to replay the same map with your last lobby settings, skipping the lobby (`&mode=practice` and `&teams=2v2` also work). Open the plain address to get the lobby.
 
 ## Project layout
 

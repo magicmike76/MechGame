@@ -62,6 +62,6 @@ export class BootScene extends Phaser.Scene {
     }
     add('pod_half', paintHealthPod(false));
     add('pod_full', paintHealthPod(true));
-    this.scene.start('game');
+    this.scene.start(new URLSearchParams(location.search).get('play') === '1' ? 'game' : 'lobby');
   }
 }

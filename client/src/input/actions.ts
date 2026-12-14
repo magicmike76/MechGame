@@ -18,6 +18,14 @@ export interface FrameActions {
   difficulty: 'easy' | 'normal' | 'hard' | null;
   /** Scoreboard shown while held. */
   scoreboard: boolean;
+  /** Esc / P: pause menu. */
+  pause: boolean;
+  /** Q: end the match (from the pause menu). */
+  endMatch: boolean;
+  /** L: back to the lobby (from the pause menu or results). */
+  lobby: boolean;
+  /** Enter: play again (on the results screen). */
+  confirm: boolean;
 }
 
 export class KeyboardMouseInput {
@@ -30,7 +38,7 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,ESC,P,Q,L,ENTER') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
     // Double-tap R (or Home) within half a second: jump back to your hangar. Timed from the
     // key events themselves, so a slow frame between the taps doesn't matter.
@@ -95,6 +103,10 @@ export class KeyboardMouseInput {
             ? 'hard'
             : null,
       scoreboard: k.TAB.isDown,
+      pause: Phaser.Input.Keyboard.JustDown(k.ESC) || Phaser.Input.Keyboard.JustDown(k.P),
+      endMatch: Phaser.Input.Keyboard.JustDown(k.Q),
+      lobby: Phaser.Input.Keyboard.JustDown(k.L),
+      confirm: Phaser.Input.Keyboard.JustDown(k.ENTER),
     };
   }
 }

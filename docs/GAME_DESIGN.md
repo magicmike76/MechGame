@@ -55,8 +55,8 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
 | Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
 | Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
-| Breaker | 34 ft | 820 | 94 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
-| Titan | 40 ft | 1150 | 68 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
+| Breaker | 34 ft | 820 | 103 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
+| Titan | 40 ft | 1150 | 82 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
 - **Hit area = the whole body**: shots hit a pilot or mech anywhere on its drawn figure, from the feet to the top, not just at the feet.
 - Breaker and Titan were scaled down 20% from their first size.
@@ -88,8 +88,11 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 
 ### 5.1 Deathmatch (timed)
 - Any team setup across the 4 slots: free-for-all (1v1v1v1), 2v2, 3v1, 2v1v1, etc. The host assigns teams in the lobby.
-- Destroy a mech: +100 points. Kill a pilot: +25. Death: no penalty (proposal). Team score is the sum of its members' scores.
-- Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death.
+- Destroy a mech **with a pilot inside**: +100 points (empty parked mechs score nothing). Kill a pilot: +25. Death: no penalty. Team score is the sum of its members' scores.
+- Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death (the next point scored wins).
+- **Match flow (built, single player):** lobby (mode, environment or random, time limit, team setup, bot difficulty; remembered between visits) → 3-2-1 countdown → match with clock, score, place and "+100" pop-ups → results screen (victory/defeat/draw, team standings, per-pilot score, kills, mechs, deaths, damage) → play again on a new map or back to the lobby. Esc pauses, with options to end the match early (results shown) or leave.
+- Team setups offered for now (you are always slot 1): free-for-all, 2v2, 1v3, 3v1, 2v1v1. Bots are named after their team colour.
+- **Practice** mode: no clock and no winner; N/M/B and 1/2/3 work for testing maps and bots.
 
 ### 5.2 Capture the Flag (timed)
 - 2 teams (2v2, 1v1, or 1v3 with AI). Each team has a base with a flag.
@@ -108,6 +111,14 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
   - **Core upgrades**: armor, regen shield.
 - Each item can be upgraded through levels 1→3.
 - **No timer and no overtime.** A match ends only when a base core is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
+
+### 5.4 Wildlife (planned, later)
+Non-mech creatures native to each environment that **attack everyone**, whatever their team, to add more than mech-vs-mech shooting:
+- **Jungle: tigers.** Fast pouncers that stalk from the undergrowth and go for pilots on foot.
+- **Desert: scorpions.** Armoured, come up out of the sand in groups, poison sting that slows.
+- **Swamp: alligators.** Lurk under water/mud, ambush anything wading through, drag pilots under.
+
+Ideas: they live in dens/nests placed by the map generator, roam and hunt nearby targets, threaten pilots far more than mechs (but can chip away at a mech), and give a few points or pickups when killed. In **Base Defense** they can come in waves that attack both bases, so players have to defend against them as well as each other. Tuned per mode (off / few / many in the lobby).
 
 ## 6. Environments / Maps
 
