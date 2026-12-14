@@ -14,8 +14,30 @@ import {
   type WeaponDef,
 } from '../mechs/defs.ts';
 import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
+import {
+  GEAR_IDS,
+  MEDKIT,
+  MINE,
+  PERK_CHOICES,
+  PERK_IDS,
+  PICKUPS,
+  type PerkId,
+  type PickupKind,
+  type PickupItem,
+  RIFLE,
+  SPECIAL_WEAPON_IDS,
+  SPECIAL_WEAPONS,
+  STICKY,
+  type SpecialWeaponId,
+  UPGRADE_IDS,
+  UPGRADE_MAX,
+  UPGRADES,
+  type UpgradeId,
+  XP,
+  levelForXp,
+} from '../pickups/defs.ts';
 import { Rng } from '../rng.ts';
-import type { Bullet, GameEvent, HealthPod, Mech, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
+import type { Bullet, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
 type Damageable = Pilot | Mech | TrainingTarget;
@@ -46,6 +68,7 @@ export class World {
   readonly bullets: Bullet[] = [];
   readonly targets: TrainingTarget[] = [];
   readonly pods: HealthPod[] = [];
+  readonly pickups: Pickup[] = [];
   /** Kills, deaths etc. per pilot id. */
   readonly stats = new Map<number, PilotStats>();
   time = 0;
@@ -91,6 +114,14 @@ export class World {
       jetting: false,
       lastHitAgo: 99,
       boarding: null,
+      rifle: false,
+      medkits: 0,
+      stickies: 0,
+      throwCooldown: 0,
+      xp: 0,
+      level: 1,
+      perks: [],
+      perkOffers: [],
     };
     this.pilots.push(pilot);
     this.stats.set(pilot.id, { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0 });
@@ -135,6 +166,9 @@ export class World {
       salvos: [],
       moving: false,
       stride: 0,
+      special: null,
+      upgrades: { armor: 0, speed: 0, damage: 0, fuel: 0 },
+      empTimer: 0,
     };
     this.mechs.push(mech);
     return mech;
@@ -180,6 +214,17 @@ export class World {
 
   /** Puts a pod at a random open spot away from hangars and other pods, and rolls half / full. */
   private placePod(pod: HealthPod): boolean {
+    const spot = this.openSpot(HEALTH_POD.radius + 4, HEALTH_POD.hangarClearance, (x, y) => this.pods.some((o) => o !== pod && o.active && Math.hypot(o.x - x, o.y - y) < 220));
+    if (!spot) return false;
+    pod.x = spot.x;
+    pod.y = spot.y;
+    pod.full = this.rng.chance(HEALTH_POD.fullChance);
+    pod.active = true;
+    return true;
+  }
+
+  /** A random dry, open spot away from the hangars (and not rejected by tooClose). */
+  private openSpot(radius: number, hangarClearance: number, tooClose: (x: number, y: number) => boolean): { x: number; y: number } | null {
     const W = mapPixelWidth(this.map);
     const H = mapPixelHeight(this.map);
     for (let attempt = 0; attempt < 80; attempt++) {
@@ -187,19 +232,42 @@ export class World {
       const y = this.rng.float(40, H - 40);
       const t = terrainAtPoint(this.map, x, y);
       if (t === Terrain.DeepWater || t === Terrain.ShallowWater) continue;
-      if (circleHitsSolid(this.map, x, y, HEALTH_POD.radius + 4)) continue;
+      if (circleHitsSolid(this.map, x, y, radius)) continue;
       if (this.map.spawns.some((_, slot) => {
         const s = this.spawnPoint(slot);
-        return Math.hypot(s.x - x, s.y - y) < HEALTH_POD.hangarClearance;
+        return Math.hypot(s.x - x, s.y - y) < hangarClearance;
       })) continue;
-      if (this.pods.some((o) => o !== pod && o.active && Math.hypot(o.x - x, o.y - y) < 220)) continue;
-      pod.x = x;
-      pod.y = y;
-      pod.full = this.rng.chance(HEALTH_POD.fullChance);
-      pod.active = true;
-      return true;
+      if (tooClose(x, y)) continue;
+      return { x, y };
     }
-    return false;
+    return null;
+  }
+
+  /** Scatters weapon crates, upgrade cores and pilot gear around the map (count scales with map size). */
+  addPickups(count = Math.round((PICKUPS.count * this.map.width * this.map.height) / (200 * 200))): void {
+    const kinds: PickupKind[] = [];
+    for (const kind of ['weapon', 'upgrade', 'gear'] as const) for (let i = 0; i < Math.round(count * PICKUPS.mix[kind]); i++) kinds.push(kind);
+    for (const kind of kinds) {
+      const pickup: Pickup = { id: this.nextId++, kind, item: 'railgun', x: 0, y: 0, active: false, respawnTimer: 0 };
+      if (this.placePickup(pickup)) this.pickups.push(pickup);
+    }
+  }
+
+  /** Places a pickup on an open spot with a new random item of its kind. */
+  private placePickup(pickup: Pickup): boolean {
+    const spot = this.openSpot(PICKUPS.radius + 4, PICKUPS.hangarClearance, (x, y) =>
+      this.pickups.some((o) => o !== pickup && o.active && Math.hypot(o.x - x, o.y - y) < 260) || this.pods.some((o) => o.active && Math.hypot(o.x - x, o.y - y) < 60),
+    );
+    if (!spot) return false;
+    pickup.x = spot.x;
+    pickup.y = spot.y;
+    pickup.item = this.rollItem(pickup.kind);
+    pickup.active = true;
+    return true;
+  }
+
+  private rollItem(kind: PickupKind): PickupItem {
+    return this.rng.pick<PickupItem>(kind === 'weapon' ? SPECIAL_WEAPON_IDS : kind === 'upgrade' ? UPGRADE_IDS : GEAR_IDS);
   }
 
   spawnPoint(slot: number): { x: number; y: number } {
@@ -289,6 +357,7 @@ export class World {
     this.updateBullets(dt);
     this.updateTargets(dt);
     this.updatePods(dt);
+    this.updatePickups(dt);
     this.updateCooldowns(dt);
   }
 
@@ -300,6 +369,7 @@ export class World {
   }
 
   private updatePilot(pilot: Pilot, input: PlayerInput | undefined, dt: number): void {
+    if (input?.perk) this.choosePerk(pilot, input.perk - 1);
     if (!pilot.alive) {
       pilot.respawnTimer -= dt;
       if (pilot.respawnTimer <= 0) {
@@ -344,9 +414,17 @@ export class World {
     }
 
     pilot.fireCooldown = Math.max(0, pilot.fireCooldown - dt);
+    pilot.throwCooldown = Math.max(0, pilot.throwCooldown - dt);
     // Resting on your own hangar pad heals you.
     if (this.onHangarPad(pilot.slot, pilot.x, pilot.y) && pilot.lastHitAgo > HANGAR_REPAIR.calmSeconds) {
-      pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * dt);
+      pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * (this.hasPerk(pilot, 'mechanic') ? 2 : 1) * dt);
+    }
+    // A med kit kicks in when badly hurt.
+    if (pilot.medkits > 0 && pilot.hp <= MEDKIT.useBelow) {
+      pilot.medkits--;
+      const amount = Math.min(MEDKIT.heal, pilot.maxHp - pilot.hp);
+      pilot.hp += amount;
+      this.events.push({ type: 'medkitUsed', pilotId: pilot.id, amount });
     }
     this.updateRecall(pilot, input);
     this.updatePilotJetpack(pilot, input, dt);
@@ -358,7 +436,7 @@ export class World {
     if (input.interact && pilot.altitude <= 2) {
       const mech = this.boardableMech(pilot);
       if (mech) {
-        pilot.boarding = { mechId: mech.id, remaining: BOARDING_SECONDS };
+        pilot.boarding = { mechId: mech.id, remaining: BOARDING_SECONDS * (this.hasPerk(pilot, 'quickEntry') ? 0.5 : 1) };
         mech.reservedBy = pilot.id;
         return;
       }
@@ -375,7 +453,7 @@ export class World {
     pilot.angle = input.aimAngle;
     if (pilot.moving) {
       // Flying over the ground ignores mud, water and bushes.
-      const speed = PILOT.speed * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
+      const speed = PILOT.speed * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
       const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, mx * speed * dt, my * speed * dt);
       pilot.x = p.x;
       pilot.y = p.y;
@@ -383,29 +461,159 @@ export class World {
     this.pushOutOfMechs(pilot);
 
     if (input.fire && pilot.fireCooldown <= 0) {
-      pilot.fireCooldown = SIDEARM.fireInterval;
-      const angle = pilot.angle + this.rng.float(-SIDEARM.spread, SIDEARM.spread);
+      const gun = pilot.rifle ? RIFLE : SIDEARM;
+      pilot.fireCooldown = gun.fireInterval;
+      const angle = pilot.angle + this.rng.float(-gun.spread, gun.spread);
       const x = pilot.x + Math.cos(pilot.angle) * SIDEARM.muzzleOffset;
       const y = pilot.y + Math.sin(pilot.angle) * SIDEARM.muzzleOffset;
       this.spawnBullet({
         ownerId: pilot.id,
         ownerTeam: pilot.team,
-        weapon: 'Sidearm',
+        weapon: pilot.rifle ? RIFLE.name : 'Sidearm',
         ownerMechId: null,
         kind: 'bullet',
         x,
         y,
         angle,
-        speed: SIDEARM.bulletSpeed,
-        range: SIDEARM.range,
-        damage: SIDEARM.damage,
+        speed: gun.bulletSpeed,
+        range: gun.range,
+        damage: gun.damage * (this.hasPerk(pilot, 'marksman') ? 1.35 : 1),
         splash: 0,
         treeMultiplier: 1,
-        mechMultiplier: SIDEARM.mechDamageScale,
+        mechMultiplier: gun.mechDamageScale,
         startHeight: PILOT.gunHeight,
         aimDistance: input.aimDistance,
       });
       this.events.push({ type: 'shot', ownerId: pilot.id, x, y, angle, kind: 'bullet', height: PILOT.gunHeight });
+    }
+
+    // Sticky bomb: lobbed toward the cursor; sticks to the first enemy mech it touches.
+    if (input.throw && pilot.stickies > 0 && pilot.throwCooldown <= 0) {
+      pilot.stickies--;
+      pilot.throwCooldown = STICKY.throwInterval;
+      this.spawnBullet({
+        ownerId: pilot.id,
+        ownerTeam: pilot.team,
+        weapon: 'Sticky bomb',
+        ownerMechId: null,
+        kind: 'sticky',
+        x: pilot.x,
+        y: pilot.y,
+        angle: pilot.angle,
+        speed: STICKY.speed,
+        range: Math.max(30, Math.min(STICKY.range, input.aimDistance)),
+        damage: STICKY.damage,
+        splash: STICKY.splash,
+        treeMultiplier: 1,
+        mechMultiplier: 1,
+        startHeight: PILOT.gunHeight,
+        aimDistance: Math.max(30, Math.min(STICKY.range, input.aimDistance)),
+        fuse: STICKY.fuse,
+      });
+      this.events.push({ type: 'shot', ownerId: pilot.id, x: pilot.x, y: pilot.y, angle: pilot.angle, kind: 'sticky', height: PILOT.gunHeight });
+    }
+  }
+
+  // ───────────────────────────── pickups, XP & perks ─────────────────────────────
+
+  hasPerk(pilot: Pilot | undefined, perk: PerkId): boolean {
+    return !!pilot && pilot.perks.includes(perk);
+  }
+
+  /** XP for a pilot; each new level offers a choice of perks (bots choose straight away). */
+  gainXp(pilotId: number | null, amount: number): void {
+    const pilot = this.pilotById(pilotId);
+    if (!pilot || amount <= 0) return;
+    pilot.xp += amount;
+    const level = levelForXp(pilot.xp);
+    while (pilot.level < level) {
+      pilot.level++;
+      const taken = new Set<PerkId>([...pilot.perks, ...pilot.perkOffers.flat()]);
+      const pool = PERK_IDS.filter((p) => !taken.has(p));
+      const offer: PerkId[] = [];
+      while (offer.length < PERK_CHOICES && pool.length > 0) offer.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+      if (offer.length > 0) pilot.perkOffers.push(offer);
+      this.events.push({ type: 'levelUp', pilotId: pilot.id, level: pilot.level });
+      if (pilot.bot && offer.length > 0) this.choosePerk(pilot, this.rng.int(0, offer.length - 1));
+    }
+  }
+
+  /** Takes perk number `index` from the oldest waiting offer. */
+  choosePerk(pilot: Pilot, index: number): void {
+    const offer = pilot.perkOffers[0];
+    if (!offer || index < 0 || index >= offer.length) return;
+    pilot.perkOffers.shift();
+    const perk = offer[index];
+    pilot.perks.push(perk);
+    if (perk === 'tough') {
+      pilot.maxHp += 30;
+      if (pilot.alive) pilot.hp += 30;
+    }
+    this.events.push({ type: 'perkChosen', pilotId: pilot.id, perk });
+  }
+
+  /** Can this mech (or pilot on foot) use the pickup right now? */
+  canTake(pickup: Pickup, mech: Mech | null, pilot: Pilot): boolean {
+    if (pickup.kind === 'weapon') {
+      if (!mech) return false;
+      const w = SPECIAL_WEAPONS[pickup.item as SpecialWeaponId];
+      return !(mech.special?.id === w.id && mech.special.shots >= this.crateShots(w.id, pilot));
+    }
+    if (pickup.kind === 'upgrade') return !!mech && mech.upgrades[pickup.item as UpgradeId] < UPGRADE_MAX;
+    if (mech) return false;
+    if (pickup.item === 'rifle') return !pilot.rifle;
+    if (pickup.item === 'medkit') return pilot.medkits < MEDKIT.max;
+    return pilot.stickies < STICKY.max + (this.hasPerk(pilot, 'scavenger') ? 1 : 0);
+  }
+
+  private crateShots(id: SpecialWeaponId, pilot: Pilot | undefined): number {
+    return Math.round(SPECIAL_WEAPONS[id].shots * (this.hasPerk(pilot, 'scavenger') ? 1.5 : 1));
+  }
+
+  private applyPickup(pickup: Pickup, mech: Mech | null, pilot: Pilot): void {
+    if (pickup.kind === 'weapon' && mech) {
+      const id = pickup.item as SpecialWeaponId;
+      mech.special = { id, shots: this.crateShots(id, pilot) };
+      mech.secondaryCooldown = 0;
+    } else if (pickup.kind === 'upgrade' && mech) {
+      const id = pickup.item as UpgradeId;
+      mech.upgrades[id]++;
+      if (id === 'armor') {
+        const extra = mech.def.maxHp * UPGRADES.armor.perLevel;
+        mech.maxHp += extra;
+        mech.hp += extra;
+      }
+    } else if (pickup.item === 'rifle') pilot.rifle = true;
+    else if (pickup.item === 'medkit') pilot.medkits++;
+    else if (pickup.item === 'sticky') pilot.stickies = Math.min(STICKY.max + (this.hasPerk(pilot, 'scavenger') ? 1 : 0), pilot.stickies + STICKY.perPickup + (this.hasPerk(pilot, 'scavenger') ? 1 : 0));
+  }
+
+  private updatePickups(dt: number): void {
+    for (const pickup of this.pickups) {
+      if (!pickup.active) {
+        pickup.respawnTimer -= dt;
+        if (pickup.respawnTimer <= 0 && this.placePickup(pickup)) this.events.push({ type: 'pickupSpawned', pickupId: pickup.id });
+        continue;
+      }
+      let taker: { pilot: Pilot; mech: Mech | null } | null = null;
+      if (pickup.kind === 'gear') {
+        for (const p of this.pilots) {
+          if (!p.alive || p.mechId !== null || p.boarding || p.altitude > 6) continue;
+          if (Math.hypot(p.x - pickup.x, p.y - pickup.y) < p.radius + PICKUPS.radius && this.canTake(pickup, null, p)) taker = { pilot: p, mech: null };
+        }
+      } else {
+        for (const m of this.mechs) {
+          const p = this.pilotById(m.pilotId);
+          if (!m.alive || !p || m.altitude > 6) continue;
+          if (Math.hypot(m.x - pickup.x, m.y - pickup.y) < m.def.radius + PICKUPS.radius && this.canTake(pickup, m, p)) taker = { pilot: p, mech: m };
+        }
+      }
+      if (!taker) continue;
+      this.applyPickup(pickup, taker.mech, taker.pilot);
+      pickup.active = false;
+      pickup.respawnTimer = this.rng.float(PICKUPS.respawnMin, PICKUPS.respawnMax);
+      this.events.push({ type: 'pickupTaken', pickupId: pickup.id, kind: pickup.kind, item: pickup.item, x: pickup.x, y: pickup.y, takerId: taker.pilot.id, mechId: taker.mech?.id ?? null });
+      this.gainXp(taker.pilot.id, XP.pickup);
     }
   }
 
@@ -432,7 +640,7 @@ export class World {
       pilot.altitude = Math.max(0, pilot.altitude - 50 * dt);
       if (pilot.altitude === 0) {
         pilot.fuelRegenWait -= dt;
-        if (pilot.fuelRegenWait <= 0) pilot.fuel = Math.min(jet.fuel, pilot.fuel + jet.regenRate * dt);
+        if (pilot.fuelRegenWait <= 0) pilot.fuel = Math.min(jet.fuel, pilot.fuel + jet.regenRate * (this.hasPerk(pilot, 'jetTuning') ? 1.6 : 1) * dt);
       }
     }
   }
@@ -514,10 +722,13 @@ export class World {
     mech.primaryCooldown = Math.max(0, mech.primaryCooldown - dt);
     mech.secondaryCooldown = Math.max(0, mech.secondaryCooldown - dt);
     mech.lastHitAgo += dt;
+    mech.empTimer = Math.max(0, mech.empTimer - dt);
+    const stunned = mech.empTimer > 0;
+    const driver = this.pilotById(mech.pilotId);
     this.reloadAmmo(mech, dt);
     // Repairs on its own hangar pad, once it's out of the fight for a moment.
     mech.repairing = mech.hp < mech.maxHp && mech.lastHitAgo > HANGAR_REPAIR.calmSeconds && mech.altitude < 2 && this.onHangarPad(mech.homeSlot, mech.x, mech.y);
-    if (mech.repairing) mech.hp = Math.min(mech.maxHp, mech.hp + mech.maxHp * HANGAR_REPAIR.mechPerSecond * dt);
+    if (mech.repairing) mech.hp = Math.min(mech.maxHp, mech.hp + mech.maxHp * HANGAR_REPAIR.mechPerSecond * (this.hasPerk(driver, 'mechanic') ? 2 : 1) * dt);
 
     let mx = input?.moveX ?? 0;
     let my = input?.moveY ?? 0;
@@ -532,24 +743,26 @@ export class World {
     const jet = def.jetpack;
     const thr = def.thrusters;
     let burning = false;
+    const fuelBoost = 1 + mech.upgrades.fuel * UPGRADES.fuel.perLevel;
     if (jet) {
-      if (input?.jet && mech.fuel > 0) {
+      if (input?.jet && mech.fuel > 0 && !stunned) {
         mech.altitude = Math.min(jet.maxAltitude, mech.altitude + jet.riseSpeed * dt);
         burning = true;
       } else {
         mech.altitude = Math.max(0, mech.altitude - 45 * dt);
       }
     }
-    mech.boosting = !!thr && !!input?.jet && mech.fuel > 0 && len > 0.1;
+    mech.boosting = !!thr && !!input?.jet && mech.fuel > 0 && len > 0.1 && !stunned;
     if (mech.boosting) burning = true;
-    const tank = jet?.fuel ?? thr?.fuel ?? 0;
+    const tank = this.fuelTank(mech);
     const regen = jet ?? thr;
     if (burning) {
       mech.fuel = Math.max(0, mech.fuel - dt);
       mech.fuelRegenWait = regen!.regenDelay;
     } else if (regen && mech.altitude === 0) {
       mech.fuelRegenWait -= dt;
-      if (mech.fuelRegenWait <= 0) mech.fuel = Math.min(tank, mech.fuel + regen.regenRate * dt);
+      const rate = regen.regenRate * fuelBoost * (this.hasPerk(driver, 'jetTuning') ? 1.6 : 1);
+      if (mech.fuelRegenWait <= 0) mech.fuel = Math.min(tank, mech.fuel + rate * dt);
     }
     const flying = mech.altitude > 4;
 
@@ -557,7 +770,7 @@ export class World {
     const ground = terrainAtPoint(this.map, mech.x, mech.y);
     let terrainFactor = TERRAIN_SPEED_MECH[ground] ?? 1;
     if (def.mudImmune && ground === Terrain.Mud) terrainFactor = 1;
-    let speed = def.speed * (flying ? 1.15 : terrainFactor);
+    let speed = def.speed * (1 + mech.upgrades.speed * UPGRADES.speed.perLevel) * (flying ? 1.15 : terrainFactor) * (stunned ? 0.6 : 1);
     let accel = def.acceleration;
     if (mech.boosting && thr) {
       speed *= thr.speedMultiplier;
@@ -590,14 +803,26 @@ export class World {
       if (!flying) this.crushThings(mech, Math.atan2(dy, dx), dt * (mech.boosting ? 2 : 1));
     }
 
-    // Weapons.
-    if (input) {
+    // Weapons (none while knocked out by an EMP).
+    if (input && !stunned) {
       if (input.fire && mech.primaryCooldown <= 0) {
         mech.primaryCooldown = def.primary.interval;
         this.startSalvo(mech, def.primary, input.aimDistance);
       }
       const sec = def.secondary;
-      if (input.fire2 && sec && mech.secondaryCooldown <= 0 && (!sec.ammo || mech.secondaryAmmo > 0)) {
+      if (input.fire2 && mech.special && mech.secondaryCooldown <= 0) {
+        // A special weapon from a crate replaces the secondary until it runs dry.
+        const w = SPECIAL_WEAPONS[mech.special.id];
+        const mount = sec?.mount ?? def.primary.mount;
+        mech.secondaryCooldown = w.interval;
+        this.startSalvo(mech, { ...w, mount }, input.aimDistance);
+        mech.special.shots--;
+        if (mech.special.shots <= 0) {
+          mech.special = null;
+          mech.secondaryCooldown = Math.max(mech.secondaryCooldown, 0.4);
+          this.events.push({ type: 'specialEmpty', mechId: mech.id });
+        }
+      } else if (input.fire2 && !mech.special && sec && mech.secondaryCooldown <= 0 && (!sec.ammo || mech.secondaryAmmo > 0)) {
         mech.secondaryCooldown = sec.interval;
         if (sec.ammo) {
           mech.secondaryAmmo--;
@@ -608,6 +833,10 @@ export class World {
     }
     for (let i = mech.salvos.length - 1; i >= 0; i--) {
       const s = mech.salvos[i];
+      if (stunned) {
+        mech.salvos.splice(i, 1);
+        continue;
+      }
       s.timer -= dt;
       while (s.timer <= 0 && s.remaining > 0) {
         this.fireWeapon(mech, s.weapon, s.aimDistance);
@@ -616,6 +845,16 @@ export class World {
       }
       if (s.remaining <= 0) mech.salvos.splice(i, 1);
     }
+  }
+
+  /** Jetpack / thruster tank size, including fuel upgrades. */
+  fuelTank(mech: Mech): number {
+    return (mech.def.jetpack?.fuel ?? mech.def.thrusters?.fuel ?? 0) * (1 + mech.upgrades.fuel * UPGRADES.fuel.perLevel);
+  }
+
+  /** Damage multiplier for a mech's weapons (damage cores, Gunner perk). */
+  mechDamageMultiplier(mech: Mech): number {
+    return (1 + mech.upgrades.damage * UPGRADES.damage.perLevel) * (this.hasPerk(this.pilotById(mech.pilotId), 'gunner') ? 1.1 : 1);
   }
 
   /** Limited-ammo weapons reload one round at a time once they stop firing. */
@@ -634,9 +873,38 @@ export class World {
   }
 
   private fireWeapon(mech: Mech, w: WeaponDef, aimDistance: number): void {
+    if (w.kind === 'mine') {
+      // Mines drop on the ground behind the mech.
+      const back = mech.facing + Math.PI;
+      const mx = mech.x + Math.cos(back) * (mech.def.radius + 8);
+      const my = mech.y + Math.sin(back) * (mech.def.radius + 8);
+      this.spawnBullet({
+        ownerId: mech.pilotId ?? mech.id,
+        ownerTeam: this.mechTeam(mech),
+        weapon: w.name,
+        ownerMechId: mech.id,
+        kind: 'mine',
+        x: mx,
+        y: my,
+        angle: 0,
+        speed: 0,
+        range: 0,
+        life: MINE.life,
+        damage: w.damage * this.mechDamageMultiplier(mech),
+        splash: w.splash,
+        treeMultiplier: w.treeMultiplier,
+        mechMultiplier: 1,
+        startHeight: 0,
+        aimDistance: 1,
+        fuse: MINE.armSeconds,
+      });
+      this.events.push({ type: 'shot', ownerId: mech.pilotId ?? mech.id, x: mx, y: my, angle: back, kind: 'mine', height: 0 });
+      return;
+    }
     const height = w.mount.height + mech.altitude;
     const x = mech.x + Math.cos(mech.aim) * w.mount.forward;
     const y = mech.y + Math.sin(mech.aim) * w.mount.forward;
+    const damage = w.damage * this.mechDamageMultiplier(mech);
     for (let p = 0; p < w.pellets; p++) {
       const angle = mech.aim + this.rng.float(-w.spread, w.spread);
       this.spawnBullet({
@@ -650,13 +918,15 @@ export class World {
         angle,
         speed: w.speed * (w.kind === 'flame' ? this.rng.float(0.8, 1.1) : 1),
         // Rockets and grenades come down where you aim (unless they hit something first).
-        range: w.kind === 'grenade' || w.kind === 'rocket' ? Math.max(40, Math.min(w.range, aimDistance)) : w.range,
-        damage: w.damage,
+        range: (w.kind === 'grenade' || w.kind === 'rocket') && !w.homing ? Math.max(40, Math.min(w.range, aimDistance)) : w.range,
+        damage,
         splash: w.splash,
         treeMultiplier: w.treeMultiplier,
         mechMultiplier: 1,
         startHeight: height,
         aimDistance,
+        homing: w.homing,
+        emp: w.empSeconds,
       });
     }
     this.events.push({ type: 'shot', ownerId: mech.pilotId ?? mech.id, x, y, angle: mech.aim, kind: w.kind, height });
@@ -679,6 +949,11 @@ export class World {
     mechMultiplier: number;
     startHeight: number;
     aimDistance: number;
+    /** Lifetime in seconds (default: range / speed). */
+    life?: number;
+    homing?: boolean;
+    emp?: number;
+    fuse?: number;
   }): void {
     this.bullets.push({
       id: this.nextId++,
@@ -691,7 +966,7 @@ export class World {
       y: b.y,
       vx: Math.cos(b.angle) * b.speed,
       vy: Math.sin(b.angle) * b.speed,
-      life: b.range / b.speed,
+      life: b.life ?? b.range / b.speed,
       damage: b.damage,
       splash: b.splash,
       treeMultiplier: b.treeMultiplier,
@@ -699,6 +974,10 @@ export class World {
       startHeight: b.startHeight,
       aimDistance: Math.max(1, b.aimDistance),
       traveled: 0,
+      homing: b.homing ?? false,
+      emp: b.emp ?? 0,
+      fuse: b.fuse ?? 0,
+      stuckTo: null,
     });
   }
 
@@ -751,6 +1030,15 @@ export class World {
   private updateBullets(dt: number): void {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
+      if (b.kind === 'mine') {
+        if (this.updateMine(b, dt)) this.bullets.splice(i, 1);
+        continue;
+      }
+      if (b.kind === 'sticky') {
+        if (this.updateSticky(b, dt)) this.bullets.splice(i, 1);
+        continue;
+      }
+      if (b.homing) this.steer(b, dt);
       const step = Math.min(dt, b.life);
       const x0 = b.x;
       const y0 = b.y;
@@ -824,6 +1112,87 @@ export class World {
     }
   }
 
+  /** Homing missiles turn toward the nearest enemy mech roughly ahead of them. */
+  private steer(b: Bullet, dt: number): void {
+    const heading = Math.atan2(b.vy, b.vx);
+    let best: Mech | null = null;
+    let bestD = 460;
+    for (const m of this.mechs) {
+      if (!m.alive || m.pilotId === null || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
+      const d = Math.hypot(m.x - b.x, m.y - b.y);
+      if (d >= bestD) continue;
+      if (Math.abs(angleDiff(Math.atan2(m.y - b.y, m.x - b.x), heading)) > 1.1) continue;
+      best = m;
+      bestD = d;
+    }
+    if (!best) return;
+    const want = Math.atan2(best.y - best.def.height * 0.4 - best.altitude - b.y, best.x - b.x);
+    const turn = Math.max(-3.5 * dt, Math.min(3.5 * dt, angleDiff(want, heading)));
+    const speed = Math.hypot(b.vx, b.vy);
+    b.vx = Math.cos(heading + turn) * speed;
+    b.vy = Math.sin(heading + turn) * speed;
+  }
+
+  /** A mine arms after a moment, then blows up when an enemy steps close. Returns true when it's gone. */
+  private updateMine(b: Bullet, dt: number): boolean {
+    b.life -= dt;
+    b.fuse -= dt;
+    if (b.life <= 0) return true;
+    if (b.fuse > 0) return false;
+    const near = (x: number, y: number, r: number) => Math.hypot(x - b.x, y - b.y) < MINE.trigger + r;
+    const pilot = this.pilots.some((p) => p.alive && p.mechId === null && p.altitude < 4 && !this.sameTeam(b.ownerTeam, p.team) && p.id !== b.ownerId && near(p.x, p.y, p.radius));
+    const mech = this.mechs.some((m) => m.alive && m.pilotId !== null && m.altitude < 4 && m.id !== b.ownerMechId && !this.sameTeam(b.ownerTeam, this.mechTeam(m)) && near(m.x, m.y, m.def.radius));
+    if (!pilot && !mech) return false;
+    this.detonate({ ...b, ownerMechId: null }, b.x, b.y);
+    return true;
+  }
+
+  /** Sticky bomb: flies a short arc, sticks to an enemy mech it touches, and blows when the fuse runs out. */
+  private updateSticky(b: Bullet, dt: number): boolean {
+    b.fuse -= dt;
+    if (b.stuckTo !== null) {
+      const m = this.mechById(b.stuckTo);
+      if (m && m.alive) {
+        b.x = m.x;
+        b.y = m.y;
+      } else b.stuckTo = null;
+    } else if (b.life > 0) {
+      const step = Math.min(dt, b.life);
+      const x1 = b.x + b.vx * step;
+      const y1 = b.y + b.vy * step;
+      b.life -= step;
+      let hit: Mech | null = null;
+      let hitT = 2;
+      for (const m of this.mechs) {
+        if (!m.alive || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
+        const t = columnHit(b.x, b.y, x1, y1, m.x, m.y - m.altitude, m.def.radius + 2, m.def.height);
+        if (t >= 0 && t < hitT) {
+          hitT = t;
+          hit = m;
+        }
+      }
+      const wall = this.traceWall(b.x, b.y, x1, y1);
+      if (hit && (!wall || hitT <= wall.t)) {
+        b.stuckTo = hit.id;
+        b.x = hit.x;
+        b.y = hit.y;
+        b.life = 0;
+        this.events.push({ type: 'stuck', bulletId: b.id, mechId: hit.id });
+      } else if (wall) {
+        b.x = wall.x - Math.cos(Math.atan2(b.vy, b.vx)) * 3;
+        b.y = wall.y - Math.sin(Math.atan2(b.vy, b.vx)) * 3;
+        b.life = 0;
+      } else {
+        b.traveled += Math.hypot(x1 - b.x, y1 - b.y);
+        b.x = x1;
+        b.y = y1;
+      }
+    }
+    if (b.fuse > 0) return false;
+    this.detonate(b, b.x, b.y);
+    return true;
+  }
+
   /** Explosive rounds damage everything in their blast radius (less at the edge). */
   private detonate(b: Bullet, x: number, y: number): void {
     if (b.splash <= 0) return;
@@ -839,7 +1208,13 @@ export class World {
     for (const m of this.mechs) {
       if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
       const d = columnDistance(x, y, m.x, m.y - m.altitude, m.def.height);
-      if (d < r + m.def.radius) this.damage(m, b.damage * b.mechMultiplier * falloff(Math.max(0, d - m.def.radius)), m.x, m.y, source);
+      if (d >= r + m.def.radius) continue;
+      this.damage(m, b.damage * b.mechMultiplier * falloff(Math.max(0, d - m.def.radius)), m.x, m.y, source);
+      if (b.emp > 0 && m.alive && !this.isParkedInHangar(m)) {
+        m.empTimer = Math.max(m.empTimer, b.emp);
+        m.salvos = [];
+        this.events.push({ type: 'emp', mechId: m.id, seconds: b.emp });
+      }
     }
     for (const t of this.targets) {
       if (!t.alive) continue;
@@ -903,12 +1278,17 @@ export class World {
     const isPilot = !isMech && 'slot' in entity;
     if (isMech && this.isParkedInHangar(entity)) return;
     if (isPilot && (entity.spawnShield > 0 || this.isSafeInHangar(entity))) return;
+    if (isMech && this.hasPerk(this.pilotById(entity.pilotId), 'plating')) amount *= 0.88;
     const dealt = Math.min(entity.hp, amount);
     entity.hp = Math.max(0, entity.hp - amount);
     if (isMech) entity.lastHitAgo = 0;
     if (isPilot) entity.lastHitAgo = 0;
     const attacker = source.pilotId;
-    if (attacker !== null && (isMech || isPilot)) this.statsFor(attacker).damageDealt += dealt;
+    // Damage to empty mechs earns nothing (no farming parked mechs).
+    if (attacker !== null && (isPilot || (isMech && entity.pilotId !== null))) {
+      this.statsFor(attacker).damageDealt += dealt;
+      if (attacker !== entity.id && !(isMech && entity.pilotId === attacker)) this.gainXp(attacker, dealt * XP.perDamage);
+    }
     this.events.push({ type: 'hit', targetId: entity.id, x, y, damage: amount, attackerId: attacker });
     if (entity.hp > 0) return;
     entity.alive = false;
@@ -921,14 +1301,21 @@ export class World {
   }
 
   private killPilot(pilot: Pilot, source: DamageSource): void {
-    pilot.respawnTimer = PILOT.respawnSeconds;
+    pilot.respawnTimer = this.hasPerk(pilot, 'quickRespawn') ? 2.5 : PILOT.respawnSeconds;
     pilot.boarding = null;
+    // Gear is lost; XP and perks stay for the match.
+    pilot.rifle = false;
+    pilot.medkits = 0;
+    pilot.stickies = 0;
     pilot.altitude = 0;
     const res = this.mechs.find((m) => m.reservedBy === pilot.id);
     if (res) res.reservedBy = null;
     this.statsFor(pilot.id).deaths++;
     const killer = source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
-    if (killer !== null) this.statsFor(killer).kills++;
+    if (killer !== null) {
+      this.statsFor(killer).kills++;
+      this.gainXp(killer, XP.pilotKilled);
+    }
     this.events.push({ type: 'destroyed', targetId: pilot.id, x: pilot.x, y: pilot.y });
     this.events.push({ type: 'killed', victimId: pilot.id, killerId: killer, weapon: source.weapon, x: pilot.x, y: pilot.y });
   }
@@ -946,12 +1333,23 @@ export class World {
     for (const p of this.pilots) if (p.boarding?.mechId === mech.id) p.boarding = null;
     // Only a mech with someone inside counts (no farming points off empty mechs).
     const killer = pilot && source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
-    if (killer !== null) this.statsFor(killer).mechsDestroyed++;
+    if (killer !== null) {
+      this.statsFor(killer).mechsDestroyed++;
+      this.gainXp(killer, XP.mechDestroyed);
+    }
     mech.pilotId = null;
     mech.reservedBy = null;
     mech.salvos = [];
     mech.boosting = false;
-    this.cooldowns.set(mech.id, MECH_COOLDOWN_SECONDS);
+    // Crate weapons and upgrade cores are lost with the mech.
+    mech.special = null;
+    mech.upgrades = { armor: 0, speed: 0, damage: 0, fuel: 0 };
+    mech.maxHp = mech.def.maxHp;
+    mech.empTimer = 0;
+    // Stuck bombs fall off.
+    for (const b of this.bullets) if (b.stuckTo === mech.id) b.stuckTo = null;
+    const owner = this.pilots.find((p) => p.slot === mech.homeSlot);
+    this.cooldowns.set(mech.id, Math.max(1, MECH_COOLDOWN_SECONDS - (this.hasPerk(owner, 'quickReturn') ? 5 : 0)));
     this.events.push({ type: 'mechDestroyed', mechId: mech.id, x: mech.x, y: mech.y, pilotId: pilot?.id ?? null, killerId: killer, weapon: source.weapon });
     this.events.push({ type: 'explosion', x: mech.x, y: mech.y, radius: mech.def.radius * 2 });
   }
@@ -1023,6 +1421,14 @@ function columnHit(x0: number, y0: number, x1: number, y1: number, cx: number, c
     if (up >= reach) break;
   }
   return best;
+}
+
+/** Signed smallest difference between two angles (a - b), in -PI..PI. */
+function angleDiff(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
 }
 
 /** Distance from a point to a body's column (feet at (cx, cy), reaching up by height). */

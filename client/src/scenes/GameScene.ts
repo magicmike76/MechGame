@@ -24,6 +24,15 @@ import {
   ENVIRONMENTS,
   type Environment,
   inBush,
+  type Pickup,
+  LEVEL_XP,
+  MAX_LEVEL,
+  GEAR,
+  PERKS,
+  SPECIAL_WEAPONS,
+  UPGRADES,
+  UPGRADE_IDS,
+  pickupName,
   Match,
   type MatchEvent,
   TEAM_SETUPS,
@@ -41,6 +50,7 @@ import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
 import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
 import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
+import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
@@ -186,6 +196,12 @@ export class GameScene extends Phaser.Scene {
   private lastFrameAt = 0;
   private pendingInteract = false;
   private pendingHome = false;
+  private pendingThrow = false;
+  private pendingPerk = 0;
+  private pickupSprites = new Map<number, Phaser.GameObjects.Image>();
+  private pickupLabels = new Map<number, Phaser.GameObjects.Text>();
+  private perkText!: Phaser.GameObjects.Text;
+  private gearText!: Phaser.GameObjects.Text;
   private podSprites = new Map<number, Phaser.GameObjects.Image>();
   /** Mouse-wheel zoom adjustment, multiplied onto the automatic zoom. */
   private zoomScale = 1;
@@ -230,11 +246,16 @@ export class GameScene extends Phaser.Scene {
     for (let slot = 0; slot < this.map.spawns.length; slot++) this.world.addHangarRoster(slot);
     this.world.addTrainingTargets(0, 6);
     this.world.addHealthPods();
+    this.world.addPickups();
     this.podSprites.clear();
     this.accumulator = 0;
     this.lastFrameAt = 0;
     this.pendingInteract = false;
     this.pendingHome = false;
+    this.pendingThrow = false;
+    this.pendingPerk = 0;
+    this.pickupSprites.clear();
+    this.pickupLabels.clear();
     this.killFeed = [];
     this.banner = null;
     this.lastDeath = null;
@@ -265,6 +286,14 @@ export class GameScene extends Phaser.Scene {
       const sprite = placeUpright(this.add.image(pod.x, pod.y, key), key).setScale(1 / ART_RES).setDepth(depthFor(pod.y));
       this.podSprites.set(pod.id, sprite);
       worldObjects.push(sprite);
+    }
+    for (const pk of this.world.pickups) {
+      const key = `pickup_${pk.item}`;
+      const sprite = placeUpright(this.add.image(pk.x, pk.y, key), key).setScale(1 / PICKUP_ART_RES).setDepth(depthFor(pk.y));
+      const label = this.nameTag();
+      this.pickupSprites.set(pk.id, sprite);
+      this.pickupLabels.set(pk.id, label);
+      worldObjects.push(sprite, label);
     }
     for (const t of this.world.targets) {
       const sprite = placeUpright(this.add.image(t.x, t.y, 'target'), 'target').setDepth(depthFor(t.y));
@@ -323,7 +352,15 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setLineSpacing(7)
       .setVisible(false);
+    this.perkText = this.add
+      .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '14px', align: 'left', backgroundColor: 'rgba(20,16,4,0.82)', padding: { x: 14, y: 10 } })
+      .setOrigin(1, 1)
+      .setLineSpacing(5)
+      .setVisible(false);
+    this.gearText = this.add.text(16, 0, '', { ...textStyle, fontSize: '13px' }).setShadow(1, 1, '#000', 2);
     const hudObjects = [
+      this.perkText,
+      this.gearText,
       ...this.minimap.objects,
       this.hud,
       this.infoText,
@@ -395,7 +432,10 @@ export class GameScene extends Phaser.Scene {
       this.botsEnabled = !this.botsEnabled;
       this.showBanner(this.botsEnabled ? 'Enemy bots ON' : 'Enemy bots OFF (they stay where they are)', '#e8eedd');
     }
-    if (practice && actions.difficulty && actions.difficulty !== this.difficulty) {
+    // 1 / 2 / 3 pick a perk while one is waiting; otherwise (in practice) they set the bots' difficulty.
+    if (actions.difficulty && this.player.perkOffers.length > 0) {
+      this.pendingPerk = actions.difficulty === 'easy' ? 1 : actions.difficulty === 'normal' ? 2 : 3;
+    } else if (practice && actions.difficulty && actions.difficulty !== this.difficulty) {
       this.difficulty = actions.difficulty;
       for (const bot of this.bots) bot.setDifficulty(this.difficulty);
       writeMapToUrl(this.map.seed, this.map.environment, this.difficulty);
@@ -414,11 +454,16 @@ export class GameScene extends Phaser.Scene {
     if (live) {
       if (actions.input.interact) this.pendingInteract = true;
       if (actions.input.home) this.pendingHome = true;
+      if (actions.input.throw) this.pendingThrow = true;
       this.accumulator += dt;
     }
     while (live && this.accumulator >= SIM_DT) {
       // A key press counts once, on the first simulation tick after it happened.
-      const inputs = new Map<number, PlayerInput>([[this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome }]]);
+      const inputs = new Map<number, PlayerInput>([
+        [this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome, throw: this.pendingThrow, perk: this.pendingPerk }],
+      ]);
+      this.pendingThrow = false;
+      this.pendingPerk = 0;
       this.pendingInteract = false;
       this.pendingHome = false;
       for (const bot of this.bots) inputs.set(bot.pilotId, this.botsEnabled ? bot.think(this.world, SIM_DT) : NO_INPUT);
@@ -433,6 +478,7 @@ export class GameScene extends Phaser.Scene {
     this.syncPilots();
     this.syncTargets();
     this.syncPods();
+    this.syncPickups();
     this.updateWrecks();
     const focus = this.world.mechById(this.player.mechId) ?? this.player;
     this.fadeCanopiesNear(focus.x, focus.y, this.player.alive);
@@ -506,6 +552,61 @@ export class GameScene extends Phaser.Scene {
       }
       case 'respawn':
         if (event.targetId === this.player.id) this.lastDeath = null;
+        break;
+      case 'pickupTaken': {
+        const color = PICKUP_COLORS[event.item];
+        this.fx.flash(event.x, event.y, hexToNumber(color), 10);
+        const mine = event.takerId === this.player.id;
+        const mech = this.world.mechById(event.mechId);
+        let label = pickupName(event.item);
+        if (event.kind === 'weapon' && mech?.special) label += `  ×${mech.special.shots}`;
+        else if (event.kind === 'upgrade' && mech) {
+          const id = event.item as keyof typeof UPGRADES;
+          label = `${UPGRADES[id].name} ${'▮'.repeat(mech.upgrades[id])}`;
+        }
+        const text = this.addWorld(
+          this.add
+            .text(event.x, event.y - 24, label.toUpperCase(), { fontFamily: FONT, fontSize: mine ? '10px' : '8px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 2 })
+            .setOrigin(0.5)
+            .setResolution(4)
+            .setDepth(DEPTH_OVERLAY + 2),
+        );
+        this.floatAway(text);
+        if (mine && event.kind === 'weapon') this.showBanner(`${pickupName(event.item)}  (right click)\n${SPECIAL_WEAPONS[event.item as keyof typeof SPECIAL_WEAPONS].blurb}`, color, 3000);
+        if (mine && event.item === 'sticky') this.showBanner('Sticky bombs: press G to throw', color, 2500);
+        break;
+      }
+      case 'medkitUsed': {
+        const pilot = this.world.pilotById(event.pilotId);
+        if (pilot) this.fx.flash(pilot.x, pilot.y, 0xff6b6b, 8);
+        if (event.pilotId === this.player.id) this.showBanner(`Med kit used  +${Math.round(event.amount)}`, '#ff8a8a', 1500);
+        break;
+      }
+      case 'stuck': {
+        const mech = this.world.mechById(event.mechId);
+        if (mech && mech.pilotId === this.player.id) this.showBanner('STICKY BOMB ON YOUR MECH!', '#ff6b5e', 1800);
+        break;
+      }
+      case 'emp': {
+        const mech = this.world.mechById(event.mechId);
+        if (mech) this.fx.flash(mech.x, mech.y - mech.def.height * 0.5, 0x6f9bff, mech.def.radius);
+        if (mech && mech.pilotId === this.player.id) this.showBanner(`EMP! Weapons and thrusters down for ${event.seconds} s`, '#8fb3ff', 2000);
+        break;
+      }
+      case 'specialEmpty': {
+        const mech = this.world.mechById(event.mechId);
+        if (mech && mech.pilotId === this.player.id) this.showBanner('Crate weapon empty: back to your own secondary', '#e8eedd', 1800);
+        break;
+      }
+      case 'levelUp': {
+        const pilot = this.world.pilotById(event.pilotId);
+        if (!pilot) break;
+        this.fx.flash(pilot.x, pilot.y, 0xf5c542, 12);
+        if (pilot.id === this.player.id) this.showBanner(`LEVEL ${event.level}!  Choose a perk with 1 / 2 / 3`, '#f5c542', 3000);
+        break;
+      }
+      case 'perkChosen':
+        if (event.pilotId === this.player.id) this.showBanner(`Perk: ${PERKS[event.perk].name}\n${PERKS[event.perk].blurb}`, '#f5c542', 2500);
         break;
       default:
         break;
@@ -826,6 +927,7 @@ export class GameScene extends Phaser.Scene {
       }
       // Flash when hit.
       if (m.lastHitAgo < 0.07) v.body.setTint(0xffb0a0);
+      else if (m.empTimer > 0) v.body.setTint(Math.floor(this.time.now / 90) % 3 === 0 ? 0xe0ecff : 0x8fa8ff);
       else v.body.clearTint();
       // The rotating weapon arm is only used in the side view (front/back views have their guns painted on).
       const showArm = view === 'side';
@@ -864,6 +966,24 @@ export class GameScene extends Phaser.Scene {
       // Smoke pours out of badly damaged mechs.
       if (m.hp < m.maxHp * 0.4 && Math.random() < dt * (m.hp < m.maxHp * 0.2 ? 14 : 6)) {
         this.fx.smoke(m.x + (Math.random() - 0.5) * m.def.radius, bodyY - m.def.height * 0.7, m.def.radius / 14);
+      }
+      if (m.empTimer > 0) {
+        if (Math.random() < 0.8) this.fx.emp(m.x + (Math.random() - 0.5) * m.def.radius * 1.6, bodyY - Math.random() * m.def.height);
+        // Jagged electric arcs crawling over the body.
+        const g = this.worldOverlay;
+        for (let a = 0; a < 3; a++) {
+          let px = m.x + (Math.random() - 0.5) * m.def.radius * 1.8;
+          let py = bodyY - Math.random() * m.def.height;
+          g.lineStyle(a === 0 ? 1.4 : 0.9, a === 0 ? 0xe0ecff : 0x7fa2ff, 0.9);
+          g.beginPath();
+          g.moveTo(px, py);
+          for (let k = 0; k < 4; k++) {
+            px += (Math.random() - 0.5) * 12;
+            py += (Math.random() - 0.5) * 12;
+            g.lineTo(px, py);
+          }
+          g.strokePath();
+        }
       }
 
       // Team ring on the ground under piloted mechs.
@@ -999,6 +1119,41 @@ export class GameScene extends Phaser.Scene {
       sprite.setTexture(key).setPosition(pod.x, pod.y - 2 + bob).setDepth(depthFor(pod.y));
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.006 + pod.id);
       this.groundMarks.lineStyle(1.2, pod.full ? 0xffd166 : 0x5be37d, 0.35 + pulse * 0.4).strokeEllipse(pod.x, pod.y, 16 + pulse * 4, 6 + pulse * 1.5);
+    }
+  }
+
+  /** Crates, cores and gear: a coloured ring on the ground, and a name when you're close. */
+  private syncPickups(): void {
+    const now = this.time.now;
+    const focus = this.world.mechById(this.player.mechId) ?? this.player;
+    // Only the nearest pickup within reach gets a name tag.
+    let nearest: Pickup | null = null;
+    let nearestD = 130;
+    for (const pk of this.world.pickups) {
+      const d = Math.hypot(focus.x - pk.x, focus.y - pk.y);
+      if (pk.active && d < nearestD) {
+        nearest = pk;
+        nearestD = d;
+      }
+    }
+    for (const pk of this.world.pickups) {
+      const sprite = this.pickupSprites.get(pk.id)!;
+      const label = this.pickupLabels.get(pk.id)!;
+      sprite.setVisible(pk.active);
+      if (!pk.active) {
+        label.setVisible(false);
+        continue;
+      }
+      const key = `pickup_${pk.item}`;
+      if (sprite.texture.key !== key) placeUpright(sprite.setTexture(key), key);
+      const bob = pk.kind === 'upgrade' ? Math.sin(now * 0.004 + pk.id) * 1.6 - 2 : 0;
+      sprite.setPosition(pk.x, pk.y + bob).setDepth(depthFor(pk.y));
+      const color = hexToNumber(PICKUP_COLORS[pk.item]);
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.005 + pk.id);
+      this.groundMarks.lineStyle(1.2, color, 0.3 + pulse * 0.4).strokeEllipse(pk.x, pk.y, 20 + pulse * 4, 7 + pulse * 1.5);
+      const near = pk === nearest;
+      label.setVisible(near);
+      if (near) label.setText(`${pickupName(pk.item)} (${pk.kind === 'gear' ? 'on foot' : 'mechs'})`).setPosition(pk.x, pk.y - 20).setColor(PICKUP_COLORS[pk.item]);
     }
   }
 
@@ -1222,8 +1377,11 @@ export class GameScene extends Phaser.Scene {
     if (mech) {
       // Mech panel: armour, weapons with reload bars (and ammo), jetpack / thruster fuel.
       const def = mech.def;
-      const lines = [`${def.name.toUpperCase()}  ·  ${def.heightFt} ft`, 'Armour', `LMB  ${def.primary.name}`];
-      if (def.secondary) lines.push(`RMB  ${def.secondary.name}`);
+      const ups = UPGRADE_IDS.filter((u) => mech.upgrades[u] > 0).map((u) => `${UPGRADES[u].name} ${'▮'.repeat(mech.upgrades[u])}`);
+      const lines = [`${def.name.toUpperCase()}  ·  ${def.heightFt} ft${ups.length ? `   ${ups.join('  ')}` : ''}`, 'Armour', `LMB  ${def.primary.name}`];
+      const special = mech.special ? SPECIAL_WEAPONS[mech.special.id] : null;
+      if (special) lines.push(`RMB  ${special.name} ×${mech.special!.shots}`);
+      else if (def.secondary) lines.push(`RMB  ${def.secondary.name}`);
       if (def.jetpack) lines.push('SPACE  Jetpack fuel');
       if (def.thrusters) lines.push('SPACE  Thrusters');
       this.mechPanelText.setText(lines.join('\n')).setVisible(true);
@@ -1232,7 +1390,10 @@ export class GameScene extends Phaser.Scene {
       bar(x0, rowY(1), 160, 10, mech.hp / mech.maxHp, hpColor(mech.hp / mech.maxHp));
       bar(x0, rowY(2), 160, 6, 1 - mech.primaryCooldown / def.primary.interval, 0xe8c547);
       let row = 3;
-      if (def.secondary) {
+      if (special) {
+        bar(x0, rowY(row), 160, 6, 1 - mech.secondaryCooldown / special.interval, hexToNumber(PICKUP_COLORS[special.id]));
+        row++;
+      } else if (def.secondary) {
         const ammo = def.secondary.ammo;
         if (ammo) {
           // One pip per round.
@@ -1244,11 +1405,32 @@ export class GameScene extends Phaser.Scene {
         } else bar(x0, rowY(row), 160, 6, 1 - mech.secondaryCooldown / def.secondary.interval, 0xe8c547);
         row++;
       }
-      const tank = def.jetpack?.fuel ?? def.thrusters?.fuel;
-      if (tank) bar(x0, rowY(row), 160, 6, mech.fuel / tank, mech.boosting ? 0xffb347 : 0x4fb3ff);
+      const tank = this.world.fuelTank(mech);
+      if (tank) bar(x0, rowY(row), 160, 6, mech.fuel / tank, mech.empTimer > 0 ? 0x6f9bff : mech.boosting ? 0xffb347 : 0x4fb3ff);
     } else {
       this.mechPanelText.setVisible(false);
     }
+
+    // Level, XP and gear (above the mech panel when driving).
+    const gear: string[] = [];
+    if (p.rifle) gear.push(GEAR.rifle.name);
+    if (p.medkits > 0) gear.push(`Med kit ×${p.medkits}`);
+    if (p.stickies > 0) gear.push(`Sticky bomb ×${p.stickies} (G)`);
+    const gearY = mech ? height - 214 : height - 96;
+    this.gearText.setText(`Level ${p.level}${p.level >= MAX_LEVEL ? ' (max)' : ''}${gear.length ? `   ·   ${gear.join('  ·  ')}` : ''}`).setY(gearY);
+    const lo = LEVEL_XP[p.level - 1];
+    const hi = p.level < MAX_LEVEL ? LEVEL_XP[p.level] : lo + 1;
+    bar(16, gearY + 20, 160, 4, p.level >= MAX_LEVEL ? 1 : (p.xp - lo) / (hi - lo), 0xf5c542);
+
+    // Perk choice card.
+    const offer = p.perkOffers[0];
+    if (offer && match.phase !== 'over') {
+      const pad = (s: string, n: number) => s + ' '.repeat(Math.max(1, n - s.length));
+      const lines = [`LEVEL UP!  Choose a perk (press 1, 2 or 3)`, ''];
+      offer.forEach((id, i) => lines.push(`${i + 1}   ${pad(PERKS[id].name, 20)}${PERKS[id].blurb}`));
+      if (p.perkOffers.length > 1) lines.push('', `(${p.perkOffers.length - 1} more waiting)`);
+      this.perkText.setText(lines.join('\n')).setPosition(width - 16, height - 50).setVisible(true);
+    } else this.perkText.setVisible(false);
 
     // Pilot jetpack fuel, under the health bar.
     if (!mech && p.alive && p.fuel < PILOT_JETPACK.fuel) bar(16, height - 44, 220, 5, p.fuel / PILOT_JETPACK.fuel, p.jetting ? 0xffb347 : 0x4fb3ff);
@@ -1344,6 +1526,8 @@ export class GameScene extends Phaser.Scene {
         ...(this.settings.mode === 'practice'
           ? ['B               enemy bots on / off', '1 / 2 / 3       bots easy / normal / hard', 'N               new map, random environment', 'M               new map, next environment']
           : []),
+        'G               throw a sticky bomb (if you have one)',
+        '1 / 2 / 3       choose a perk when you level up',
         'H               hide this help',
         '',
         'Destroy a mech with a pilot inside: +100.',
@@ -1351,6 +1535,8 @@ export class GameScene extends Phaser.Scene {
         'Grab a mech from your hangar! It repairs',
         'your mech and heals you. Health pods:',
         'green = +50%, gold = full heal.',
+        'Crates = mech weapons, crystals = mech',
+        'upgrades, small items = pilot gear.',
       ].join('\n'),
     );
 
@@ -1366,14 +1552,17 @@ export class GameScene extends Phaser.Scene {
         .filter((m) => m.alive && m.pilotId !== null)
         .map((m) => ({ x: m.x, y: m.y, color: hexToNumber(teamColor(this.world.mechTeam(m))), mine: m.pilotId === p.id })),
       pilotsOnMap,
-      this.world.pods.filter((pod) => pod.active).map((pod) => ({ x: pod.x, y: pod.y, color: pod.full ? 0xffd166 : 0x5be37d })),
+      [
+        ...this.world.pods.filter((pod) => pod.active).map((pod) => ({ x: pod.x, y: pod.y, color: pod.full ? 0xffd166 : 0x5be37d })),
+        ...this.world.pickups.filter((pk) => pk.active).map((pk) => ({ x: pk.x, y: pk.y, color: hexToNumber(PICKUP_COLORS[pk.item]) })),
+      ],
     );
   }
 
   /** Rows of the scoreboard / results: pilots grouped by team, best first. */
   private scoreTable(withDoing: boolean): string[] {
     const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
-    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Score', 7)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
+    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Lvl', 5)}${pad('Score', 7)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
     const standings = this.match.standings();
     const teamGame = standings.some((t) => t.pilots.length > 1);
     for (const t of standings) {
@@ -1386,7 +1575,7 @@ export class GameScene extends Phaser.Scene {
         const doing = withDoing && brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
         const lead = teamGame ? '   ' : pad(ordinal(place), 3);
         const me = id === this.player.id ? '»' : ' ';
-        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(this.match.scoreOf(id)), 7)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
+        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(pl.level), 5)}${pad(String(this.match.scoreOf(id)), 7)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
       }
     }
     return lines;
@@ -1460,6 +1649,7 @@ const BOT_STATE_NAMES: Record<BotState, string> = {
   retreat: 'retreating to heal',
   repair: 'repairing',
   roam: 'roaming',
+  pickup: 'grabbing a pickup',
 };
 
 function environmentFromUrl(): Environment | undefined {

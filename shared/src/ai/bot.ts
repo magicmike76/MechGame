@@ -3,7 +3,8 @@ import { type MechClassId, MECH_ORDER } from '../mechs/defs.ts';
 import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from '../map/types.ts';
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
-import { type PlayerInput, NO_INPUT, type Mech, type Pilot } from '../sim/types.ts';
+import { SPECIAL_WEAPONS } from '../pickups/defs.ts';
+import { type PlayerInput, NO_INPUT, type Mech, type Pickup, type Pilot } from '../sim/types.ts';
 import { NO_TEAM, type World } from '../sim/world.ts';
 import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav.ts';
 
@@ -20,6 +21,7 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
  *           retreat → badly hurt: head for a health pod or the home hangar
  *           repair  → on the home pad: wait until repaired (fights back if attacked)
  *           roam    → nobody around: pick up pods, wander toward the action
+ * Either:    pickup  → detour to a nearby weapon crate, upgrade core or piece of gear
  *
  * Routes come from the navigation grid (A*), so bots walk around groves, outcrops and lakes
  * instead of bumping into them. Difficulty sets aim, reactions and tactics.
@@ -27,7 +29,7 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['easy', 'normal', 'hard'];
 
-export type BotState = 'getMech' | 'heal' | 'goHome' | 'defend' | 'fight' | 'hunt' | 'retreat' | 'repair' | 'roam';
+export type BotState = 'getMech' | 'heal' | 'goHome' | 'defend' | 'fight' | 'hunt' | 'retreat' | 'repair' | 'roam' | 'pickup';
 
 export interface BotOptions {
   /** Aim wobble in radians (bigger = worse shot). */
@@ -149,6 +151,15 @@ export class BotBrain {
       this.aimAt(input, me.x, me.y, enemy, 560);
       input.fire = this.firing;
     }
+    // Sticky bombs for enemy mechs that come close.
+    if (me.stickies > 0) {
+      const big = this.nearestEnemy(world, me, me.x, me.y, 190, true);
+      if (big?.isMech && this.rng.chance(0.08)) {
+        input.aimAngle = Math.atan2(big.y - me.y, big.x - me.x);
+        input.aimDistance = Math.hypot(big.x - me.x, big.y - me.y);
+        input.throw = true;
+      }
+    }
 
     // Far from home with nothing to drive nearby: jump home.
     const home = world.spawnPoint(me.slot);
@@ -164,9 +175,13 @@ export class BotBrain {
     }
 
     const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 500) : undefined;
+    const gear = !enemy ? this.nearestPickup(world, me, null, me.x, me.y, 320) : undefined;
     if (pod) {
       this._state = 'heal';
       this.go(world, input, me.x, me.y, pod.x, pod.y, PILOT_MOVER, dt, 0);
+    } else if (gear) {
+      this._state = 'pickup';
+      this.go(world, input, me.x, me.y, gear.x, gear.y, PILOT_MOVER, dt, 0);
     } else if (want) {
       this._state = 'getMech';
       this.go(world, input, me.x, me.y, want.x, want.y, PILOT_MOVER, dt, want.def.radius + 4);
@@ -237,6 +252,8 @@ export class BotBrain {
       this._state = onPad ? 'repair' : 'retreat';
     } else if (enemy && !this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y)) {
       this._state = 'fight';
+    } else if (this.nearestPickup(world, me, mech, mech.x, mech.y, enemy || hunted ? 260 : 650)) {
+      this._state = 'pickup';
     } else if (enemy || hunted) {
       this._state = 'hunt';
     } else {
@@ -261,11 +278,20 @@ export class BotBrain {
         if (def.jetpack) input.jet = mech.fuel > def.jetpack.fuel * 0.3;
         if (enemy && dist < def.primary.range * 0.8) this.shoot(world, input, mech, enemy, dist);
         else this.lookAhead(input, mech);
+        // Leave mines behind for whoever is chasing.
+        if (mech.special?.id === 'mines' && enemy && dist < 320) input.fire2 = this.rng.chance(0.3);
         break;
       }
       case 'fight':
         this.fight(world, input, mech, mover, enemy!, dist, dt);
         break;
+      case 'pickup': {
+        const pickup = this.nearestPickup(world, me, mech, mech.x, mech.y, 700);
+        if (pickup) this.go(world, input, mech.x, mech.y, pickup.x, pickup.y, mover, dt, 0);
+        if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * 0.8;
+        this.lookAhead(input, mech);
+        break;
+      }
       case 'hunt': {
         const target = (enemy ?? hunted)!;
         this.go(world, input, mech.x, mech.y, target.x, target.y, mover, dt, 120);
@@ -333,7 +359,12 @@ export class BotBrain {
     if (this.sighting > 0 || !this.firing || this.rockInTheWay(world, mech.x, mech.y, enemy.x, enemy.y)) return;
     input.fire = dist < def.primary.range * 0.85;
     const sec = def.secondary;
-    if (sec) {
+    if (mech.special) {
+      // Crate weapons: mines when an enemy is close behind or alongside, the rest when in range.
+      const w = SPECIAL_WEAPONS[mech.special.id];
+      const inRange = w.kind === 'mine' ? dist < 160 : dist < w.range * 0.9 && dist > w.splash + def.radius;
+      input.fire2 = inRange && this.rng.chance(this.opts.secondaryChance);
+    } else if (sec) {
       const close = sec.pellets > 1 ? dist < sec.range * 0.8 : dist < sec.range * 0.95;
       const hasAmmo = !sec.ammo || mech.secondaryAmmo > 0;
       input.fire2 = close && hasAmmo && this.rng.chance(this.opts.secondaryChance) && dist > (sec.splash > 0 ? sec.splash + def.radius : 0);
@@ -450,6 +481,21 @@ export class BotBrain {
       if (!p.active) continue;
       const d = Math.hypot(p.x - x, p.y - y);
       if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** The nearest pickup within range that this bot can use (gear on foot, crates and cores in a mech). */
+  private nearestPickup(world: World, me: Pilot, mech: Mech | null, x: number, y: number, range: number): Pickup | undefined {
+    let best: Pickup | undefined;
+    let bestD = range;
+    for (const p of world.pickups) {
+      if (!p.active || (p.kind === 'gear') !== !mech) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD && world.canTake(p, mech, me)) {
         bestD = d;
         best = p;
       }

@@ -1,4 +1,5 @@
 import type { MechClassId, MechDef, ProjectileKind, WeaponDef } from '../mechs/defs.ts';
+import type { PerkId, PickupItem, PickupKind, SpecialWeaponId, UpgradeId } from '../pickups/defs.ts';
 
 /** What a player wants to do this tick. Produced by keyboard/mouse (or gamepad, or AI). */
 export interface PlayerInput {
@@ -18,9 +19,13 @@ export interface PlayerInput {
   interact: boolean;
   /** Return to the home hangar at once (the client sends it on a double-tap of R or Home). True only on that tick. */
   home: boolean;
+  /** Throw a sticky bomb (on foot). True only on the tick the key was pressed. */
+  throw: boolean;
+  /** Pick perk 1..3 from the oldest pending offer (0 = none). */
+  perk: number;
 }
 
-export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false, home: false };
+export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false, home: false, throw: false, perk: 0 };
 
 export interface Pilot {
   id: number;
@@ -55,6 +60,17 @@ export interface Pilot {
   lastHitAgo: number;
   /** Climbing into a mech: which one and how long is left. */
   boarding: { mechId: number; remaining: number } | null;
+  /** Gear picked up on foot. The rifle and bombs are lost on death; med kits too. */
+  rifle: boolean;
+  medkits: number;
+  stickies: number;
+  throwCooldown: number;
+  /** Progression for this match. */
+  xp: number;
+  level: number;
+  perks: PerkId[];
+  /** Level-ups waiting for a perk choice (each a list of PERK_CHOICES perks). */
+  perkOffers: PerkId[][];
 }
 
 export interface Mech {
@@ -99,6 +115,12 @@ export interface Mech {
   moving: boolean;
   /** Walk cycle distance, for leg animation. */
   stride: number;
+  /** Special weapon from a crate, replacing the secondary until its shots run out. */
+  special: { id: SpecialWeaponId; shots: number } | null;
+  /** Upgrade core levels (0..3), lost when the mech is destroyed. */
+  upgrades: Record<UpgradeId, number>;
+  /** Seconds left knocked out by an EMP (no weapons or thrusters, slow). */
+  empTimer: number;
 }
 
 export interface Bullet {
@@ -125,6 +147,25 @@ export interface Bullet {
   startHeight: number;
   aimDistance: number;
   traveled: number;
+  /** Steers toward enemy mechs. */
+  homing: boolean;
+  /** EMP seconds applied to mechs in the blast. */
+  emp: number;
+  /** Mines and sticky bombs: seconds until armed (mine) or until it blows (sticky). */
+  fuse: number;
+  /** Sticky bomb stuck to this mech (null = flying or on the ground). */
+  stuckTo: number | null;
+}
+
+/** A pickup lying on the map. It reappears somewhere else (with a new random item) after being taken. */
+export interface Pickup {
+  id: number;
+  kind: PickupKind;
+  item: PickupItem;
+  x: number;
+  y: number;
+  active: boolean;
+  respawnTimer: number;
 }
 
 /** A health pod lying on the map. Touch it to heal (half or full). It reappears somewhere else later. */
@@ -168,6 +209,15 @@ export type GameEvent =
   | { type: 'recalled'; pilotId: number; fromX: number; fromY: number }
   | { type: 'podTaken'; podId: number; x: number; y: number; full: boolean; targetId: number; amount: number }
   | { type: 'podSpawned'; podId: number }
+  /** takerId: the pilot who took it (for a mech pickup, the mech's pilot). */
+  | { type: 'pickupTaken'; pickupId: number; kind: PickupKind; item: PickupItem; x: number; y: number; takerId: number; mechId: number | null }
+  | { type: 'pickupSpawned'; pickupId: number }
+  | { type: 'medkitUsed'; pilotId: number; amount: number }
+  | { type: 'stuck'; bulletId: number; mechId: number }
+  | { type: 'emp'; mechId: number; seconds: number }
+  | { type: 'specialEmpty'; mechId: number }
+  | { type: 'levelUp'; pilotId: number; level: number }
+  | { type: 'perkChosen'; pilotId: number; perk: PerkId }
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {

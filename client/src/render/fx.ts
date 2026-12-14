@@ -45,6 +45,15 @@ export class Fx {
       case 'shot': {
         const y = event.y - event.height;
         if (event.kind === 'flame') break;
+        if (event.kind === 'mine' || event.kind === 'sticky') break;
+        if (event.kind === 'rail') {
+          this.burst(event.x, y, 0xbff6ff, 8, 90, 0.12, 1.8, { angle: event.angle, spread: 0.3, additive: true });
+          break;
+        }
+        if (event.kind === 'plasma' || event.kind === 'emp') {
+          this.burst(event.x, y, event.kind === 'plasma' ? 0x9dff8a : 0x8fb3ff, 7, 50, 0.2, 2.2, { angle: event.angle, spread: 0.6, additive: true });
+          break;
+        }
         const big = event.kind === 'shell' || event.kind === 'rocket' || event.kind === 'grenade';
         this.burst(event.x, y, 0xfff1a8, big ? 6 : 3, big ? 60 : 40, 0.07, big ? 2.6 : 1.6, { angle: event.angle, spread: 0.6, additive: true });
         if (big) this.burst(event.x, y, 0x9a9a92, 5, 25, 0.6, 2.5, { rise: 12, grow: 2.2 });
@@ -111,6 +120,11 @@ export class Fx {
   flash(x: number, y: number, color: number, size: number): void {
     this.ring(x, y, color, 0.6, size);
     this.burst(x, y - 6, color, 12, 50, 0.6, 1.4, { additive: true, rise: 30, grow: 0.4 });
+  }
+
+  /** Blue electric crackle on a mech knocked out by an EMP. */
+  emp(x: number, y: number): void {
+    this.burst(x, y, Math.random() < 0.5 ? 0x8fb3ff : 0xe0ecff, 3, 80, 0.14, 1.3, { additive: true });
   }
 
   /** Dark smoke rising from a badly damaged mech. */
@@ -183,6 +197,42 @@ export class Fx {
           }
           g.fillStyle(0x000000, 0.25).fillEllipse(x, b.y, 4, 2); // shadow on the ground
           g.fillStyle(b.kind === 'rocket' ? 0xd8d8d0 : 0x4a5a32, 1).fillCircle(x, y, b.kind === 'rocket' ? 1.8 : 2.2);
+          break;
+        }
+        case 'rail': {
+          // Long bright streak with a white core.
+          glow.lineStyle(3, 0x5fe8ff, 0.5);
+          glow.lineBetween(x - b.vx * 0.04, y - b.vy * 0.04, x, y);
+          glow.lineStyle(1.2, 0xffffff, 1);
+          glow.lineBetween(x - b.vx * 0.025, y - b.vy * 0.025, x, y);
+          break;
+        }
+        case 'plasma':
+        case 'emp': {
+          const plasma = b.kind === 'plasma';
+          const pulse = 1 + 0.25 * Math.sin(b.traveled * 0.2);
+          g.fillStyle(0x000000, 0.2).fillEllipse(x, b.y, 6, 2.5);
+          glow.fillStyle(plasma ? 0x4dff6a : 0x4f7bff, 0.45).fillCircle(x, y, 7.5 * pulse);
+          glow.fillStyle(plasma ? 0xcfffc4 : 0xd8e4ff, 1).fillCircle(x, y, 3.4);
+          if (Math.random() < 0.6) this.burst(x, y, plasma ? 0x7dff7a : 0x8fb3ff, 1, 20, 0.25, 1.2, { additive: true, grow: 0.2 });
+          break;
+        }
+        case 'mine': {
+          const armed = b.fuse <= 0;
+          g.fillStyle(0x000000, 0.3).fillEllipse(x, b.y + 0.5, 9, 3.5);
+          g.fillStyle(0x3d4232, 1).fillEllipse(x, b.y - 0.5, 8, 3.6);
+          g.fillStyle(0x59604a, 1).fillEllipse(x, b.y - 1, 5, 2.2);
+          const blink = armed ? (Math.floor(b.life * 3) % 2 === 0 ? 1 : 0.25) : 0.15;
+          glow.fillStyle(armed ? 0xff3b30 : 0x7dff7a, blink).fillCircle(x, b.y - 1.4, 0.9);
+          break;
+        }
+        case 'sticky': {
+          if (b.stuckTo === null) g.fillStyle(0x000000, 0.25).fillEllipse(x, b.y, 4, 2);
+          g.fillStyle(0x2a2a26, 1).fillCircle(x, y, 2.2);
+          g.fillStyle(0xe7b52c, 1).fillRect(x - 2.2, y - 0.5, 4.4, 1);
+          const fast = b.fuse < 0.8;
+          const on = Math.floor(b.fuse * (fast ? 10 : 4)) % 2 === 0;
+          glow.fillStyle(0xff3b30, on ? 1 : 0.2).fillCircle(x + 0.6, y - 1.4, on ? 1.4 : 0.8);
           break;
         }
         case 'flame': {

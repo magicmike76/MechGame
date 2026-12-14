@@ -12,7 +12,7 @@ Each phase ends with something playable in the browser. Phases are built in orde
 | 4 ✅ | **Environments** | Jungle, Desert, Swamp map generators with their own ground colours, props and plants; terrain slowdown (sand/mud/water); destructible trees; rounded ground outlines; M/N/`?env=` to switch. Also: Home key to return to the hangar, hangar repair, health pods, front/back/side mech views with team-colour trim |
 | 5 ✅ | **AI bots** | A* pathfinding sized to each body; behaviour states (get mech, heal, go home, defend, fight, hunt, retreat, repair, roam) shown on the scoreboard; Easy/Normal/Hard (keys 1/2/3). Also: whole-body hit areas, new pilot art with a jetpack, double-tap home, smaller Breaker/Titan |
 | 6 ✅ | **Deathmatch** | Lobby (mode, environment, time, teams, bot difficulty) → 3-2-1 countdown → clock, score and place → Tab scoreboard by team → pause/end → results → play again. Practice mode with no clock. First complete 1-player game |
-| 7 | **Pickups, upgrades & XP** | Weapon crates, upgrade cores, repair kits, pilot pickups, pilot XP levels & perks |
+| 7 ✅ | **Pickups, upgrades & XP** | Weapon crates (railgun, plasma, homing missiles, mines, EMP), upgrade cores (armour, speed, damage, fuel ×3), pilot gear (burst rifle, med kits, sticky bombs), pilot XP levels with a choice of 11 perks; bots use them all |
 | 8 | **Capture the Flag** | Teams, bases, flags, carry/drop/return/capture rules, timer |
 | 8b | **Wildlife** | Environment creatures that attack everyone: tigers (jungle), scorpions (desert), alligators (swamp); dens from the map generator; lobby setting off/few/many; can join attacks on bases |
 | 9 | **Base Defense** | Base cores, credits, build terminals, turrets, traps, walls, upgrades |

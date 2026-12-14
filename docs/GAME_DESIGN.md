@@ -54,7 +54,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 |---|---|---|---|---|---|---|
 | Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
 | Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
-| Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
+| Warden | 35 ft | 620 | 116 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
 | Breaker | 34 ft | 820 | 103 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
 | Titan | 40 ft | 1150 | 82 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
@@ -71,16 +71,32 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 
 ## 4. Weapon Pickups & Leveling
 
-Weapon crates and upgrade cores spawn around the map on timers.
+Pickups lie around the map (about 14 on a full-size map, away from the hangars). A taken pickup comes back somewhere else 18–40 s later, as a new random item of the same kind. Each has a coloured ring on the ground, a name tag when you're close, and a dot on the minimap.
 
-- **Weapon crates**: swap a weapon slot (e.g. railgun, plasma cannon, mine layer, homing missiles, EMP).
-- **Upgrade cores**: +armor, +speed, +damage, +jetpack fuel. Stack up to a level cap.
-- **Repair kits**: restore mech HP.
-- **Pilot pickups**: a better sidearm, a med kit, a sticky bomb that hurts mechs (so on-foot play has a way to fight back).
+- **Weapon crates** (mechs only; olive crates with a hazard stripe). The weapon replaces the mech's right-click weapon until its shots run out, then the stock secondary comes back:
+
+| Weapon | Shots | What it does |
+|---|---|---|
+| Railgun | 6 | Hypersonic slug, 120 damage, very long range |
+| Plasma cannon | 8 | Slow glowing ball, 85 damage with a big blast; burns trees |
+| Homing missiles | 6 salvos of 3 | Steer into enemy mechs ahead of them |
+| Mine layer | 6 | Drops a mine behind the mech; arms after 1 s, blows up when an enemy steps close (lasts 45 s) |
+| EMP launcher | 4 | Blast knocks out enemy mechs' weapons and thrusters for 4 s and slows them |
+
+- **Upgrade cores** (mechs only; floating crystals): Armour +15%, Speed +7%, Damage +12%, Fuel +30% (tank and refuel) per level, up to level 3 each.
+- **Repair**: the health pods (Phase 4) heal pilots and repair mechs.
+- **Pilot gear** (on foot only): **Burst rifle** (better sidearm, kept until you die), **Med kit** (carry up to 2; heals 60 automatically when you drop to 35 health), **Sticky bombs** (+2, carry up to 3; press **G** to throw: it sticks to the first enemy mech it touches and explodes 2 s after the throw for 170 damage, so pilots on foot can fight back).
+- Bots detour for pickups they can use, fire crate weapons, lay mines when chased and throw sticky bombs at mechs that come close.
 
 **Decided: both systems.**
 - **Mech upgrades** (from pickups) stay on that mech until it is destroyed, then they are lost.
 - **Pilot XP & perks**: kills, captures, and objectives earn XP during a match. Each pilot level unlocks a perk choice (e.g. faster hangar entry, +10% mech armor, faster jetpack refuel, better sidearm). Assumption: XP and perks belong to the *pilot* and last for the whole match, even when the mech is destroyed. They reset at the start of the next match.
+
+**Built (Phase 7):**
+- XP: 0.04 per point of damage to pilots and piloted mechs, +50 for destroying a piloted mech, +25 for killing a pilot, +10 per pickup. Levels at 150 / 350 / 600 / 900 / 1300 / 1800 / 2400 XP (max level 8). Roughly level 3–4 after 5 minutes, 5–6 after 10.
+- Each level up offers 3 random perks you don't have yet; press **1 / 2 / 3** to pick (offers wait if you're busy). Bots pick straight away.
+- Perks: Quick entry (board 2× faster), Reinforced plating (mech takes 12% less damage), Jet tuning (refuel 60% faster), Marksman (+35% sidearm/rifle damage), Tough (+30 pilot health), Quick respawn (2.5 s), Gunner (+10% mech weapon damage), Sprinter (+12% on foot), Scavenger (+50% crate shots, +1 sticky bomb), Mechanic (hangar repairs 2× faster), Quick return (destroyed mechs back 5 s sooner).
+- Gear is lost when the pilot dies; crate weapons and cores are lost when the mech is destroyed; XP and perks last the whole match.
 
 ## 5. Game Modes
 

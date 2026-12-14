@@ -30,6 +30,14 @@ export const DEPTH_SHADOWS = -40;
  */
 export function bulletHeight(b: Bullet): number {
   const t = Math.min(1, b.traveled / b.aimDistance);
+  if (b.kind === 'mine') return 1;
+  if (b.kind === 'sticky') {
+    if (b.stuckTo !== null) return 20;
+    if (b.life <= 0) return 2;
+    return b.startHeight * (1 - t) + 2 + 4 * 22 * t * (1 - t);
+  }
+  // Homing missiles fly level, sinking only a little.
+  if (b.homing) return Math.max(AIM_HEIGHT, b.startHeight * (1 - t * 0.5));
   if (b.kind === 'grenade') return b.startHeight * (1 - t) + 4 * 40 * t * (1 - t);
   if (b.kind === 'rocket') return b.startHeight * (1 - t) + 3 * t;
   return b.startHeight + (AIM_HEIGHT - b.startHeight) * t;

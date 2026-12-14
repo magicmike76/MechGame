@@ -6,7 +6,7 @@ import { Terrain } from '../map/types.ts';
  */
 export type MechClassId = 'scout' | 'striker' | 'warden' | 'breaker' | 'titan';
 
-export type ProjectileKind = 'bullet' | 'shell' | 'rocket' | 'flame' | 'grenade';
+export type ProjectileKind = 'bullet' | 'shell' | 'rocket' | 'flame' | 'grenade' | 'rail' | 'plasma' | 'emp' | 'mine' | 'sticky';
 
 export interface WeaponDef {
   name: string;
@@ -34,6 +34,10 @@ export interface WeaponDef {
    * `reload` seconds once it hasn't fired for `delay` seconds. Hard-hitting but runs dry quickly.
    */
   ammo?: { max: number; reload: number; delay: number };
+  /** Steers toward enemy mechs (homing missiles). */
+  homing?: boolean;
+  /** Knocks out the weapons and thrusters of mechs caught in the blast for this many seconds. */
+  empSeconds?: number;
 }
 
 export interface JetpackDef {
@@ -143,7 +147,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
     height: 70,
     radius: 16,
     maxHp: 620,
-    speed: 105,
+    speed: 116, // +10% (was 105)
     acceleration: 4,
     crush: 60,
     flattensBushes: true,

@@ -34,11 +34,15 @@ Then open http://localhost:5173 in your browser.
 | 1 / 2 / 3 | Bots easy / normal / hard (Practice only) |
 | N | New map, random environment (Practice only) |
 | M | New map, next environment, jungle → desert → swamp (Practice only) |
+| G | Throw a sticky bomb (on foot, if you have one) |
+| 1 / 2 / 3 | Choose a perk when you level up |
 | H | Show/hide help |
 
 The game opens on the **lobby**: pick Deathmatch or Practice, the environment (or random), the time limit, the teams (free-for-all, 2v2, 1v3, 3v1, 2v1v1) and how good the bots are, then press **Start** (arrow keys + Enter, or the mouse). After a 3-2-1 countdown the clock starts: destroy a mech with a pilot inside for **100 points**, take down a pilot for **25**. Highest team score when time runs out wins; a tie goes to sudden death. On the results screen, Enter plays again on a new map and L goes back to the lobby.
 
 Walk up to one of the five mechs parked in your hangar and press **E** to climb in. The computer opponents take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and it repairs your mech. Health pods around the map heal you: green = half, gold = full.
+
+**Pickups:** olive crates give your mech a special right-click weapon (railgun, plasma cannon, homing missiles, mine layer, EMP), floating crystals upgrade it (armour, speed, damage, fuel, up to 3 levels each, lost if the mech is destroyed), and small items help you on foot (burst rifle, med kits, sticky bombs). Damage, kills and pickups earn **XP**; each level lets you pick one of three perks with 1 / 2 / 3.
 
 Each map is generated from a **seed** and an **environment** (jungle, desert or swamp), shown in the top-left corner and in the address bar (`?seed=12345&env=desert&bots=easy&play=1`). Open the same address to replay the same map with your last lobby settings, skipping the lobby (`&mode=practice` and `&teams=2v2` also work). Open the plain address to get the lobby.
 

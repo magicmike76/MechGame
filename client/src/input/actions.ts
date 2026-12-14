@@ -38,7 +38,7 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,ESC,P,Q,L,ENTER') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,ESC,P,Q,L,ENTER,G') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
     // Double-tap R (or Home) within half a second: jump back to your hangar. Timed from the
     // key events themselves, so a slow frame between the taps doesn't matter.
@@ -89,6 +89,8 @@ export class KeyboardMouseInput {
         jet: k.SPACE.isDown,
         interact: Phaser.Input.Keyboard.JustDown(k.E),
         home,
+        throw: Phaser.Input.Keyboard.JustDown(k.G),
+        perk: 0,
       },
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),
