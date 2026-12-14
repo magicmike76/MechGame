@@ -16,17 +16,15 @@ npm run dev
 
 Then open http://localhost:5173 in your browser.
 
+`npm run dev` starts two things: the game page and the multiplayer server (port 2567). Leave that terminal open while you play; Ctrl+C stops both.
+
 ### Playing online with friends
 
-Online play needs the game server running too. In a second terminal:
+In the lobby press **O** (or click **Play online**), type a nickname and **Create a room**. You get a 4-letter room code: friends open the game, choose Play online, type the code and press **Join** (or click the code to copy an invite link and send them that). Everyone picks a hangar slot; the host sets up the match and presses **Start match**; bots fill the empty slots. Tick "Save my stats" to get onto the **Top 10** (shown on the Play online screen). If your connection drops (or you reload the page) during a match, you get back in automatically; a bot plays for you meanwhile.
 
-```bash
-npm run server
-```
+To test it alone, open the game in two browser windows (or a normal and a private window) and join your own room from the second.
 
-Then in the game press **O** (or click **Play online**) in the lobby, type a nickname and **Create a room**. You get a 4-letter room code: friends open the game, choose Play online, type the code and press **Join** (or click the code to copy an invite link and send them that). Everyone picks a hangar slot; the host sets up the match and presses **Start match**; bots fill the empty slots. Tick "Save my stats" to get onto the **Top 10** (shown on the Play online screen). If your connection drops (or you reload the page) during a match, you get back in automatically; a bot plays for you meanwhile.
-
-For friends on other computers, the server has to be reachable from theirs: on the same home network, they can open `http://<your computer's address>:5173`. Putting it on the internet is the next step (phase 12). A built game (`npm run build`) is also served by the game server itself at http://localhost:2567, so one process can serve everything.
+Friends on the same home network can open `http://<your computer's address>:5173` (it's printed as "Network" when the game starts; your firewall may ask to allow it). Players elsewhere on the internet need the game hosted on a server: that's phase 12. A built game (`npm run build`) is also served by the game server itself (`npm run server`, http://localhost:2567), so on a host one process serves everything.
 
 ### Controls (current build)
 
@@ -81,5 +79,6 @@ docs/     Design document and roadmap.
 npm test            # run the automated tests for the game rules
 npm run typecheck   # check the TypeScript code for errors
 npm run build       # build a production version into client/dist
-npm run server      # the multiplayer server on port 2567 (PORT=… to change; saved stats go to server/data)
+npm run dev:client  # only the game page (single player works; online needs the server)
+npm run server      # only the multiplayer server on port 2567 (PORT=… to change; saved stats go to server/data)
 ```

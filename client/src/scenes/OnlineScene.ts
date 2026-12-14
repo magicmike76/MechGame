@@ -158,7 +158,7 @@ export class OnlineScene extends Phaser.Scene {
       this.setStatus('');
       this.afterConnect();
     } catch {
-      this.setStatus(`Can't reach the game server (${serverAddress().http}). Is it running? Start it with: npm run server`, '#ff9a7a');
+      this.setStatus(`Can't reach the game server (${serverAddress().http}). Is it running? Start the game with: npm run dev (or start the server with: npm run server)`, '#ff9a7a');
     }
   }
 

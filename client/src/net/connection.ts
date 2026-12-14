@@ -1,16 +1,15 @@
 import type { ClientMessage, RoomInfo, ServerMessage } from '@mech/shared';
 
 /**
- * Where the multiplayer server is. `?server=host:port` in the address overrides it. When the game
- * is served by the dev or preview server (Vite), it's the same machine on port 2567; otherwise the
- * game server itself served this page, so it's the same address.
+ * Where the multiplayer server is: the same address this page came from (the game server serves
+ * the built game itself, and the dev/preview server passes /ws and /api on to it).
+ * `?server=host:port` in the address overrides it.
  */
 export function serverAddress(): { ws: string; http: string } {
   const override = new URLSearchParams(location.search).get('server') ?? (import.meta.env.VITE_SERVER as string | undefined);
   const secure = location.protocol === 'https:';
   let host: string;
   if (override) host = override.replace(/^\w+:\/\//, '').replace(/\/.*$/, '');
-  else if (location.port === '5173' || location.port === '4173') host = `${location.hostname}:2567`;
   else host = location.host;
   return { ws: `${secure ? 'wss' : 'ws'}://${host}/ws`, http: `${secure ? 'https' : 'http'}://${host}` };
 }
