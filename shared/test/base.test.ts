@@ -233,22 +233,14 @@ describe('base defense', () => {
     expect(mech.empTimer).toBeCloseTo(EMP_PLATE.seconds[0], 1);
   });
 
-  it('walls stop enemies but let their own side through', () => {
-    const { world, a, b } = baseWorld();
-    // A spot across the front of the pad: the wall runs across the way in.
+  it('walls are not in the build menu for now', () => {
+    const { world, a } = baseWorld();
+    expect(BUILD_MENU).not.toContain('wall');
     const spot = world.baseOf(0)!.spots[2];
     a.credits = 1000;
     press(world, a, 8, spot);
-    const wall = world.structureById(spot.structureId)!;
-    const out = spot.facing;
-    const walkIn = (p: Pilot) => {
-      Object.assign(p, { x: wall.x + Math.cos(out) * 40, y: wall.y + Math.sin(out) * 40, spawnShield: 0, hp: p.maxHp });
-      run(world, new Map([[p.id, { ...NO_INPUT, moveX: -Math.cos(out), moveY: -Math.sin(out) }]]), 0.6);
-      // How far out past the wall it ended up (negative: it got through).
-      return (p.x - wall.x) * Math.cos(out) + (p.y - wall.y) * Math.sin(out);
-    };
-    expect(walkIn(a)).toBeLessThan(-10);
-    expect(walkIn(b)).toBeGreaterThan(10);
+    expect(world.structureById(spot.structureId)).toBeUndefined();
+    expect(a.credits).toBeGreaterThanOrEqual(1000); // nothing spent (credits trickle in over time)
   });
 
   it('the core shield soaks damage and recharges; armour cuts damage', () => {

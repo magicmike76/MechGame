@@ -2402,7 +2402,7 @@ export class GameScene extends Phaser.Scene {
         ? [
             'Base Defense: destroy the enemy hangar to win. Earn credits',
             'over time and for kills; spend them at the pads around',
-            'your hangar (turrets, traps, walls) and at its terminal.',
+            'your hangar (turrets and traps) and at its terminal.',
             `From ${SIEGE.after / 60} minutes on, hangars take more and more damage.`,
           ]
         : this.settings.mode === 'ctf'

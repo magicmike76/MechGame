@@ -27,7 +27,7 @@ export interface PlayerInput {
   perk: number;
   /**
    * Base Defense, at a build spot or the core terminal (0 = none). At an empty spot: build
-   * item 1..8 of the build menu. At a built spot: 1 upgrade, 2 sell. At the terminal: 1 armour,
+   * item 1..7 of the build menu. At a built spot: 1 upgrade, 2 sell. At the terminal: 1 armour,
    * 2 shield. True only on the tick the key was pressed.
    */
   build: number;

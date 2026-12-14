@@ -28,7 +28,7 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
  *           chaseCarrier → hunt down whoever has our flag
  *           attackFlag / escort → go for the enemy flag, or guard the teammate carrying it
  *           defendFlag → stay near our flag and fight off attackers
- * Base Defense (in a mech): attackBase → push on the enemy core, shooting turrets and walls on the way
+ * Base Defense (in a mech): attackBase → push on the enemy core, shooting turrets on the way
  *           defendBase → stay near our core, fight attackers and raiding wildlife
  *           (on foot) build → spend credits at our build spots and core terminal
  * Bots are given a role (attack or defend) by the game.
@@ -468,8 +468,8 @@ export class BotBrain {
     const core = base ? world.structureById(base.coreId) : undefined;
     if (!base || !core?.alive || me.credits < 100) return null;
     if (Math.hypot(core.x - me.x, core.y - me.y) > 700) return null;
-    // By spot (see BUILD_SPOTS): turrets on the front corners and sides, traps and walls across the front, then the back.
-    const plan: BuildKind[] = ['mgTurret', 'rocketTurret', 'tesla', 'wall', 'mgTurret', 'flakTurret', 'rocketTurret', 'mgTurret', 'mines', 'empPlate'];
+    // By spot (see BUILD_SPOTS): turrets on the front corners and sides, traps across the front, then the back.
+    const plan: BuildKind[] = ['mgTurret', 'rocketTurret', 'tesla', 'tarPit', 'mgTurret', 'flakTurret', 'rocketTurret', 'mgTurret', 'mines', 'empPlate'];
     // Nearest empty spot first (start from the side facing the enemy).
     const empty = base.spots.filter((s) => s.structureId === null);
     if (empty.length > 0) {

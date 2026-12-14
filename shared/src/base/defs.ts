@@ -1,7 +1,7 @@
 /**
  * Base Defense: each team has a base core in front of its hangar. Destroy the enemy core to win.
  * Pilots earn credits (over time, and for kills and damage) and spend them at build spots
- * around their core: turrets, traps and walls, each upgradable to level 3. The terminal next to
+ * around their core: turrets and traps, each upgradable to level 3. The terminal next to
  * the core sells core upgrades (armour and a recharging shield).
  */
 
@@ -9,8 +9,11 @@ export type BuildKind = 'mgTurret' | 'rocketTurret' | 'flakTurret' | 'tesla' | '
 export type StructureKind = 'core' | BuildKind;
 export type CoreUpgrade = 'armor' | 'shield';
 
-/** What a build spot offers, in menu order (keys 1..8). */
-export const BUILD_MENU: readonly BuildKind[] = ['mgTurret', 'rocketTurret', 'flakTurret', 'tesla', 'mines', 'tarPit', 'empPlate', 'wall'];
+/**
+ * What a build spot offers, in menu order (keys 1..7). Walls are left out for now (on fixed build
+ * pads they didn't block much); their rules and art are kept for when they come back in another form.
+ */
+export const BUILD_MENU: readonly BuildKind[] = ['mgTurret', 'rocketTurret', 'flakTurret', 'tesla', 'mines', 'tarPit', 'empPlate'];
 /** The core terminal's menu (keys 1..2). */
 export const CORE_MENU: readonly CoreUpgrade[] = ['armor', 'shield'];
 
