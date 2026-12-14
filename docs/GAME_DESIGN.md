@@ -116,6 +116,9 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - The carrier is slowed (and **cannot use a jetpack**). If the carrier dies, the flag drops. A teammate touching a dropped flag returns it home. An untouched dropped flag auto-returns after 30 s.
 - **Only mechs can carry a flag.** Pilots on foot cannot pick it up.
 - Win by first to N captures (default 3) or most captures when the timer ends (default 15 min).
+- **Built (single player):** pick Capture the Flag in the lobby, then the teams (1v1, 2v2, 1v3, 3v1), captures to win (1/3/5) and the time limit. Each team's flag stand sits about 11 tiles out from the first hangar of that team, toward the middle of the map. Pick-up and return are by touch (mechs flying high on a jetpack can't grab a flag). A carrier moves at 80% speed. A tie when time runs out goes to sudden death (next capture wins). XP: +20 for taking a flag, +30 for returning one, +150 for a capture.
+- The HUD shows the team score, "first to N" and where both flags are; arrows at the screen edge point to flags that are away from home (and to your own stand while you carry). The scoreboard and results show captures (Caps) and returns (Ret).
+- Bots get a role: on your team the first bot defends and you are expected to attack; on the other team the first bot attacks. Attackers push to the enemy flag (fighting only what blocks them), escort a teammate who carries, and carry the flag home; defenders guard the stand and fight anything that comes near; everyone chases whoever carries their flag and returns a dropped one.
 
 ### 5.3 Base Defense (no timer)
 - 2 teams, each with a **Base Core** structure. Destroy the enemy core to win.

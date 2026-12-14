@@ -218,6 +218,11 @@ export type GameEvent =
   | { type: 'specialEmpty'; mechId: number }
   | { type: 'levelUp'; pilotId: number; level: number }
   | { type: 'perkChosen'; pilotId: number; perk: PerkId }
+  /** Flag events: team = whose flag it is; pilotId = who did it (null for an automatic return). */
+  | { type: 'flagTaken'; team: number; pilotId: number; x: number; y: number }
+  | { type: 'flagDropped'; team: number; pilotId: number | null; x: number; y: number }
+  | { type: 'flagReturned'; team: number; pilotId: number | null; x: number; y: number }
+  | { type: 'flagCaptured'; team: number; pilotId: number; x: number; y: number }
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {
@@ -225,4 +230,28 @@ export interface PilotStats {
   deaths: number;
   mechsDestroyed: number;
   damageDealt: number;
+  /** Capture the Flag: enemy flags brought home, own flags returned. */
+  captures: number;
+  flagReturns: number;
+}
+
+/**
+ * Capture the Flag: each team's flag stands at its base. Only mechs can carry a flag.
+ * home → carried (an enemy mech touched it) → dropped (carrier destroyed or pilot climbed out)
+ * → home again (a teammate touched it, or 30 s passed) or captured (the carrier reached its own
+ * flag while that was at home).
+ */
+export interface Flag {
+  team: number;
+  /** Where the flag stands at its base. */
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  state: 'home' | 'carried' | 'dropped';
+  /** The mech carrying it, and its pilot. */
+  carrierId: number | null;
+  carrierPilotId: number | null;
+  /** Seconds until a dropped flag returns home by itself. */
+  returnTimer: number;
 }

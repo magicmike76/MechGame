@@ -6,9 +6,13 @@ import type { World } from '../sim/world.ts';
  * Deathmatch: destroy a mech with a pilot inside for 100 points, kill a pilot for 25. A team's
  * score is the sum of its members'. When the clock runs out, the highest score wins; a tie goes to
  * sudden death (the next point scored wins). The player can also end the match at any time.
+ * Capture the Flag: two teams; a team's score is its captures. First to the capture limit wins,
+ * or the most captures when the clock runs out (a tie goes to sudden death: next capture wins).
  * Practice: no clock and no winner, just play.
  */
-export type MatchMode = 'deathmatch' | 'practice';
+export type MatchMode = 'deathmatch' | 'ctf' | 'practice';
+export const MATCH_MODES: readonly MatchMode[] = ['deathmatch', 'ctf', 'practice'];
+export const CAPTURE_LIMITS = [1, 3, 5] as const;
 export type MatchPhase = 'countdown' | 'playing' | 'suddenDeath' | 'over';
 
 export const SCORE = { mechDestroyed: 100, pilotKilled: 25 } as const;
@@ -17,8 +21,10 @@ export const COUNTDOWN_SECONDS = 3;
 
 export interface MatchOptions {
   mode: MatchMode;
-  /** Length of a deathmatch in minutes. */
+  /** Length of a timed match in minutes. */
   minutes: number;
+  /** Capture the Flag: captures needed to win (default 3). */
+  captureLimit?: number;
   /** Seconds of "3, 2, 1" before play starts (0 to skip). */
   countdown?: number;
 }
@@ -40,7 +46,8 @@ export class Match {
   countdownLeft: number;
   timeLeft: number;
   /** Why it ended: the clock, sudden death, or the player stopped it. */
-  endReason: 'time' | 'suddenDeath' | 'ended' | null = null;
+  endReason: 'time' | 'suddenDeath' | 'captures' | 'ended' | null = null;
+  readonly captureLimit: number;
   private readonly world: World;
   private readonly events: MatchEvent[] = [];
   private lastScores = new Map<number, number>();
@@ -48,6 +55,7 @@ export class Match {
   constructor(world: World, options: MatchOptions) {
     this.world = world;
     this.mode = options.mode;
+    this.captureLimit = options.captureLimit ?? 3;
     this.duration = options.minutes * 60;
     this.timeLeft = this.duration;
     this.countdownLeft = options.countdown ?? COUNTDOWN_SECONDS;
@@ -60,7 +68,7 @@ export class Match {
   }
 
   get timed(): boolean {
-    return this.mode === 'deathmatch';
+    return this.mode !== 'practice';
   }
 
   update(dt: number): void {
@@ -72,6 +80,10 @@ export class Match {
     if (!this.running) return;
     this.noteScores();
     if (!this.timed) return;
+    if (this.mode === 'ctf' && this.standings().some((t) => t.score >= this.captureLimit)) {
+      this.finish('captures');
+      return;
+    }
     if (this.phase === 'playing') {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft > 0) return;
@@ -89,6 +101,7 @@ export class Match {
 
   scoreOf(pilotId: number): number {
     const s = this.world.statsFor(pilotId);
+    if (this.mode === 'ctf') return s.captures;
     return s.mechsDestroyed * SCORE.mechDestroyed + s.kills * SCORE.pilotKilled;
   }
 
@@ -144,7 +157,7 @@ export class Match {
     }
   }
 
-  private finish(reason: 'time' | 'suddenDeath' | 'ended'): void {
+  private finish(reason: 'time' | 'suddenDeath' | 'captures' | 'ended'): void {
     this.endReason = reason;
     this.setPhase('over');
   }
@@ -155,12 +168,35 @@ export class Match {
   }
 }
 
-/** Team layouts for the 4 slots (slot 0 is the human). Each entry is the team of each slot. */
+/**
+ * Team layouts (slot 0 is the human). Each entry is the team of each slot; there are as many
+ * pilots as entries. Hangars: slot 0 top-left, 1 bottom-right, 2 top-right, 3 bottom-left.
+ * Capture the Flag needs exactly two teams, with team 0's base at slot 0 and team 1's at slot 1
+ * (opposite corners), so teammates are placed on the same side of the map.
+ */
 export const TEAM_SETUPS = {
-  ffa: { name: 'Free-for-all', teams: [0, 1, 2, 3] },
-  '2v2': { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 0, 1, 1] },
-  '1v3': { name: '1 v 3  (you alone vs 3 bots)', teams: [0, 1, 1, 1] },
-  '3v1': { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 0, 0, 1] },
-  '2v1v1': { name: '2 v 1 v 1  (you + a bot vs 2 lone bots)', teams: [0, 0, 1, 2] },
+  ffa: { name: 'Free-for-all', teams: [0, 1, 2, 3], ctf: false },
+  '2v2': { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 0, 1, 1], ctf: false },
+  '1v3': { name: '1 v 3  (you alone vs 3 bots)', teams: [0, 1, 1, 1], ctf: false },
+  '3v1': { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 0, 0, 1], ctf: false },
+  '2v1v1': { name: '2 v 1 v 1  (you + a bot vs 2 lone bots)', teams: [0, 0, 1, 2], ctf: false },
+  ctf1v1: { name: '1 v 1  (you vs a bot)', teams: [0, 1], ctf: true },
+  ctf2v2: { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 1, 1, 0], ctf: true },
+  ctf1v3: { name: '1 v 3  (you alone vs 3 bots)', teams: [0, 1, 1, 1], ctf: true },
+  ctf3v1: { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 1, 0, 0], ctf: true },
 } as const;
 export type TeamSetupId = keyof typeof TEAM_SETUPS;
+
+/** The team setups offered for a mode (Capture the Flag has its own two-team layouts). */
+export function teamSetupsFor(mode: MatchMode): TeamSetupId[] {
+  return (Object.keys(TEAM_SETUPS) as TeamSetupId[]).filter((id) => TEAM_SETUPS[id].ctf === (mode === 'ctf'));
+}
+
+/** Capture the Flag bases: each team's flag stands at its first slot's hangar. */
+export function flagBases(teams: readonly number[]): { team: number; slot: number }[] {
+  const out: { team: number; slot: number }[] = [];
+  teams.forEach((team, slot) => {
+    if (!out.some((b) => b.team === team)) out.push({ team, slot });
+  });
+  return out;
+}

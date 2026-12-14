@@ -120,6 +120,9 @@ export const XP = {
   mechDestroyed: 50,
   pilotKilled: 25,
   pickup: 10,
+  flagCaptured: 150,
+  flagReturned: 30,
+  flagTaken: 20,
 } as const;
 
 /** Total XP needed for each level (level 1 at 0 XP). */

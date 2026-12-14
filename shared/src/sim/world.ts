@@ -1,4 +1,4 @@
-import { HANGAR_REPAIR, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
+import { FLAG, HANGAR_REPAIR, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
 import { HANGAR_PAD } from '../map/biomes.ts';
 import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
@@ -37,7 +37,7 @@ import {
   levelForXp,
 } from '../pickups/defs.ts';
 import { Rng } from '../rng.ts';
-import type { Bullet, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
+import type { Bullet, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
 type Damageable = Pilot | Mech | TrainingTarget;
@@ -69,6 +69,8 @@ export class World {
   readonly targets: TrainingTarget[] = [];
   readonly pods: HealthPod[] = [];
   readonly pickups: Pickup[] = [];
+  /** Capture the Flag only: one flag per team. */
+  readonly flags: Flag[] = [];
   /** Kills, deaths etc. per pilot id. */
   readonly stats = new Map<number, PilotStats>();
   time = 0;
@@ -124,7 +126,7 @@ export class World {
       perkOffers: [],
     };
     this.pilots.push(pilot);
-    this.stats.set(pilot.id, { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0 });
+    this.stats.set(pilot.id, { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0 });
     return pilot;
   }
 
@@ -270,6 +272,33 @@ export class World {
     return this.rng.pick<PickupItem>(kind === 'weapon' ? SPECIAL_WEAPON_IDS : kind === 'upgrade' ? UPGRADE_IDS : GEAR_IDS);
   }
 
+  /**
+   * Capture the Flag: a flag stand for each team, in front of that team's base hangar
+   * (toward the middle of the map).
+   */
+  addFlags(bases: readonly { team: number; slot: number }[]): void {
+    const cx = mapPixelWidth(this.map) / 2;
+    const cy = mapPixelHeight(this.map) / 2;
+    const ts = this.map.tileSize;
+    for (const { team, slot } of bases) {
+      const s = this.spawnPoint(slot);
+      const a = Math.atan2(cy - s.y, cx - s.x);
+      let x = s.x + Math.cos(a) * FLAG.standTiles * ts;
+      let y = s.y + Math.sin(a) * FLAG.standTiles * ts;
+      if (circleHitsSolid(this.map, x, y, 10) || terrainAtPoint(this.map, x, y) === Terrain.DeepWater) ({ x, y } = this.freeSpotAround(x, y, 12, 10, a + Math.PI));
+      this.flags.push({ team, homeX: x, homeY: y, x, y, state: 'home', carrierId: null, carrierPilotId: null, returnTimer: 0 });
+    }
+  }
+
+  flagOf(team: number): Flag | undefined {
+    return this.flags.find((f) => f.team === team);
+  }
+
+  /** The flag a mech is carrying, if any. */
+  flagCarriedBy(mechId: number | null): Flag | undefined {
+    return mechId === null ? undefined : this.flags.find((f) => f.carrierId === mechId);
+  }
+
   spawnPoint(slot: number): { x: number; y: number } {
     const s = this.map.spawns[slot % this.map.spawns.length];
     return { x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize) };
@@ -307,7 +336,7 @@ export class World {
   statsFor(pilotId: number): PilotStats {
     let s = this.stats.get(pilotId);
     if (!s) {
-      s = { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0 };
+      s = { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0 };
       this.stats.set(pilotId, s);
     }
     return s;
@@ -358,6 +387,7 @@ export class World {
     this.updateTargets(dt);
     this.updatePods(dt);
     this.updatePickups(dt);
+    this.updateFlags(dt);
     this.updateCooldowns(dt);
   }
 
@@ -552,6 +582,82 @@ export class World {
     this.events.push({ type: 'perkChosen', pilotId: pilot.id, perk });
   }
 
+  // ───────────────────────────── capture the flag ─────────────────────────────
+
+  private updateFlags(dt: number): void {
+    for (const flag of this.flags) {
+      if (flag.state === 'carried') {
+        const carrier = this.mechById(flag.carrierId);
+        if (!carrier || !carrier.alive || carrier.pilotId === null) {
+          // Carrier destroyed, or its pilot climbed out: the flag falls where it was.
+          this.dropFlag(flag);
+          continue;
+        }
+        flag.x = carrier.x;
+        flag.y = carrier.y;
+        // Capture: reach your own flag while it's at home.
+        const team = this.mechTeam(carrier);
+        const own = this.flagOf(team);
+        if (own && own.state === 'home' && Math.hypot(carrier.x - own.homeX, carrier.y - own.homeY) < carrier.def.radius + FLAG.touch) {
+          const pilotId = carrier.pilotId;
+          this.statsFor(pilotId).captures++;
+          this.gainXp(pilotId, XP.flagCaptured);
+          this.events.push({ type: 'flagCaptured', team: flag.team, pilotId, x: own.homeX, y: own.homeY });
+          this.sendFlagHome(flag);
+        }
+        continue;
+      }
+      if (flag.state === 'dropped') {
+        flag.returnTimer -= dt;
+        if (flag.returnTimer <= 0) {
+          this.events.push({ type: 'flagReturned', team: flag.team, pilotId: null, x: flag.x, y: flag.y });
+          this.sendFlagHome(flag);
+          continue;
+        }
+        // A teammate (on foot or in a mech) touching it sends it home.
+        const returner = this.pilots.find((p) => {
+          if (!p.alive || p.team !== flag.team) return false;
+          const m = this.mechById(p.mechId);
+          if (m) return m.altitude < FLAG.maxAltitude && Math.hypot(m.x - flag.x, m.y - flag.y) < m.def.radius + FLAG.touch;
+          return p.altitude < FLAG.maxAltitude && Math.hypot(p.x - flag.x, p.y - flag.y) < p.radius + FLAG.touch;
+        });
+        if (returner) {
+          this.statsFor(returner.id).flagReturns++;
+          this.gainXp(returner.id, XP.flagReturned);
+          this.events.push({ type: 'flagReturned', team: flag.team, pilotId: returner.id, x: flag.x, y: flag.y });
+          this.sendFlagHome(flag);
+          continue;
+        }
+      }
+      // At home or dropped: an enemy mech touching it picks it up (pilots on foot can't carry flags).
+      for (const m of this.mechs) {
+        if (!m.alive || m.pilotId === null || m.altitude >= FLAG.maxAltitude) continue;
+        const team = this.mechTeam(m);
+        if (team === NO_TEAM || team === flag.team || this.flagCarriedBy(m.id)) continue;
+        if (Math.hypot(m.x - flag.x, m.y - flag.y) >= m.def.radius + FLAG.touch) continue;
+        flag.state = 'carried';
+        flag.carrierId = m.id;
+        flag.carrierPilotId = m.pilotId;
+        this.gainXp(m.pilotId, XP.flagTaken);
+        this.events.push({ type: 'flagTaken', team: flag.team, pilotId: m.pilotId, x: flag.x, y: flag.y });
+        break;
+      }
+    }
+  }
+
+  private dropFlag(flag: Flag): void {
+    const pilotId = flag.carrierPilotId;
+    flag.state = 'dropped';
+    flag.carrierId = null;
+    flag.carrierPilotId = null;
+    flag.returnTimer = FLAG.returnSeconds;
+    this.events.push({ type: 'flagDropped', team: flag.team, pilotId, x: flag.x, y: flag.y });
+  }
+
+  private sendFlagHome(flag: Flag): void {
+    Object.assign(flag, { state: 'home', x: flag.homeX, y: flag.homeY, carrierId: null, carrierPilotId: null, returnTimer: 0 });
+  }
+
   /** Can this mech (or pilot on foot) use the pickup right now? */
   canTake(pickup: Pickup, mech: Mech | null, pilot: Pilot): boolean {
     if (pickup.kind === 'weapon') {
@@ -724,6 +830,7 @@ export class World {
     mech.lastHitAgo += dt;
     mech.empTimer = Math.max(0, mech.empTimer - dt);
     const stunned = mech.empTimer > 0;
+    const carrying = this.flags.length > 0 && this.flags.some((f) => f.carrierId === mech.id);
     const driver = this.pilotById(mech.pilotId);
     this.reloadAmmo(mech, dt);
     // Repairs on its own hangar pad, once it's out of the fight for a moment.
@@ -745,7 +852,7 @@ export class World {
     let burning = false;
     const fuelBoost = 1 + mech.upgrades.fuel * UPGRADES.fuel.perLevel;
     if (jet) {
-      if (input?.jet && mech.fuel > 0 && !stunned) {
+      if (input?.jet && mech.fuel > 0 && !stunned && !carrying) {
         mech.altitude = Math.min(jet.maxAltitude, mech.altitude + jet.riseSpeed * dt);
         burning = true;
       } else {
@@ -770,7 +877,7 @@ export class World {
     const ground = terrainAtPoint(this.map, mech.x, mech.y);
     let terrainFactor = TERRAIN_SPEED_MECH[ground] ?? 1;
     if (def.mudImmune && ground === Terrain.Mud) terrainFactor = 1;
-    let speed = def.speed * (1 + mech.upgrades.speed * UPGRADES.speed.perLevel) * (flying ? 1.15 : terrainFactor) * (stunned ? 0.6 : 1);
+    let speed = def.speed * (1 + mech.upgrades.speed * UPGRADES.speed.perLevel) * (flying ? 1.15 : terrainFactor) * (stunned ? 0.6 : 1) * (carrying ? FLAG.carrierSpeed : 1);
     let accel = def.acceleration;
     if (mech.boosting && thr) {
       speed *= thr.speedMultiplier;

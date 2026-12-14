@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BOT_DIFFICULTIES, ENVIRONMENTS, MATCH_MINUTES, MECH_ORDER, TEAM_SETUPS, type TeamSetupId } from '@mech/shared';
+import { BOT_DIFFICULTIES, CAPTURE_LIMITS, ENVIRONMENTS, MATCH_MINUTES, MATCH_MODES, MECH_ORDER, TEAM_SETUPS, teamSetupsFor } from '@mech/shared';
 import { ART_RES } from '../render/mechArt.ts';
 import {
   DIFFICULTY_NAMES,
@@ -8,6 +8,7 @@ import {
   MODE_NAMES,
   TEAM_COLORS,
   TEAM_NAMES,
+  fitTeamsToMode,
   loadSettings,
   pilotName,
   resolveEnvironment,
@@ -53,9 +54,15 @@ export class LobbyScene extends Phaser.Scene {
     const s = this.settings;
     const cycle = <T>(list: readonly T[], current: T, dir: number): T => list[(list.indexOf(current) + dir + list.length) % list.length];
     const envs = ['random', ...ENVIRONMENTS] as const;
-    const teamIds = Object.keys(TEAM_SETUPS) as TeamSetupId[];
     this.rows = [
-      { label: 'Mode', value: () => MODE_NAMES[s.mode], change: (d) => (s.mode = cycle(['deathmatch', 'practice'] as const, s.mode, d)) },
+      {
+        label: 'Mode',
+        value: () => MODE_NAMES[s.mode],
+        change: (d) => {
+          s.mode = cycle(MATCH_MODES, s.mode, d);
+          fitTeamsToMode(s);
+        },
+      },
       { label: 'Environment', value: () => (s.environment === 'random' ? 'Random' : ENV_NAMES[s.environment]), change: (d) => (s.environment = cycle(envs, s.environment, d)) },
       {
         label: 'Time limit',
@@ -63,7 +70,13 @@ export class LobbyScene extends Phaser.Scene {
         change: (d) => (s.minutes = cycle(MATCH_MINUTES, s.minutes as (typeof MATCH_MINUTES)[number], d)),
         disabled: () => s.mode === 'practice',
       },
-      { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamIds, s.teams, d)) },
+      {
+        label: 'Captures to win',
+        value: () => (s.mode === 'ctf' ? String(s.captures) : '—'),
+        change: (d) => (s.captures = cycle(CAPTURE_LIMITS, s.captures as (typeof CAPTURE_LIMITS)[number], d)),
+        disabled: () => s.mode !== 'ctf',
+      },
+      { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamSetupsFor(s.mode), s.teams, d)) },
       { label: 'Bots', value: () => DIFFICULTY_NAMES[s.difficulty], change: (d) => (s.difficulty = cycle(BOT_DIFFICULTIES, s.difficulty, d)) },
     ];
 
@@ -141,6 +154,7 @@ export class LobbyScene extends Phaser.Scene {
     const lines = teams.map((team, slot) => `${pilotName(slot, teams)}   —   ${TEAM_NAMES[team]} team`);
     this.slotsText.setText(lines.join('\n'));
     this.slotsLegend(teams);
+    this.placeStart();
   }
 
   private legend: Phaser.GameObjects.Rectangle[] = [];
@@ -167,16 +181,22 @@ export class LobbyScene extends Phaser.Scene {
     const y0 = top + 110;
     this.rows.forEach((_, i) => {
       const t = this.rowTexts[i];
-      const y = y0 + i * 44;
+      const y = y0 + i * 40;
       t.label.setPosition(cx - 140, y);
       t.left.setPosition(cx - 100, y);
       t.value.setPosition(cx + 110, y);
       t.right.setPosition(cx + 320, y);
     });
-    this.slotsText.setPosition(cx, y0 + this.rows.length * 44 + 10);
-    this.startButton.setPosition(cx, y0 + this.rows.length * 44 + 150);
-    (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, y0 + this.rows.length * 44 + 200);
+    this.slotsText.setPosition(cx, y0 + this.rows.length * 40 + 6);
     this.refresh();
+  }
+
+  /** The start button and key hint go just under the pilot list, whose height depends on the teams. */
+  private placeStart(): void {
+    const cx = this.scale.width / 2;
+    const below = this.slotsText.y + this.slotsText.displayHeight * (1 - this.slotsText.originY);
+    this.startButton.setPosition(cx, below + 22 + this.startButton.displayHeight * this.startButton.originY);
+    (this.children.getByName('hint') as Phaser.GameObjects.Text).setPosition(cx, this.startButton.y + this.startButton.displayHeight * (1 - this.startButton.originY) + 16);
   }
 
   private start(): void {

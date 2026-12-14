@@ -1,4 +1,4 @@
-import { BOT_DIFFICULTIES, type BotDifficulty, ENVIRONMENTS, type Environment, MATCH_MINUTES, type MatchMode, TEAM_SETUPS, type TeamSetupId } from '@mech/shared';
+import { BOT_DIFFICULTIES, type BotDifficulty, CAPTURE_LIMITS, ENVIRONMENTS, type Environment, MATCH_MINUTES, MATCH_MODES, type MatchMode, TEAM_SETUPS, type TeamSetupId, teamSetupsFor } from '@mech/shared';
 
 /** What the lobby sets up. Remembered in the browser between visits. */
 export interface GameSettings {
@@ -7,9 +7,11 @@ export interface GameSettings {
   minutes: number;
   teams: TeamSetupId;
   difficulty: BotDifficulty;
+  /** Capture the Flag: captures to win. */
+  captures: number;
 }
 
-export const DEFAULT_SETTINGS: GameSettings = { mode: 'deathmatch', environment: 'random', minutes: 10, teams: 'ffa', difficulty: 'easy' };
+export const DEFAULT_SETTINGS: GameSettings = { mode: 'deathmatch', environment: 'random', minutes: 10, teams: 'ffa', difficulty: 'easy', captures: 3 };
 
 const KEY = 'mech-arena-settings';
 
@@ -18,10 +20,12 @@ export function loadSettings(): GameSettings {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<GameSettings>;
     const s = { ...DEFAULT_SETTINGS, ...raw };
     // Ignore anything stale or invalid.
-    if (s.mode !== 'deathmatch' && s.mode !== 'practice') s.mode = DEFAULT_SETTINGS.mode;
+    if (!MATCH_MODES.includes(s.mode)) s.mode = DEFAULT_SETTINGS.mode;
     if (s.environment !== 'random' && !ENVIRONMENTS.includes(s.environment)) s.environment = 'random';
     if (!(MATCH_MINUTES as readonly number[]).includes(s.minutes)) s.minutes = DEFAULT_SETTINGS.minutes;
     if (!(s.teams in TEAM_SETUPS)) s.teams = 'ffa';
+    fitTeamsToMode(s);
+    if (!(CAPTURE_LIMITS as readonly number[]).includes(s.captures)) s.captures = DEFAULT_SETTINGS.captures;
     if (!BOT_DIFFICULTIES.includes(s.difficulty)) s.difficulty = 'easy';
     return s;
   } catch {
@@ -39,7 +43,15 @@ export function saveSettings(s: GameSettings): void {
 
 export const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp' };
 export const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
-export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', practice: 'Practice (no timer)' };
+export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', practice: 'Practice (no timer)' };
+
+/** Capture the Flag has its own two-team layouts: switch to a matching one when the mode changes. */
+export function fitTeamsToMode(s: GameSettings): void {
+  const allowed = teamSetupsFor(s.mode);
+  if (allowed.includes(s.teams)) return;
+  const twin = (s.mode === 'ctf' ? `ctf${s.teams}` : s.teams.replace(/^ctf/, '')) as TeamSetupId;
+  s.teams = allowed.includes(twin) ? twin : s.mode === 'ctf' ? 'ctf2v2' : 'ffa';
+}
 export const TEAM_NAMES = ['Blue', 'Red', 'Yellow', 'Green'];
 export { TEAM_COLORS } from './render/sprites.ts';
 

@@ -22,6 +22,12 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
  *           repair  → on the home pad: wait until repaired (fights back if attacked)
  *           roam    → nobody around: pick up pods, wander toward the action
  * Either:    pickup  → detour to a nearby weapon crate, upgrade core or piece of gear
+ * Capture the Flag (in a mech): carryFlag → bring the enemy flag home
+ *           returnFlag → touch our dropped flag to send it home
+ *           chaseCarrier → hunt down whoever has our flag
+ *           attackFlag / escort → go for the enemy flag, or guard the teammate carrying it
+ *           defendFlag → stay near our flag and fight off attackers
+ * Bots are given a role (attack or defend) by the game.
  *
  * Routes come from the navigation grid (A*), so bots walk around groves, outcrops and lakes
  * instead of bumping into them. Difficulty sets aim, reactions and tactics.
@@ -29,7 +35,23 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export const BOT_DIFFICULTIES: readonly BotDifficulty[] = ['easy', 'normal', 'hard'];
 
-export type BotState = 'getMech' | 'heal' | 'goHome' | 'defend' | 'fight' | 'hunt' | 'retreat' | 'repair' | 'roam' | 'pickup';
+export type BotState =
+  | 'getMech'
+  | 'heal'
+  | 'goHome'
+  | 'defend'
+  | 'fight'
+  | 'hunt'
+  | 'retreat'
+  | 'repair'
+  | 'roam'
+  | 'pickup'
+  | 'carryFlag'
+  | 'returnFlag'
+  | 'chaseCarrier'
+  | 'attackFlag'
+  | 'escort'
+  | 'defendFlag';
 
 export interface BotOptions {
   /** Aim wobble in radians (bigger = worse shot). */
@@ -82,6 +104,8 @@ export class BotBrain {
   private opts: BotOptions;
   private preferred: MechClassId;
   private _state: BotState = 'getMech';
+  /** Capture the Flag role. */
+  ctfRole: 'attack' | 'defend' = 'attack';
   private strafe = 1;
   private strafeTimer = 0;
   private wobble = 0;
@@ -174,6 +198,14 @@ export class BotBrain {
       return input;
     }
 
+    // Capture the Flag: a pilot on foot can still send its own dropped flag home by touching it.
+    const ownFlag = world.flagOf(me.team);
+    if (ownFlag?.state === 'dropped' && Math.hypot(ownFlag.x - me.x, ownFlag.y - me.y) < 350) {
+      this._state = 'returnFlag';
+      this.go(world, input, me.x, me.y, ownFlag.x, ownFlag.y, PILOT_MOVER, dt, 0);
+      this.hopOverSlowGround(world, me, input);
+      return input;
+    }
     const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 500) : undefined;
     const gear = !enemy ? this.nearestPickup(world, me, null, me.x, me.y, 320) : undefined;
     if (pod) {
@@ -245,6 +277,8 @@ export class BotBrain {
     const onPad = world.onHangarPad(me.slot, mech.x, mech.y);
     const hunted = enemy ? null : this.nearestEnemy(world, me, mech.x, mech.y, this.opts.huntRange, true);
 
+    if (world.flags.length > 0 && this.playCtf(world, me, mech, mover, input, enemy, dist, hp, dt)) return input;
+
     // ── choose a behaviour ──
     if (this._state === 'repair' && onPad && hp < 0.92 && !(enemy && dist < 260)) {
       // keep repairing
@@ -315,6 +349,88 @@ export class BotBrain {
         break;
     }
     return input;
+  }
+
+  /** Capture the Flag decisions in a mech. Returns false to fall back to the normal behaviours (e.g. when badly hurt). */
+  private playCtf(world: World, me: Pilot, mech: Mech, mover: Mover, input: PlayerInput, enemy: Enemy | null, dist: number, hp: number, dt: number): boolean {
+    const def = mech.def;
+    const own = world.flagOf(me.team);
+    const theirs = world.flags.find((f) => f.team !== me.team);
+    if (!own || !theirs) return false;
+    const shootOnTheWay = () => {
+      if (enemy && dist < def.primary.range * 0.9) this.shoot(world, input, mech, enemy, dist);
+      else this.lookAhead(input, mech);
+    };
+    const thrust = (reserve: number) => {
+      if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * reserve;
+    };
+    const asEnemy = (m: Mech): Enemy => ({ id: m.id, x: m.x, y: m.y, vx: m.vx, vy: m.vy, altitude: m.altitude, height: m.def.height, isMech: true });
+
+    if (world.flagCarriedBy(mech.id)) {
+      // Run it home, shooting at anyone in the way.
+      this._state = 'carryFlag';
+      this.go(world, input, mech.x, mech.y, own.homeX, own.homeY, mover, dt, 0);
+      thrust(0.2);
+      shootOnTheWay();
+      return true;
+    }
+    // Close to their flag, attackers push on unless nearly dead; otherwise the usual retreat.
+    const nearTheirFlag = Math.hypot(theirs.x - mech.x, theirs.y - mech.y) < 450;
+    if (hp < (this.ctfRole === 'attack' && nearTheirFlag ? 0.15 : this.opts.retreatAt)) return false;
+    if (own.state === 'dropped' && Math.hypot(own.x - mech.x, own.y - mech.y) < 1600) {
+      this._state = 'returnFlag';
+      this.go(world, input, mech.x, mech.y, own.x, own.y, mover, dt, 0);
+      thrust(0.3);
+      shootOnTheWay();
+      return true;
+    }
+    if (own.state === 'carried') {
+      const carrier = world.mechById(own.carrierId);
+      if (carrier) {
+        this._state = 'chaseCarrier';
+        const d = Math.hypot(carrier.x - mech.x, carrier.y - mech.y);
+        if (d < def.primary.range * 0.8 && !this.rockInTheWay(world, mech.x, mech.y, carrier.x, carrier.y)) this.fight(world, input, mech, mover, asEnemy(carrier), d, dt);
+        else {
+          this.go(world, input, mech.x, mech.y, carrier.x, carrier.y, mover, dt, 0);
+          thrust(0.3);
+          shootOnTheWay();
+        }
+        return true;
+      }
+    }
+    if (this.ctfRole === 'attack') {
+      const carrier = theirs.state === 'carried' ? world.mechById(theirs.carrierId) : undefined;
+      if (carrier) {
+        // A teammate has their flag: stay close and keep enemies off it.
+        this._state = 'escort';
+        if (enemy && dist < 420) this.fight(world, input, mech, mover, enemy, dist, dt);
+        else {
+          this.go(world, input, mech.x, mech.y, carrier.x, carrier.y, mover, dt, 90);
+          shootOnTheWay();
+        }
+        return true;
+      }
+      this._state = 'attackFlag';
+      // Only stop to duel someone right on top of us, and not when the flag is within reach.
+      if (enemy && dist < 140 && !nearTheirFlag) {
+        this.fight(world, input, mech, mover, enemy, dist, dt);
+        return true;
+      }
+      const far = Math.hypot(theirs.x - mech.x, theirs.y - mech.y);
+      this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, 0);
+      thrust(far > 500 ? 0.5 : 0.2);
+      shootOnTheWay();
+      return true;
+    }
+    // Defender: fight anyone near our flag, otherwise stand guard by it.
+    this._state = 'defendFlag';
+    if (enemy && Math.hypot(enemy.x - own.homeX, enemy.y - own.homeY) < 750) {
+      this.fight(world, input, mech, mover, enemy, dist, dt);
+      return true;
+    }
+    this.go(world, input, mech.x, mech.y, own.homeX, own.homeY, mover, dt, 110);
+    shootOnTheWay();
+    return true;
   }
 
   /** Enemy in sight: hold a good range, circle, shoot, dodge. */

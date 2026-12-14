@@ -46,6 +46,20 @@ export const HANGAR_REPAIR = {
   calmSeconds: 2,
 } as const;
 
+/** Capture the Flag. */
+export const FLAG = {
+  /** How close (beyond a mech's radius) you must get to touch a flag. */
+  touch: 14,
+  /** A mech carrying a flag moves at this fraction of its speed, and can't use a jetpack. */
+  carrierSpeed: 0.8,
+  /** A dropped flag goes home by itself after this many seconds. */
+  returnSeconds: 30,
+  /** The flag stands this many tiles from the hangar, toward the middle of the map. */
+  standTiles: 11,
+  /** Mechs flying higher than this can't grab a flag. */
+  maxAltitude: 10,
+} as const;
+
 /** Health pods scattered around the map. */
 export const HEALTH_POD = {
   /** Per 200 x 200 tile map (scaled with map area). */

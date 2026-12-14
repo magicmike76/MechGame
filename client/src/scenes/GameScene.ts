@@ -25,6 +25,8 @@ import {
   type Environment,
   inBush,
   type Pickup,
+  type Flag,
+  flagBases,
   LEVEL_XP,
   MAX_LEVEL,
   GEAR,
@@ -51,11 +53,12 @@ import { GroundRenderer } from '../render/ground.ts';
 import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
 import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
+import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
 import { SPRITE_ORIGINS } from './BootScene.ts';
-import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES, loadSettings, pilotName, resolveEnvironment } from '../settings.ts';
+import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES, fitTeamsToMode, loadSettings, pilotName, resolveEnvironment } from '../settings.ts';
 
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 4;
@@ -200,6 +203,8 @@ export class GameScene extends Phaser.Scene {
   private pendingPerk = 0;
   private pickupSprites = new Map<number, Phaser.GameObjects.Image>();
   private pickupLabels = new Map<number, Phaser.GameObjects.Text>();
+  private flagSprites = new Map<number, Phaser.GameObjects.Image>();
+  private flagLabels = new Map<number, Phaser.GameObjects.Text>();
   private perkText!: Phaser.GameObjects.Text;
   private gearText!: Phaser.GameObjects.Text;
   private podSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -238,12 +243,26 @@ export class GameScene extends Phaser.Scene {
     this.world = new World(this.map);
     this.player = this.world.addPilot(0, pilotName(0, this.teams), { team: this.teams[0] });
     this.bots = [];
-    for (let slot = 1; slot < this.map.spawns.length; slot++) {
+    const slots = Math.min(this.teams.length, this.map.spawns.length);
+    for (let slot = 1; slot < slots; slot++) {
       const bot = this.world.addPilot(slot, pilotName(slot, this.teams), { bot: true, team: this.teams[slot] });
       this.bots.push(new BotBrain(bot.id, seed * 31 + slot, this.difficulty));
     }
-    this.match = new Match(this.world, { mode: this.settings.mode, minutes: this.settings.minutes });
-    for (let slot = 0; slot < this.map.spawns.length; slot++) this.world.addHangarRoster(slot);
+    this.match = new Match(this.world, { mode: this.settings.mode, minutes: this.settings.minutes, captureLimit: this.settings.captures });
+    for (let slot = 0; slot < slots; slot++) this.world.addHangarRoster(slot);
+    if (this.settings.mode === 'ctf') {
+      this.world.addFlags(flagBases(this.teams));
+      // Roles: on your team the first bot guards the flag (you're expected to attack);
+      // on the other team the first bot attacks. After that they alternate.
+      const count = new Map<number, number>();
+      for (const brain of this.bots) {
+        const team = this.world.pilotById(brain.pilotId)!.team;
+        const n = count.get(team) ?? 0;
+        count.set(team, n + 1);
+        const firstDefends = team === this.teams[0];
+        brain.ctfRole = (n % 2 === 0) === firstDefends ? 'defend' : 'attack';
+      }
+    }
     this.world.addTrainingTargets(0, 6);
     this.world.addHealthPods();
     this.world.addPickups();
@@ -256,6 +275,8 @@ export class GameScene extends Phaser.Scene {
     this.pendingPerk = 0;
     this.pickupSprites.clear();
     this.pickupLabels.clear();
+    this.flagSprites.clear();
+    this.flagLabels.clear();
     this.killFeed = [];
     this.banner = null;
     this.lastDeath = null;
@@ -286,6 +307,14 @@ export class GameScene extends Phaser.Scene {
       const sprite = placeUpright(this.add.image(pod.x, pod.y, key), key).setScale(1 / ART_RES).setDepth(depthFor(pod.y));
       this.podSprites.set(pod.id, sprite);
       worldObjects.push(sprite);
+    }
+    for (const flag of this.world.flags) {
+      const key = `flag${flag.team % TEAM_COLORS.length}_0`;
+      const sprite = placeUpright(this.add.image(flag.x, flag.y, key), key).setScale(1 / FLAG_ART_RES);
+      const label = this.nameTag();
+      this.flagSprites.set(flag.team, sprite);
+      this.flagLabels.set(flag.team, label);
+      worldObjects.push(sprite, label);
     }
     for (const pk of this.world.pickups) {
       const key = `pickup_${pk.item}`;
@@ -479,6 +508,7 @@ export class GameScene extends Phaser.Scene {
     this.syncTargets();
     this.syncPods();
     this.syncPickups();
+    this.syncFlags();
     this.updateWrecks();
     const focus = this.world.mechById(this.player.mechId) ?? this.player;
     this.fadeCanopiesNear(focus.x, focus.y, this.player.alive);
@@ -605,6 +635,40 @@ export class GameScene extends Phaser.Scene {
         if (pilot.id === this.player.id) this.showBanner(`LEVEL ${event.level}!  Choose a perk with 1 / 2 / 3`, '#f5c542', 3000);
         break;
       }
+      case 'flagTaken': {
+        const who = event.pilotId === this.player.id ? 'You' : this.pilotName(event.pilotId);
+        const ours = event.team === this.player.team;
+        this.pushFeed(`${who} took the ${TEAM_NAMES[event.team]} flag`, ours || event.pilotId === this.player.id);
+        if (event.pilotId === this.player.id) this.showBanner('You have their flag!  Bring it to your own flag', '#f5c542', 3000);
+        else if (ours) this.showBanner(`${who} took your flag!`, '#ff6b5e', 2500);
+        else this.showBanner(`${who} has the ${TEAM_NAMES[event.team]} flag!`, teamColor(this.player.team), 2000);
+        break;
+      }
+      case 'flagDropped': {
+        const who = event.pilotId === this.player.id ? 'You' : event.pilotId !== null ? this.pilotName(event.pilotId) : 'Someone';
+        this.pushFeed(`${who} dropped the ${TEAM_NAMES[event.team]} flag`, event.team === this.player.team);
+        if (event.team === this.player.team) this.showBanner('Your flag is down!  Touch it to send it home', '#ff6b5e', 2500);
+        break;
+      }
+      case 'flagReturned': {
+        const who = event.pilotId === null ? null : event.pilotId === this.player.id ? 'You' : this.pilotName(event.pilotId);
+        this.pushFeed(who ? `${who} returned the ${TEAM_NAMES[event.team]} flag` : `The ${TEAM_NAMES[event.team]} flag went home`, event.team === this.player.team);
+        const flag = this.world.flagOf(event.team);
+        if (flag) this.fx.flash(flag.homeX, flag.homeY, hexToNumber(teamColor(event.team)), 12);
+        break;
+      }
+      case 'flagCaptured': {
+        const capturer = this.world.pilotById(event.pilotId);
+        const who = event.pilotId === this.player.id ? 'You' : this.pilotName(event.pilotId);
+        this.pushFeed(`${who} captured the ${TEAM_NAMES[event.team]} flag!`, true);
+        this.fx.flash(event.x, event.y, 0xf5c542, 20);
+        this.fx.explosion(event.x, event.y - 20, 18);
+        if (capturer) {
+          const scorer = TEAM_NAMES[capturer.team].toUpperCase();
+          this.showBanner(`${scorer} TEAM SCORES!\n${who} captured the flag`, teamColor(capturer.team), 3000);
+        }
+        break;
+      }
       case 'perkChosen':
         if (event.pilotId === this.player.id) this.showBanner(`Perk: ${PERKS[event.perk].name}\n${PERKS[event.perk].blurb}`, '#f5c542', 2500);
         break;
@@ -714,7 +778,7 @@ export class GameScene extends Phaser.Scene {
     if (event.type === 'scored') {
       const pilot = this.world.pilotById(event.pilotId);
       if (!pilot) return;
-      const what = event.points >= 100 ? 'mech destroyed' : 'pilot down';
+      const what = this.settings.mode === 'ctf' ? 'capture' : event.points >= 100 ? 'mech destroyed' : 'pilot down';
       if (pilot.id === this.player.id) this.scorePopups.push({ text: `+${event.points}  ${what}`, at: this.time.now });
       else if (pilot.team === this.player.team) this.scorePopups.push({ text: `+${event.points}  ${pilot.name}`, at: this.time.now });
       return;
@@ -777,6 +841,7 @@ export class GameScene extends Phaser.Scene {
     const objects: Phaser.GameObjects.GameObject[] = [];
     const ts = this.map.tileSize;
     this.map.spawns.forEach((s, slot) => {
+      if (slot >= this.teams.length) return; // unused hangar
       const team = this.teams[slot] ?? slot;
       const color = hexToNumber(teamColor(team));
       const cx = tileCenter(s.tx, ts);
@@ -1122,6 +1187,37 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Flags: on their stand, riding on a carrier's back, or lying on the ground with a countdown. */
+  private syncFlags(): void {
+    const now = this.time.now;
+    const frame = Math.floor(now / 140) % FLAG_FRAMES;
+    for (const flag of this.world.flags) {
+      const sprite = this.flagSprites.get(flag.team)!;
+      const label = this.flagLabels.get(flag.team)!;
+      const color = hexToNumber(teamColor(flag.team));
+      // The stand: a plate with a team ring (pulsing when the flag is missing).
+      const away = flag.state !== 'home';
+      const pulse = 0.5 + 0.5 * Math.sin(now * (away ? 0.012 : 0.004));
+      this.groundMarks.fillStyle(0x2a2d30, 0.85).fillEllipse(flag.homeX, flag.homeY, 26, 11);
+      this.groundMarks.lineStyle(2, color, away ? 0.4 + pulse * 0.6 : 0.8).strokeEllipse(flag.homeX, flag.homeY, 30 + pulse * 6, 13 + pulse * 2);
+      sprite.setTexture(`flag${flag.team % TEAM_COLORS.length}_${frame}`);
+      if (flag.state === 'carried') {
+        const m = this.world.mechById(flag.carrierId);
+        if (m) {
+          const v = this.mechViews.get(m.id);
+          const top = (v ? v.body.y : m.y - m.altitude) - m.def.height * 0.45;
+          sprite.setPosition(m.x - m.def.radius * 0.35, top).setRotation(-0.15).setScale(0.75 / FLAG_ART_RES).setDepth(depthFor(m.y) + 0.003);
+        }
+        label.setVisible(false);
+      } else {
+        const dropped = flag.state === 'dropped';
+        sprite.setPosition(flag.x, flag.y).setRotation(dropped ? 0.5 : 0).setScale(1 / FLAG_ART_RES).setDepth(depthFor(flag.y));
+        label.setVisible(dropped);
+        if (dropped) label.setText(`returns in ${Math.ceil(flag.returnTimer)}`).setColor(teamColor(flag.team)).setPosition(flag.x, flag.y + 12);
+      }
+    }
+  }
+
   /** Crates, cores and gear: a coloured ring on the ground, and a name when you're close. */
   private syncPickups(): void {
     const now = this.time.now;
@@ -1314,7 +1410,7 @@ export class GameScene extends Phaser.Scene {
     this.deathText.setPosition(width / 2, height * 0.42);
     this.scoreboardText.setPosition(width / 2, height / 2);
     this.matchText.setX(width / 2);
-    this.popupText.setX(width / 2);
+    this.popupText.setPosition(width / 2, this.settings.mode === 'ctf' ? 90 : 66);
     this.countdownText.setPosition(width / 2, height * 0.38);
     this.overlayText.setPosition(width / 2, height / 2);
   }
@@ -1333,7 +1429,14 @@ export class GameScene extends Phaser.Scene {
     const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
     const teamGame = this.world.pilots.some((o) => o.id !== p.id && o.team === p.team);
     const scoreLine = teamGame ? `Score ${myScore}  (team ${teamScore})` : `Score ${myScore}`;
-    if (match.timed) {
+    if (this.settings.mode === 'ctf') {
+      const standings = [...match.standings()].sort((a, b) => a.team - b.team);
+      const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
+      const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
+      this.matchText.setText(clock).setColor(low ? '#ff6b5e' : '#e8eedd').setVisible(true);
+      const score = standings.map((t) => `${TEAM_NAMES[t.team].toUpperCase()} ${t.score}`).join('   –   ');
+      this.scoreText.setText(`${score}      first to ${match.captureLimit}\n${this.flagStatus()}`);
+    } else if (match.timed) {
       const place = match.placeOf(p.team);
       const of = match.standings().length;
       const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
@@ -1422,6 +1525,19 @@ export class GameScene extends Phaser.Scene {
     const hi = p.level < MAX_LEVEL ? LEVEL_XP[p.level] : lo + 1;
     bar(16, gearY + 20, 160, 4, p.level >= MAX_LEVEL ? 1 : (p.xp - lo) / (hi - lo), 0xf5c542);
 
+    // Arrows at the screen edge pointing to flags that are off screen.
+    if (this.world.flags.length > 0 && match.phase !== 'over') {
+      const carrying = this.world.flagCarriedBy(p.mechId);
+      for (const flag of this.world.flags) {
+        const mineFlag = flag.team === p.team;
+        if (flag.state === 'carried' && flag.carrierId === p.mechId) continue;
+        if (mineFlag && flag.state === 'home' && !carrying) continue;
+        const x = mineFlag && carrying ? flag.homeX : flag.x;
+        const y = mineFlag && carrying ? flag.homeY : flag.y;
+        this.edgeArrow(x, y - 20, hexToNumber(teamColor(flag.team)));
+      }
+    }
+
     // Perk choice card.
     const offer = p.perkOffers[0];
     if (offer && match.phase !== 'over') {
@@ -1439,7 +1555,13 @@ export class GameScene extends Phaser.Scene {
     const boardable = this.world.boardableMech(p);
     const home = this.world.spawnPoint(p.slot);
     const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
+    const carryingFlag = this.world.flagCarriedBy(p.mechId);
     if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
+    else if (carryingFlag && match.phase !== 'over') {
+      const own = this.world.flagOf(p.team);
+      const wait = own && own.state !== 'home' ? '\nYour own flag must be home to score: get it back!' : '';
+      this.promptText.setText(`You have the ${TEAM_NAMES[carryingFlag.team]} flag!  Bring it to your flag stand  (no jetpack while carrying)${wait}`).setVisible(true);
+    }
     else if (boardable) {
       const d = boardable.def;
       const weapons = d.secondary ? `${d.primary.name} + ${d.secondary.name}` : d.primary.name;
@@ -1530,8 +1652,14 @@ export class GameScene extends Phaser.Scene {
         '1 / 2 / 3       choose a perk when you level up',
         'H               hide this help',
         '',
-        'Destroy a mech with a pilot inside: +100.',
-        'Take down a pilot: +25.  Empty mechs: 0.',
+        ...(this.settings.mode === 'ctf'
+          ? [
+              'CAPTURE THE FLAG: drive a mech onto their',
+              'flag, bring it to your own flag stand while',
+              'yours is at home. No jetpack when carrying.',
+              'Touch your dropped flag to send it home.',
+            ]
+          : ['Destroy a mech with a pilot inside: +100.', 'Take down a pilot: +25.  Empty mechs: 0.']),
         'Grab a mech from your hangar! It repairs',
         'your mech and heals you. Health pods:',
         'green = +50%, gold = full heal.',
@@ -1556,13 +1684,57 @@ export class GameScene extends Phaser.Scene {
         ...this.world.pods.filter((pod) => pod.active).map((pod) => ({ x: pod.x, y: pod.y, color: pod.full ? 0xffd166 : 0x5be37d })),
         ...this.world.pickups.filter((pk) => pk.active).map((pk) => ({ x: pk.x, y: pk.y, color: hexToNumber(PICKUP_COLORS[pk.item]) })),
       ],
+      this.world.flags.map((f) => ({ x: f.x, y: f.y, color: hexToNumber(teamColor(f.team)) })),
     );
+  }
+
+  /** "Your flag: at home · Their flag: carried by Red Bot" */
+  private flagStatus(): string {
+    const describe = (f: Flag | undefined): string => {
+      if (!f) return '?';
+      if (f.state === 'home') return 'at home';
+      if (f.state === 'dropped') return `DROPPED (${Math.ceil(f.returnTimer)} s)`;
+      const carrier = this.world.mechById(f.carrierId);
+      return carrier?.pilotId === this.player.id ? 'CARRIED BY YOU' : `TAKEN BY ${this.pilotName(carrier?.pilotId ?? null).toUpperCase()}`;
+    };
+    const own = this.world.flagOf(this.player.team);
+    const theirs = this.world.flags.find((f) => f.team !== this.player.team);
+    return `Your flag: ${describe(own)}      Their flag: ${describe(theirs)}`;
+  }
+
+  /** A triangle at the edge of the screen pointing to a spot in the world that's off screen. */
+  private edgeArrow(x: number, y: number, color: number): void {
+    const cam = this.cameras.main;
+    const view = cam.worldView;
+    const sx = (x - view.x) * cam.zoom;
+    const sy = (y - view.y) * cam.zoom;
+    const { width, height } = this.scale;
+    const margin = 34;
+    if (sx > margin && sx < width - margin && sy > margin && sy < height - margin) return;
+    const cx = width / 2;
+    const cy = height / 2;
+    const a = Math.atan2(sy - cy, sx - cx);
+    // Push the point out from the centre until it hits the inset screen rectangle.
+    const tx = Math.cos(a) !== 0 ? (Math.sign(Math.cos(a)) * (cx - margin)) / Math.cos(a) : Infinity;
+    const ty = Math.sin(a) !== 0 ? (Math.sign(Math.sin(a)) * (cy - margin)) / Math.sin(a) : Infinity;
+    const t = Math.min(Math.abs(tx), Math.abs(ty));
+    const px = cx + Math.cos(a) * t;
+    const py = cy + Math.sin(a) * t;
+    const pt = (r: number, da: number) => ({ x: px + Math.cos(a + da) * r, y: py + Math.sin(a + da) * r });
+    const tip = pt(14, 0);
+    const l = pt(10, 2.5);
+    const r = pt(10, -2.5);
+    const g = this.hud;
+    g.fillStyle(0x000000, 0.7).fillTriangle(tip.x + 1, tip.y + 1, l.x + 1, l.y + 1, r.x + 1, r.y + 1);
+    g.fillStyle(color, 1).fillTriangle(tip.x, tip.y, l.x, l.y, r.x, r.y);
+    g.lineStyle(1.5, 0xffffff, 0.9).strokeTriangle(tip.x, tip.y, l.x, l.y, r.x, r.y);
   }
 
   /** Rows of the scoreboard / results: pilots grouped by team, best first. */
   private scoreTable(withDoing: boolean): string[] {
+    const ctf = this.settings.mode === 'ctf';
     const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
-    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Lvl', 5)}${pad('Score', 7)}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
+    const lines = [`${pad('', 3)}${pad('Pilot', 14)}${pad('Lvl', 5)}${pad(ctf ? 'Caps' : 'Score', 7)}${ctf ? pad('Ret', 5) : ''}${pad('Kills', 7)}${pad('Mechs', 7)}${pad('Deaths', 8)}${pad('Damage', 8)}${withDoing ? 'Doing' : ''}`];
     const standings = this.match.standings();
     const teamGame = standings.some((t) => t.pilots.length > 1);
     for (const t of standings) {
@@ -1575,7 +1747,7 @@ export class GameScene extends Phaser.Scene {
         const doing = withDoing && brain ? (this.botsEnabled ? BOT_STATE_NAMES[brain.state] : 'paused') : '';
         const lead = teamGame ? '   ' : pad(ordinal(place), 3);
         const me = id === this.player.id ? '»' : ' ';
-        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(pl.level), 5)}${pad(String(this.match.scoreOf(id)), 7)}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
+        lines.push(`${lead}${me}${pad(pl.name, 13)}${pad(String(pl.level), 5)}${pad(String(this.match.scoreOf(id)), 7)}${ctf ? pad(String(s.flagReturns), 5) : ''}${pad(String(s.kills), 7)}${pad(String(s.mechsDestroyed), 7)}${pad(String(s.deaths), 8)}${pad(String(Math.round(s.damageDealt)), 8)}${doing}`);
       }
     }
     return lines;
@@ -1590,7 +1762,14 @@ export class GameScene extends Phaser.Scene {
     else if (winner === null) title = 'DRAW';
     else if (winner === mine) title = 'VICTORY!';
     else title = 'DEFEAT';
-    const why = m.endReason === 'suddenDeath' ? 'won in sudden death' : m.endReason === 'time' ? "time's up" : 'match ended early';
+    const why =
+      m.endReason === 'suddenDeath'
+        ? 'won in sudden death'
+        : m.endReason === 'captures'
+          ? `first to ${m.captureLimit} captures`
+          : m.endReason === 'time'
+            ? "time's up"
+            : 'match ended early';
     const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.timed ? `No winner  ·  ${why}` : '';
     const played = m.timed ? formatClock(m.duration - m.timeLeft) : '';
     return [
@@ -1621,9 +1800,12 @@ function settingsFromUrl(): GameSettings {
   const params = new URLSearchParams(window.location.search);
   s.difficulty = difficultyFromUrl() ?? s.difficulty;
   const mode = params.get('mode');
-  if (mode === 'deathmatch' || mode === 'practice') s.mode = mode;
+  if (mode === 'deathmatch' || mode === 'ctf' || mode === 'practice') s.mode = mode;
   const teams = params.get('teams');
   if (teams && teams in TEAM_SETUPS) s.teams = teams as GameSettings['teams'];
+  fitTeamsToMode(s);
+  const caps = Number(params.get('caps'));
+  if ([1, 3, 5].includes(caps)) s.captures = caps;
   return s;
 }
 
@@ -1650,6 +1832,12 @@ const BOT_STATE_NAMES: Record<BotState, string> = {
   repair: 'repairing',
   roam: 'roaming',
   pickup: 'grabbing a pickup',
+  carryFlag: 'carrying the flag home',
+  returnFlag: 'returning our flag',
+  chaseCarrier: 'chasing the flag carrier',
+  attackFlag: 'going for the flag',
+  escort: 'escorting the carrier',
+  defendFlag: 'guarding the flag',
 };
 
 function environmentFromUrl(): Environment | undefined {
