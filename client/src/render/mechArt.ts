@@ -660,7 +660,10 @@ const warden: Painter = {
     box(pen, 9, 3, 9, 8, '#3a3d44', WA.black, 2);
     box(pen, 14, 2, 18, 6, '#f2f0ea', '#a8a49a', 1.5);
     poly(pen, [[18, 2], [26, 2], [24, 4], [18, 4]], WA.gold, null);
-    box(pen, 30, 3.5, 9, 2.6, STEEL.dark, STEEL.darker, 0.8);
+    // Rotary barrels (same gun as the Breaker).
+    box(pen, 30, 2, 2.5, 6, STEEL.mid, STEEL.darker, 0.6);
+    for (const y of [2.4, 4.2, 6]) box(pen, 32, y, 8, 1.5, STEEL.dark, STEEL.darker, 0.5);
+    box(pen, 37.5, 2, 1.2, 6, STEEL.mid, STEEL.darker, 0.4);
     box(pen, 18, 7.5, 3, 4, '#2b2d31', '#111', 0.5);
     trimRect(pen, 2, 4, 5, 1.5);
     return { width: 40, height: 13, pivotX: 4, pivotY: 6 };

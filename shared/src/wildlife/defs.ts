@@ -59,7 +59,7 @@ export const CREATURES: Record<Species, CreatureDef> = {
   tiger: {
     species: 'tiger',
     name: 'Tiger',
-    maxHp: 170,
+    maxHp: 100,
     radius: 13,
     height: 24,
     speed: 150,
@@ -80,7 +80,7 @@ export const CREATURES: Record<Species, CreatureDef> = {
   scorpion: {
     species: 'scorpion',
     name: 'Scorpion',
-    maxHp: 240,
+    maxHp: 140,
     radius: 15,
     height: 16,
     speed: 100,
@@ -102,7 +102,7 @@ export const CREATURES: Record<Species, CreatureDef> = {
   alligator: {
     species: 'alligator',
     name: 'Alligator',
-    maxHp: 300,
+    maxHp: 180,
     radius: 17,
     height: 13,
     speed: 80,

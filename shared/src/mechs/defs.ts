@@ -142,7 +142,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
   warden: {
     id: 'warden',
     name: 'Warden',
-    role: 'Balanced all-rounder. Autocannon, close-range shotgun and ground thrusters.',
+    role: 'Balanced all-rounder. Rotary machine gun, close-range shotgun and ground thrusters.',
     heightFt: 35,
     height: 70,
     radius: 16,
@@ -153,7 +153,8 @@ export const MECHS: Record<MechClassId, MechDef> = {
     flattensBushes: true,
     mudImmune: false,
     thrusters: { speedMultiplier: 1.7, fuel: 2.5, regenDelay: 1.2, regenRate: 0.5 },
-    primary: weapon({ name: 'Autocannon', kind: 'shell', damage: 30, interval: 0.32, speed: 620, range: 560, spread: 0.02, splash: 12, mount: { forward: 16, height: 40 } }),
+    // Same gun as the Breaker.
+    primary: weapon({ name: 'Rotary machine gun', kind: 'bullet', damage: 12, interval: 0.07, speed: 760, range: 600, spread: 0.05, mount: { forward: 16, height: 40 } }),
     secondary: weapon({ name: 'Shotgun burst', kind: 'bullet', damage: 10, interval: 1, speed: 600, range: 230, spread: 0.3, pellets: 7, mount: { forward: 16, height: 40 } }),
     zoom: 1.6,
   },
