@@ -9,6 +9,7 @@ import {
   SIDEARM,
   SIM_DT,
   Terrain,
+  BotBrain,
   World,
   terrainAtPoint,
 } from '../src/index.ts';
@@ -123,7 +124,7 @@ describe('mechs and the hangar', () => {
     expect(world.boardableMech(pilot)).toBe(warden);
     press(world, pilot.id);
     expect(pilot.boarding).not.toBeNull();
-    run(world, new Map(), 0.7);
+    run(world, new Map(), 0.9);
     expect(pilot.mechId).toBe(warden.id);
     expect(warden.pilotId).toBe(pilot.id);
     press(world, pilot.id);
@@ -147,7 +148,7 @@ describe('mechs and the hangar', () => {
       pilot.x = mech.x;
       pilot.y = mech.y + mech.def.radius + 8;
       press(world, pilot.id);
-      run(world, new Map(), 0.7);
+      run(world, new Map(), 0.9);
       const y0 = mech.y;
       run(world, new Map([[pilot.id, input({ moveY: 1 })]]), 1.5);
       distances.push(mech.y - y0);
@@ -155,29 +156,87 @@ describe('mechs and the hangar', () => {
     expect(distances[0]).toBeGreaterThan(distances[1] * 2);
   });
 
-  it('walking mechs cannot enter deep water, but the Scout can jetpack over it', () => {
+  it('every mech can wade through deep water (slowly); the Scout can also jetpack over it', () => {
     const { map, world, pilot, roster } = setup();
     // a river of deep water below the hangar
     for (let ty = 30; ty < 36; ty++) for (let tx = 0; tx < map.width; tx++) map.terrain[ty * map.width + tx] = Terrain.DeepWater;
-    const titan = roster[4];
-    const scout = roster[0];
-    const board = (mech: typeof titan) => {
+    const board = (mech: (typeof roster)[number]) => {
       pilot.x = mech.x;
       pilot.y = mech.y + mech.def.radius + 8;
       press(world, pilot.id);
-      run(world, new Map(), 0.7);
+      run(world, new Map(), 0.9);
       expect(pilot.mechId).toBe(mech.id);
     };
+    const titan = roster[4];
     board(titan);
-    run(world, new Map([[pilot.id, input({ moveY: 1 })]]), 8);
-    expect(terrainAtPoint(map, titan.x, titan.y)).not.toBe(Terrain.DeepWater);
-    expect(titan.y).toBeLessThan(30 * 16);
+    let inWater = 0;
+    for (let t = 0; t < 25 && titan.y < 37 * 16; t += SIM_DT) {
+      world.step(SIM_DT, new Map([[pilot.id, input({ moveY: 1 })]]));
+      if (terrainAtPoint(map, titan.x, titan.y) === Terrain.DeepWater) inWater += SIM_DT;
+    }
+    expect(titan.y).toBeGreaterThan(37 * 16); // made it across
+    const wadeSpeed = (6 * 16) / inWater;
+    expect(wadeSpeed).toBeLessThan(MECHS.titan.speed * 0.6);
+    expect(wadeSpeed).toBeGreaterThan(10);
     press(world, pilot.id);
 
+    const scout = roster[0];
     board(scout);
     run(world, new Map([[pilot.id, input({ moveY: 1, jet: true })]]), 2.4);
     expect(scout.y).toBeGreaterThan(36 * 16);
     expect(scout.altitude).toBeGreaterThan(0);
+  });
+
+  it('Scout rocket pods hit harder than its machine guns but run out of ammo, then reload', () => {
+    const { world, pilot, roster } = setup();
+    const scout = roster[0];
+    pilot.x = scout.x;
+    pilot.y = scout.y + scout.def.radius + 8;
+    press(world, pilot.id);
+    run(world, new Map(), 0.9);
+    const pods = MECHS.scout.secondary!;
+    expect(pods.damage).toBeGreaterThan(MECHS.scout.primary.damage * 3);
+    expect(scout.secondaryAmmo).toBe(pods.ammo!.max);
+    world.drainEvents();
+    run(world, new Map([[pilot.id, input({ fire2: true, aimAngle: Math.PI / 2, aimDistance: 150 })]]), 3);
+    const shots = world.drainEvents().filter((e) => e.type === 'shot' && e.kind === 'rocket').length;
+    expect(shots).toBe(pods.ammo!.max + 1); // one round reloaded while the trigger was held
+    expect(scout.secondaryAmmo).toBe(0);
+    run(world, new Map(), pods.ammo!.delay + pods.ammo!.reload * pods.ammo!.max + 0.5);
+    expect(scout.secondaryAmmo).toBe(pods.ammo!.max);
+  });
+
+  it('Breaker and Titan are 10% faster than before', () => {
+    expect(MECHS.breaker.speed).toBeCloseTo(85 * 1.1, -0.5);
+    expect(MECHS.titan.speed).toBeCloseTo(62 * 1.1, -0.5);
+  });
+
+  it('heavy mechs have ground thrusters: faster while held, stay on the ground, use fuel', () => {
+    for (const index of [2, 3, 4]) {
+      const { world, pilot, roster } = setup();
+      const mech = roster[index];
+      expect(mech.def.thrusters).toBeDefined();
+      expect(mech.def.jetpack).toBeUndefined();
+      pilot.x = mech.x;
+      pilot.y = mech.y + mech.def.radius + 8;
+      press(world, pilot.id);
+      run(world, new Map(), 0.9);
+      const y0 = mech.y;
+      run(world, new Map([[pilot.id, input({ moveY: 1, jet: true })]]), 1.5);
+      const boosted = mech.y - y0;
+      expect(mech.altitude).toBe(0);
+      expect(mech.fuel).toBeLessThan(mech.def.thrusters!.fuel);
+      // same run without thrusters
+      const b = setup();
+      const plain = b.roster[index];
+      b.pilot.x = plain.x;
+      b.pilot.y = plain.y + plain.def.radius + 8;
+      press(b.world, b.pilot.id);
+      run(b.world, new Map(), 0.9);
+      const y1 = plain.y;
+      run(b.world, new Map([[b.pilot.id, input({ moveY: 1 })]]), 1.5);
+      expect(boosted).toBeGreaterThan((plain.y - y1) * 1.35);
+    }
   });
 
   it('mech weapons wreck practice targets and trees; rockets explode', () => {
@@ -186,7 +245,7 @@ describe('mechs and the hangar', () => {
     pilot.x = titan.x;
     pilot.y = titan.y + titan.def.radius + 8;
     press(world, pilot.id);
-    run(world, new Map(), 0.7);
+    run(world, new Map(), 0.9);
     const tree = addProp(map, PropKind.Tree, titan.x, titan.y + 200, 1.6);
     run(world, new Map([[pilot.id, input({ aimAngle: Math.PI / 2, fire: true, aimDistance: 200 })]]), 5);
     const events = world.drainEvents();
@@ -200,7 +259,7 @@ describe('mechs and the hangar', () => {
     pilot.x = breaker.x;
     pilot.y = breaker.y + breaker.def.radius + 8;
     press(world, pilot.id);
-    run(world, new Map(), 0.7);
+    run(world, new Map(), 0.9);
     const tree = addProp(map, PropKind.Tree, breaker.x, breaker.y + 120, 1.2);
     run(world, new Map([[pilot.id, input({ moveY: 1 })]]), 3);
     expect(map.props).not.toContain(tree);
@@ -211,6 +270,7 @@ describe('mechs and the hangar', () => {
     const { world, roster } = setup();
     const enemy = world.addPilot(1, 'B');
     const scout = roster[0];
+    scout.y += 260; // parked mechs inside a hangar can't be damaged, so move it out
     enemy.x = scout.x - 120;
     enemy.y = scout.y;
     run(world, new Map([[enemy.id, input({ fire: true })]]), 1.5);
@@ -224,7 +284,7 @@ describe('mechs and the hangar', () => {
     pilot.x = striker.x;
     pilot.y = striker.y + striker.def.radius + 8;
     press(world, pilot.id);
-    run(world, new Map(), 0.7);
+    run(world, new Map(), 0.9);
     run(world, new Map([[pilot.id, input({ moveY: 1 })]]), 1);
     // an enemy Titan opens fire
     const enemy = world.addPilot(1, 'B');
@@ -253,7 +313,116 @@ describe('mechs and the hangar', () => {
     pilot.x = other[0].x;
     pilot.y = other[0].y + other[0].def.radius + 8;
     press(world, pilot.id);
-    run(world, new Map(), 0.7);
+    run(world, new Map(), 0.9);
     expect(pilot.mechId).toBe(other[0].id);
+  });
+});
+
+describe('combat', () => {
+  function arena() {
+    const world = new World(openMap(100));
+    const a = world.addPilot(0, 'A');
+    const b = world.addPilot(1, 'B');
+    return { world, a, b };
+  }
+
+  function putInMech(world: World, pilot: ReturnType<World['addPilot']>, classId: Parameters<World['addMech']>[0], x: number, y: number) {
+    const m = world.addMech(classId, pilot.slot, 0);
+    m.x = x;
+    m.y = y;
+    m.pilotId = pilot.id;
+    pilot.mechId = m.id;
+    return m;
+  }
+
+  it('teammates cannot hurt each other', () => {
+    const { world, a, b } = arena();
+    b.team = a.team;
+    b.x = a.x + 100;
+    b.y = a.y;
+    run(world, new Map([[a.id, input({ fire: true })]]), 1.5);
+    expect(b.hp).toBe(b.maxHp);
+  });
+
+  it('kills and destroyed mechs are credited to the shooter', () => {
+    const { world, a, b } = arena();
+    const titan = putInMech(world, a, 'titan', 800, 800);
+    const scout = putInMech(world, b, 'scout', 1000, 800);
+    const firing = new Map([[a.id, input({ aimAngle: 0, aimDistance: 200, fire: true, fire2: true })]]);
+    for (let t = 0; t < 20 && scout.alive; t += SIM_DT) world.step(SIM_DT, firing);
+    expect(scout.alive).toBe(false);
+    expect(world.statsFor(a.id).mechsDestroyed).toBe(1);
+    const destroyed = world.drainEvents().find((e) => e.type === 'mechDestroyed');
+    expect(destroyed && destroyed.type === 'mechDestroyed' && destroyed.killerId).toBe(a.id);
+    // keep shooting the ejected pilot
+    b.x = 1000;
+    b.y = 800;
+    for (let t = 0; t < 10 && b.alive; t += SIM_DT) world.step(SIM_DT, firing);
+    expect(b.alive).toBe(false);
+    expect(world.statsFor(a.id).kills).toBe(1);
+    expect(world.statsFor(b.id).deaths).toBe(1);
+    expect(titan.alive).toBe(true);
+  });
+
+  it('respawned pilots are briefly protected', () => {
+    const { world, a, b } = arena();
+    b.hp = 1;
+    b.x = a.x + 100;
+    b.y = a.y;
+    run(world, new Map([[a.id, input({ fire: true })]]), 0.5);
+    expect(b.alive).toBe(false);
+    run(world, new Map(), 5.1);
+    expect(b.alive).toBe(true);
+    b.x = a.x + 100;
+    b.y = a.y;
+    run(world, new Map([[a.id, input({ fire: true })]]), 1);
+    expect(b.hp).toBe(b.maxHp);
+  });
+
+  it('pilots on foot are safe on their own hangar pad', () => {
+    const { world, a, b } = arena();
+    const spawn = world.spawnPoint(b.slot);
+    b.x = spawn.x;
+    b.y = spawn.y;
+    a.x = spawn.x - 150;
+    a.y = spawn.y;
+    run(world, new Map([[a.id, input({ fire: true })]]), 1.5);
+    expect(b.hp).toBe(b.maxHp);
+    b.x = spawn.x + 300; // out in the open
+    a.x = b.x - 150;
+    run(world, new Map([[a.id, input({ fire: true })]]), 1.5);
+    expect(b.alive).toBe(false);
+  });
+
+  it('empty mechs parked in a hangar cannot be damaged', () => {
+    const { world, a } = arena();
+    const roster = world.addHangarRoster(1);
+    const titan = putInMech(world, a, 'titan', roster[2].x, roster[2].y + 200);
+    run(world, new Map([[a.id, input({ aimAngle: -Math.PI / 2, aimDistance: 200, fire: true, fire2: true })]]), 4);
+    expect(titan.alive).toBe(true);
+    expect(roster.every((m) => m.hp === m.maxHp)).toBe(true);
+  });
+});
+
+describe('bots', () => {
+  it('a bot climbs into a mech from its hangar and goes after an enemy', () => {
+    const world = new World(openMap(100));
+    const human = world.addPilot(0, 'Human');
+    const bot = world.addPilot(1, 'Bot', { bot: true });
+    world.addHangarRoster(1);
+    const brain = new BotBrain(bot.id, 7);
+    // the human waits in a Warden in the middle of the map
+    const warden = world.addMech('warden', 0, 2);
+    warden.x = 800;
+    warden.y = 800;
+    warden.pilotId = human.id;
+    human.mechId = warden.id;
+    let boarded = false;
+    for (let t = 0; t < 40 && warden.hp === warden.maxHp; t += SIM_DT) {
+      world.step(SIM_DT, new Map([[bot.id, brain.think(world, SIM_DT)]]));
+      if (bot.mechId !== null) boarded = true;
+    }
+    expect(boarded).toBe(true);
+    expect(warden.hp).toBeLessThan(warden.maxHp);
   });
 });

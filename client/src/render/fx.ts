@@ -89,6 +89,25 @@ export class Fx {
     if (Math.random() < 0.3) this.burst(x, y + 6, 0x8a8a84, 1, 15, 0.7, 2.5, { rise: 10, grow: 2 });
   }
 
+  /** Ground thrusters: a flame jet blowing backward (direction = where the flame points) and kicked-up dust. */
+  boost(x: number, y: number, groundY: number, direction: number, size: number): void {
+    this.burst(x, y, 0xffc46b, 2, 60 * size, 0.16, 2 * size, { angle: direction, spread: 0.25, additive: true, grow: 0.3 });
+    this.burst(x, y, 0x6fb7ff, 1, 40 * size, 0.1, 1.4 * size, { angle: direction, spread: 0.15, additive: true, grow: 0.2 });
+    if (Math.random() < 0.5) this.burst(x, groundY, 0xa89878, 1, 30, 0.7, 2.5 * size, { angle: direction, spread: 0.6, rise: 8, grow: 2.5 });
+  }
+
+  /** Dark smoke rising from a badly damaged mech. */
+  smoke(x: number, y: number, size: number): void {
+    this.burst(x, y, Math.random() < 0.5 ? 0x3c3a37 : 0x56524c, 1, 8, 1.4, 2 * size, { rise: 22, grow: 3 });
+    if (Math.random() < 0.15) this.burst(x, y, 0xff9a3b, 1, 20, 0.25, 1.2, { additive: true, rise: 20 });
+  }
+
+  /** Water pushed aside by a wading mech. */
+  wade(x: number, y: number, width: number): void {
+    this.ring(x, y, 0xd8f3ff, 0.7, width * 0.35);
+    this.burst(x, y, 0xe2f6ff, 2, 25, 0.35, 1);
+  }
+
   /** Leaves fluttering down from a canopy at the given height above (x, y). */
   leaves(x: number, y: number, height: number, count: number, spread: number): void {
     for (let i = 0; i < count; i++) {

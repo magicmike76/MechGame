@@ -11,6 +11,9 @@ export interface FrameActions {
   zoom: number; // -1 zoom out, +1 zoom in, 0 none
   newMap: boolean;
   toggleHelp: boolean;
+  toggleBots: boolean;
+  /** Scoreboard shown while held. */
+  scoreboard: boolean;
 }
 
 export class KeyboardMouseInput {
@@ -19,7 +22,8 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,H,SPACE,E') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,H,B,SPACE,E,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
+    kb.addCapture('TAB,SPACE');
     scene.input.mouse?.disableContextMenu();
     scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
       this.wheel += dy > 0 ? -1 : 1;
@@ -54,6 +58,8 @@ export class KeyboardMouseInput {
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),
       toggleHelp: Phaser.Input.Keyboard.JustDown(k.H),
+      toggleBots: Phaser.Input.Keyboard.JustDown(k.B),
+      scoreboard: k.TAB.isDown,
     };
   }
 }

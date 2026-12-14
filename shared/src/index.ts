@@ -9,4 +9,5 @@ export * from './map/jungle.ts';
 export * from './map/generate.ts';
 export * from './mechs/defs.ts';
 export * from './sim/types.ts';
-export { World } from './sim/world.ts';
+export { NO_TEAM, SPAWN_SHIELD_SECONDS, World } from './sim/world.ts';
+export * from './ai/bot.ts';

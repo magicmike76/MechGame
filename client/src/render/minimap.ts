@@ -83,6 +83,7 @@ export class Minimap {
     targets: { x: number; y: number }[],
     hangars: { x: number; y: number; color: number }[],
     mechs: { x: number; y: number; color: number; mine: boolean }[] = [],
+    pilots: { x: number; y: number; color: number }[] = [],
   ): void {
     const s = this.size / (this.map.width * this.map.tileSize);
     const g = this.overlay;
@@ -97,6 +98,10 @@ export class Minimap {
       const size = m.mine ? 5 : 3;
       g.fillStyle(0x000000, 1).fillRect(this.x + m.x * s - size / 2 - 1, this.y + m.y * s - size / 2 - 1, size + 2, size + 2);
       g.fillStyle(m.mine ? 0xffffff : m.color, 1).fillRect(this.x + m.x * s - size / 2, this.y + m.y * s - size / 2, size, size);
+    }
+    for (const p of pilots) {
+      g.fillStyle(0x000000, 1).fillCircle(this.x + p.x * s, this.y + p.y * s, 2.2);
+      g.fillStyle(p.color, 1).fillCircle(this.x + p.x * s, this.y + p.y * s, 1.5);
     }
     g.lineStyle(1, 0xffffff, 0.8).strokeRect(this.x + view.x * s, this.y + view.y * s, view.width * s, view.height * s);
     if (player) {

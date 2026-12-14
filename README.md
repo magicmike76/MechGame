@@ -25,12 +25,14 @@ Then open http://localhost:5173 in your browser.
 | Left click | Shoot (main weapon) |
 | Right click | Mech secondary weapon |
 | E | Climb into / out of a mech |
-| Space (hold) | Jetpack (Scout and Striker) |
+| Space (hold) | Jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan) |
+| Tab (hold) | Scoreboard |
+| B | Enemy bots on/off |
 | Mouse wheel | Zoom in/out |
 | N | New random map |
 | H | Show/hide help |
 
-Walk up to one of the five mechs parked in your hangar and press **E** to climb in.
+Walk up to one of the five mechs parked in your hangar and press **E** to climb in. Three computer opponents (Red, Yellow and Green) take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot.
 
 Each map is generated from a **seed**, shown in the top-left corner and in the address bar (`?seed=12345`). Open the same address to replay the same map.
 

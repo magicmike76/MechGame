@@ -28,31 +28,35 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
 - **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. **The cooldown is the same for every mech type** (default 30 s, one setting that can be tuned in playtesting). Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
 - **Mech destroyed**: the pilot is ejected with low health. They can run back to the hangar or get picked off. This makes on-foot combat matter.
-- **Pilot killed**: respawns at the team hangar after a delay (proposal: 5 s).
+- **Pilot killed**: respawns at the team hangar after 5 s, with 2 s of spawn protection.
+- **Hangars are safe**: a pilot on foot on their own hangar pad can't be hurt, and empty mechs parked on their home pad can't be damaged. This stops spawn camping.
+- **No friendly fire**: teammates' shots pass through each other.
 
 ## 3. The Five Mechs
 
 | # | Class | Height | Speed | Armor | Primary | Secondary | Special |
 |---|---|---|---|---|---|---|---|
-| 1 | **Scout** | 20 ft | ★★★★★ | ★ | Twin machine guns | — | **Jetpack**: hover over water/obstacles, short burst |
+| 1 | **Scout** | 20 ft | ★★★★★ | ★ | Twin machine guns | Rocket pods (limited ammo) | **Jetpack**: hover over water/obstacles, short burst |
 | 2 | **Striker** | 28 ft | ★★★★ | ★★ | Heavy machine gun | Light missiles | **Jetpack** (shorter) |
-| 3 | **Warden** | 35 ft | ★★★ | ★★★ | Autocannon | Shotgun burst | Shield bubble (blocks frontal fire) |
-| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Flamethrower / laser | Grenade launcher | Stomp (knockback + damages pilots nearby) |
-| 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Can crush shrubs/small trees, immune to mud slow |
+| 3 | **Warden** | 35 ft | ★★★ | ★★★ | Autocannon | Shotgun burst | Ground thrusters; shield bubble (later) |
+| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Flamethrower / laser | Grenade launcher | Ground thrusters; stomp (later) |
+| 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Ground thrusters; crushes trees, immune to mud slow |
 
 - Small mechs are fast and fragile; big mechs are slow tanks.
 - **Current numbers** (in `shared/src/mechs/defs.ts`, tuned in playtesting):
 
 | Mech | Height | Armour | Speed (px/s) | Primary (LMB) | Secondary (RMB) | Special |
 |---|---|---|---|---|---|---|
-| Scout | 20 ft | 300 | 165 | Twin machine guns | — | Jetpack (3 s fuel) |
+| Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
 | Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
-| Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Flattens bushes |
-| Breaker | 42 ft | 820 | 85 | Flamethrower (burns trees fast) | Grenade launcher (lobbed) | Pushes trees over |
-| Titan | 50 ft | 1150 | 62 | Rocket salvo (4 rockets) | Heavy cannon | Crushes trees, ignores mud |
+| Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
+| Breaker | 42 ft | 820 | 94 | Flamethrower (burns trees fast) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
+| Titan | 50 ft | 1150 | 68 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
 - Rockets and grenades come down where you aim; bullets and shells fly on until they hit something.
-- Walking mechs can't enter deep water; jetpack mechs can fly over it (if fuel runs out over deep water the mech scrambles to the nearest shore and takes a little damage).
+- **Deep water**: every mech can wade through it at half speed (the legs disappear under the surface). Jetpack mechs can also fly over it. Pilots on foot swim slowly.
+- **Ground thrusters** (Warden, Breaker, Titan): hold Space while moving for a burst of speed. The feet stay on the ground; it drains a fuel bar that refills after a short rest, like the jetpack. Thrusting heavies smash trees even faster.
+- **Art**: each mech has its own paint scheme (Scout gunmetal and brass, Striker white and yellow, Warden blue and gold, Breaker red, Titan dark steel on tank-track feet). The owner's team colour shows on stripes, lights and a ring on the ground. Pilots climb in and out at the front, where the canopy opens.
 - The Warden's shield and the Breaker's stomp (Section 3 specials) are planned for a later step. Speed, turn rate, hitbox size, and armor all scale with height.
 - **Jetpack**: hold Space to rise. While airborne the mech ignores terrain slowdown and water, and only anti-air weapons (missiles, flak) hit it at full damage; other weapons do reduced damage (proposal, tune in playtesting). It drains a fuel bar. **A mech carrying a flag cannot fly.**
 - Mechs have two weapon slots (primary/secondary) plus a special ability.

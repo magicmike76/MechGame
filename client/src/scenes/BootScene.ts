@@ -50,6 +50,7 @@ export class BootScene extends Phaser.Scene {
     TEAM_COLORS.forEach((color, slot) => {
       for (const classId of MECH_ORDER) {
         for (let f = 0; f < WALK_FRAMES; f++) add(`mech_${classId}_${slot}_${f}`, paintMechBody(classId, color, f));
+        add(`mech_${classId}_${slot}_open`, paintMechBody(classId, color, 0, true));
         add(`arm_${classId}_${slot}`, paintMechArm(classId, color));
       }
     });

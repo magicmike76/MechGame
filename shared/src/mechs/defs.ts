@@ -29,6 +29,11 @@ export interface WeaponDef {
   treeMultiplier: number;
   /** Where the barrel is: distance in front of the mech, and height above the ground (px). */
   mount: { forward: number; height: number };
+  /**
+   * Limited ammo (optional): the weapon holds this many rounds and reloads one round every
+   * `reload` seconds once it hasn't fired for `delay` seconds. Hard-hitting but runs dry quickly.
+   */
+  ammo?: { max: number; reload: number; delay: number };
 }
 
 export interface JetpackDef {
@@ -37,6 +42,14 @@ export interface JetpackDef {
   riseSpeed: number; // px/s
   regenDelay: number; // seconds on the ground before refuelling starts
   regenRate: number; // fuel seconds regained per second
+}
+
+/** Ground thrusters for mechs without a jetpack: a burst of speed that keeps the feet on the ground. */
+export interface ThrusterDef {
+  speedMultiplier: number;
+  fuel: number; // seconds of thrust
+  regenDelay: number;
+  regenRate: number;
 }
 
 export interface MechDef {
@@ -57,6 +70,7 @@ export interface MechDef {
   flattensBushes: boolean;
   mudImmune: boolean;
   jetpack?: JetpackDef;
+  thrusters?: ThrusterDef;
   primary: WeaponDef;
   secondary?: WeaponDef;
   /** Camera zoom while piloting (bigger mechs see more of the map). */
@@ -77,7 +91,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
   scout: {
     id: 'scout',
     name: 'Scout',
-    role: 'Fast and light. Twin machine guns and a jetpack.',
+    role: 'Fast and light. Twin machine guns, rocket pods and a jetpack.',
     heightFt: 20,
     height: 40,
     radius: 10,
@@ -89,6 +103,18 @@ export const MECHS: Record<MechClassId, MechDef> = {
     mudImmune: false,
     jetpack: { maxAltitude: 34, fuel: 3, riseSpeed: 70, regenDelay: 1, regenRate: 0.6 },
     primary: weapon({ name: 'Twin machine guns', kind: 'bullet', damage: 8, interval: 0.075, speed: 720, range: 480, spread: 0.05, mount: { forward: 10, height: 24 } }),
+    secondary: weapon({
+      name: 'Rocket pods',
+      kind: 'rocket',
+      damage: 30,
+      interval: 0.16,
+      speed: 520,
+      range: 560,
+      spread: 0.05,
+      splash: 14,
+      ammo: { max: 8, reload: 0.9, delay: 1 },
+      mount: { forward: -2, height: 38 },
+    }),
     zoom: 2.0,
   },
   striker: {
@@ -112,7 +138,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
   warden: {
     id: 'warden',
     name: 'Warden',
-    role: 'Balanced all-rounder. Autocannon and a close-range shotgun.',
+    role: 'Balanced all-rounder. Autocannon, close-range shotgun and ground thrusters.',
     heightFt: 35,
     height: 70,
     radius: 16,
@@ -122,6 +148,7 @@ export const MECHS: Record<MechClassId, MechDef> = {
     crush: 60,
     flattensBushes: true,
     mudImmune: false,
+    thrusters: { speedMultiplier: 1.7, fuel: 2.5, regenDelay: 1.2, regenRate: 0.5 },
     primary: weapon({ name: 'Autocannon', kind: 'shell', damage: 30, interval: 0.32, speed: 620, range: 560, spread: 0.02, splash: 12, mount: { forward: 16, height: 40 } }),
     secondary: weapon({ name: 'Shotgun burst', kind: 'bullet', damage: 10, interval: 1, speed: 600, range: 230, spread: 0.3, pellets: 7, mount: { forward: 16, height: 40 } }),
     zoom: 1.6,
@@ -129,16 +156,17 @@ export const MECHS: Record<MechClassId, MechDef> = {
   breaker: {
     id: 'breaker',
     name: 'Breaker',
-    role: 'Heavy brawler. Flamethrower and grenade launcher. Pushes trees over.',
+    role: 'Heavy brawler. Flamethrower, grenade launcher and ground thrusters. Pushes trees over.',
     heightFt: 42,
     height: 84,
     radius: 20,
     maxHp: 820,
-    speed: 85,
+    speed: 94,
     acceleration: 3,
     crush: 160,
     flattensBushes: true,
     mudImmune: false,
+    thrusters: { speedMultiplier: 1.75, fuel: 2.2, regenDelay: 1.3, regenRate: 0.45 },
     primary: weapon({ name: 'Flamethrower', kind: 'flame', damage: 5, interval: 0.045, speed: 240, range: 160, spread: 0.22, pellets: 2, treeMultiplier: 4, mount: { forward: 20, height: 44 } }),
     secondary: weapon({ name: 'Grenade launcher', kind: 'grenade', damage: 70, interval: 1.4, speed: 330, range: 420, spread: 0.02, splash: 42, mount: { forward: 6, height: 70 } }),
     zoom: 1.45,
@@ -146,16 +174,17 @@ export const MECHS: Record<MechClassId, MechDef> = {
   titan: {
     id: 'titan',
     name: 'Titan',
-    role: 'Slow walking fortress. Rocket salvos and a heavy cannon. Crushes trees, ignores mud.',
+    role: 'Walking fortress on tracked feet. Rocket salvos, heavy cannon and ground thrusters. Crushes trees, ignores mud.',
     heightFt: 50,
     height: 100,
     radius: 25,
     maxHp: 1150,
-    speed: 62,
+    speed: 68,
     acceleration: 2.2,
     crush: 500,
     flattensBushes: true,
     mudImmune: true,
+    thrusters: { speedMultiplier: 1.8, fuel: 2, regenDelay: 1.5, regenRate: 0.4 },
     primary: weapon({ name: 'Rocket salvo', kind: 'rocket', damage: 46, interval: 2.4, speed: 400, range: 720, spread: 0.07, splash: 36, salvo: 4, salvoGap: 0.12, mount: { forward: 8, height: 84 } }),
     secondary: weapon({ name: 'Heavy cannon', kind: 'shell', damage: 95, interval: 1.6, speed: 780, range: 680, spread: 0.005, splash: 24, mount: { forward: 26, height: 56 } }),
     zoom: 1.3,
@@ -169,7 +198,7 @@ export const MECH_ORDER: MechClassId[] = ['scout', 'striker', 'warden', 'breaker
 export const MECH_COOLDOWN_SECONDS = 30;
 
 /** Time to climb into a mech. */
-export const BOARDING_SECONDS = 0.6;
+export const BOARDING_SECONDS = 0.8;
 
 /** How close a pilot must be to a mech's edge to climb in. */
 export const BOARD_REACH = 16;
@@ -177,13 +206,13 @@ export const BOARD_REACH = 16;
 /** HP a pilot has after their mech is destroyed and they're thrown out. */
 export const EJECT_HP = 25;
 
-/** Movement speed multipliers for mechs (deep water is impassable unless flying). */
+/** Movement speed multipliers for mechs. Mechs are tall enough to wade through deep water, slowly. */
 export const TERRAIN_SPEED_MECH: Record<number, number> = {
   [Terrain.Grass]: 1,
   [Terrain.Dirt]: 1,
   [Terrain.Rock]: 1.05,
   [Terrain.ShallowWater]: 0.75,
-  [Terrain.DeepWater]: 1, // only reachable while flying
+  [Terrain.DeepWater]: 0.5,
   [Terrain.Mud]: 0.6,
   [Terrain.Sand]: 0.65,
 };

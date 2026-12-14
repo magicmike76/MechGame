@@ -12,7 +12,7 @@ export interface PlayerInput {
   fire: boolean;
   /** Secondary weapon (right mouse button). */
   fire2: boolean;
-  /** Jetpack thrust (held). */
+  /** Jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan), held. */
   jet: boolean;
   /** Enter / exit a mech. True only on the tick the key was pressed. */
   interact: boolean;
@@ -23,7 +23,11 @@ export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDista
 export interface Pilot {
   id: number;
   slot: number;
+  /** Pilots on the same team can't hurt each other. In free-for-all everyone has their own team. */
+  team: number;
   name: string;
+  /** Controlled by the computer. */
+  bot: boolean;
   x: number;
   y: number;
   angle: number;
@@ -37,6 +41,8 @@ export interface Pilot {
   moving: boolean;
   /** The mech this pilot is driving, if any. */
   mechId: number | null;
+  /** Brief protection after respawning (seconds left). */
+  spawnShield: number;
   /** Climbing into a mech: which one and how long is left. */
   boarding: { mechId: number; remaining: number } | null;
 }
@@ -64,8 +70,16 @@ export interface Mech {
   reservedBy: number | null;
   /** Height above the ground while using the jetpack. */
   altitude: number;
+  /** Jetpack or thruster fuel, in seconds of thrust. */
   fuel: number;
   fuelRegenWait: number;
+  /** Ground thrusters firing this tick. */
+  boosting: boolean;
+  /** Rounds left in a limited-ammo secondary weapon. */
+  secondaryAmmo: number;
+  ammoRegenWait: number;
+  /** Seconds since the mech last took damage (for smoke and hit flashes). */
+  lastHitAgo: number;
   primaryCooldown: number;
   secondaryCooldown: number;
   /** Remaining shots of salvos in progress. */
@@ -77,7 +91,11 @@ export interface Mech {
 
 export interface Bullet {
   id: number;
+  /** Pilot who fired it. */
   ownerId: number;
+  /** Team of the shooter: it can't hurt anyone on that team. */
+  ownerTeam: number;
+  weapon: string;
   /** Mech that fired it (it can't hit itself). */
   ownerMechId: number | null;
   kind: ProjectileKind;
@@ -112,7 +130,7 @@ export interface TrainingTarget {
 export type GameEvent =
   | { type: 'shot'; ownerId: number; x: number; y: number; angle: number; kind: ProjectileKind; height: number }
   | { type: 'impact'; x: number; y: number; surface: 'tree' | 'rock' | 'edge' | 'water' | 'ground' | 'mech'; height: number }
-  | { type: 'hit'; targetId: number; x: number; y: number; damage: number }
+  | { type: 'hit'; targetId: number; x: number; y: number; damage: number; attackerId: number | null }
   | { type: 'destroyed'; targetId: number; x: number; y: number }
   | { type: 'respawn'; targetId: number }
   | { type: 'explosion'; x: number; y: number; radius: number }
@@ -121,5 +139,15 @@ export type GameEvent =
   | { type: 'propDestroyed'; propId: number; x: number; y: number; angle: number }
   | { type: 'boarded'; pilotId: number; mechId: number }
   | { type: 'exited'; pilotId: number; mechId: number }
-  | { type: 'mechDestroyed'; mechId: number; x: number; y: number; pilotId: number | null }
+  | { type: 'mechDestroyed'; mechId: number; x: number; y: number; pilotId: number | null; killerId: number | null; weapon: string }
+  /** A pilot was killed. killerId is the pilot who did it (null if nobody, e.g. the map). */
+  | { type: 'killed'; victimId: number; killerId: number | null; weapon: string; x: number; y: number }
   | { type: 'mechReady'; mechId: number };
+
+/** Score for one pilot in the current match. */
+export interface PilotStats {
+  kills: number;
+  deaths: number;
+  mechsDestroyed: number;
+  damageDealt: number;
+}
