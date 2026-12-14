@@ -39,6 +39,8 @@ export function bulletHeight(b: Bullet): number {
   // Homing missiles fly level, sinking only a little.
   if (b.homing) return Math.max(AIM_HEIGHT, b.startHeight * (1 - t * 0.5));
   if (b.kind === 'grenade') return b.startHeight * (1 - t) + 4 * 40 * t * (1 - t);
+  // Scorpion venom: a short, low lob.
+  if (b.kind === 'venom') return b.startHeight * (1 - t) + 4 * 10 * t * (1 - t) + 4 * t;
   if (b.kind === 'rocket') return b.startHeight * (1 - t) + 3 * t;
   return b.startHeight + (AIM_HEIGHT - b.startHeight) * t;
 }

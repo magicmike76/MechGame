@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BOT_DIFFICULTIES, CAPTURE_LIMITS, ENVIRONMENTS, MATCH_MINUTES, MATCH_MODES, MECH_ORDER, TEAM_SETUPS, teamSetupsFor } from '@mech/shared';
+import { BOT_DIFFICULTIES, CAPTURE_LIMITS, ENVIRONMENTS, MATCH_MINUTES, MATCH_MODES, MECH_ORDER, TEAM_SETUPS, WILDLIFE_LEVELS, teamSetupsFor } from '@mech/shared';
 import { ART_RES } from '../render/mechArt.ts';
 import {
   DIFFICULTY_NAMES,
@@ -8,6 +8,7 @@ import {
   MODE_NAMES,
   TEAM_COLORS,
   TEAM_NAMES,
+  WILDLIFE_NAMES,
   fitTeamsToMode,
   loadSettings,
   pilotName,
@@ -26,7 +27,7 @@ interface Row {
 }
 
 /**
- * The match lobby: pick the mode, environment, time limit, teams and bot difficulty, then start.
+ * The match lobby: pick the mode, environment, time limit, teams, bot difficulty and wildlife, then start.
  * Keyboard (arrows + Enter) or mouse. Online rooms with codes and nicknames come in Phase 10.
  */
 export class LobbyScene extends Phaser.Scene {
@@ -78,6 +79,7 @@ export class LobbyScene extends Phaser.Scene {
       },
       { label: 'Teams', value: () => TEAM_SETUPS[s.teams].name, change: (d) => (s.teams = cycle(teamSetupsFor(s.mode), s.teams, d)) },
       { label: 'Bots', value: () => DIFFICULTY_NAMES[s.difficulty], change: (d) => (s.difficulty = cycle(BOT_DIFFICULTIES, s.difficulty, d)) },
+      { label: 'Wildlife', value: () => WILDLIFE_NAMES[s.wildlife], change: (d) => (s.wildlife = cycle(WILDLIFE_LEVELS, s.wildlife, d)) },
     ];
 
     this.add.text(0, 0, 'MECH ARENA', { fontFamily: FONT, fontSize: '54px', color: '#e8eedd', fontStyle: 'bold' }).setOrigin(0.5).setName('title');
@@ -178,16 +180,16 @@ export class LobbyScene extends Phaser.Scene {
     // Mechs along the bottom, left to right from small to big.
     const spacing = Math.min(170, width / 6);
     this.mechs.forEach((m, i) => m.setPosition(cx + (i - 2) * spacing, height - 10).setAlpha(0.85));
-    const y0 = top + 110;
+    const y0 = top + 100;
     this.rows.forEach((_, i) => {
       const t = this.rowTexts[i];
-      const y = y0 + i * 40;
+      const y = y0 + i * 36;
       t.label.setPosition(cx - 140, y);
       t.left.setPosition(cx - 100, y);
       t.value.setPosition(cx + 110, y);
       t.right.setPosition(cx + 320, y);
     });
-    this.slotsText.setPosition(cx, y0 + this.rows.length * 40 + 6);
+    this.slotsText.setPosition(cx, y0 + this.rows.length * 36 + 6);
     this.refresh();
   }
 

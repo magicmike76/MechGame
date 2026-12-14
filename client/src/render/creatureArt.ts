@@ -1,0 +1,547 @@
+import type { Species } from '@mech/shared';
+import type { SpriteArt } from './sprites.ts';
+
+/**
+ * Wildlife, painted at 3x resolution (drawn at 1/3 scale). Each creature is seen from the side,
+ * facing right (the game mirrors it for left), with 4 walk frames and an attack frame:
+ * - Tiger: orange with black stripes; pounces with its front paws out and jaws open.
+ * - Scorpion: dark brown armour, big pincers, tail curled over its back; strikes with the sting.
+ * - Alligator: long, low and olive green with a ridged back; snaps its jaws open.
+ * Dens are painted ground decals: a flattened lair with bones, a sand burrow, a mud nest with eggs.
+ *
+ * Coordinates are world px with the origin at the feet (ground contact), y down.
+ */
+export const CREATURE_ART_RES = 3;
+export const CREATURE_FRAMES = 4;
+export type CreatureFrame = number | 'attack';
+
+const SIZES: Record<Species, { w: number; h: number; footX: number; footY: number }> = {
+  tiger: { w: 64, h: 36, footX: 30, footY: 33 },
+  scorpion: { w: 56, h: 36, footX: 26, footY: 33 },
+  alligator: { w: 80, h: 26, footX: 38, footY: 22 },
+};
+
+type Ctx = CanvasRenderingContext2D;
+
+function canvasFor(w: number, h: number, footX: number, footY: number): [HTMLCanvasElement, Ctx] {
+  const c = document.createElement('canvas');
+  c.width = w * CREATURE_ART_RES;
+  c.height = h * CREATURE_ART_RES;
+  const ctx = c.getContext('2d')!;
+  ctx.scale(CREATURE_ART_RES, CREATURE_ART_RES);
+  ctx.translate(footX, footY);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  return [c, ctx];
+}
+
+export function paintCreature(species: Species, frame: CreatureFrame): SpriteArt {
+  const { w, h, footX, footY } = SIZES[species];
+  const [canvas, ctx] = canvasFor(w, h, footX, footY);
+  const attack = frame === 'attack';
+  const phase = attack ? 0 : (frame / CREATURE_FRAMES) * Math.PI * 2;
+  if (species === 'tiger') paintTiger(ctx, phase, attack);
+  else if (species === 'scorpion') paintScorpion(ctx, phase, attack);
+  else paintAlligator(ctx, phase, attack);
+  return { canvas, originX: footX / w, originY: footY / h };
+}
+
+// ───────────────────────────── helpers ─────────────────────────────
+
+const OUTLINE = 'rgba(15,10,5,0.75)';
+
+function limb(ctx: Ctx, pts: [number, number][], width: number, color: string, outline = OUTLINE): void {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = width + 1;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function ellipse(ctx: Ctx, x: number, y: number, rx: number, ry: number, fill: string | CanvasGradient, rot = 0, stroke: string | null = OUTLINE, lw = 0.7): void {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+}
+
+function vGrad(ctx: Ctx, y0: number, y1: number, stops: [number, string][]): CanvasGradient {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  for (const [t, c] of stops) g.addColorStop(t, c);
+  return g;
+}
+
+/** A two-segment leg from the hip: swing (radians, + = forward) bends at the knee. */
+function leg(ctx: Ctx, hx: number, hy: number, upper: number, lower: number, swing: number, knee: number, width: number, color: string, paw: string): void {
+  const a1 = Math.PI / 2 - swing; // straight down when swing = 0
+  const kx = hx + Math.cos(a1) * upper;
+  const ky = hy + Math.sin(a1) * upper;
+  const a2 = a1 + knee;
+  const fx = kx + Math.cos(a2) * lower;
+  const fy = Math.min(0, ky + Math.sin(a2) * lower);
+  limb(ctx, [[hx, hy], [kx, ky], [fx, fy]], width, color);
+  ellipse(ctx, fx + 1, fy - 0.6, width * 0.65, width * 0.42, paw, 0, OUTLINE, 0.5);
+}
+
+// ───────────────────────────── tiger ─────────────────────────────
+
+const TIGER = { fur: '#ec8a2e', dark: '#b85a17', light: '#f8c27a', cream: '#f6ead2', stripe: '#1c140e' };
+
+function paintTiger(ctx: Ctx, phase: number, attack: boolean): void {
+  const lift = attack ? -4 : Math.abs(Math.sin(phase)) * -0.8;
+  ctx.save();
+  // Ground shadow is drawn by the game; body bob.
+  ctx.translate(0, lift);
+  const swing = (o: number) => (attack ? 0 : Math.sin(phase + o) * 0.55);
+
+  // Far legs (darker, behind the body).
+  const farFur = '#a9551a';
+  if (attack) {
+    leg(ctx, 10, -12, 7, 7, 1.1, -0.2, 3.4, farFur, farFur);
+    leg(ctx, -11, -12, 7, 8, -0.8, 0.4, 3.8, farFur, farFur);
+  } else {
+    leg(ctx, 10, -12, 6.5, 6.5, swing(Math.PI), 0.25, 3.4, farFur, farFur);
+    leg(ctx, -11, -12, 6.5, 7, swing(0), 0.45, 3.8, farFur, farFur);
+  }
+
+  // Tail: a long curve with bands and a black tip.
+  const sway = attack ? -3 : Math.sin(phase) * 2;
+  ctx.beginPath();
+  ctx.moveTo(-15, -15);
+  ctx.quadraticCurveTo(-24, -14 + sway, -29, -21 + sway);
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = TIGER.fur;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.setLineDash([1.6, 2.2]);
+  ctx.strokeStyle = TIGER.stripe;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ellipse(ctx, -29, -21.5 + sway, 1.8, 1.6, TIGER.stripe, 0, null);
+
+  // Body.
+  ctx.save();
+  if (attack) {
+    ctx.translate(0, -14);
+    ctx.rotate(-0.12);
+    ctx.translate(0, 14);
+  }
+  const body = vGrad(ctx, -21, -7, [
+    [0, TIGER.dark],
+    [0.35, TIGER.fur],
+    [0.75, TIGER.light],
+    [1, TIGER.cream],
+  ]);
+  ellipse(ctx, 0, -14, 17, 7, body);
+  // Stripes over the back.
+  ctx.strokeStyle = TIGER.stripe;
+  ctx.lineWidth = 1.3;
+  for (const sx of [-12, -8, -4, 0, 4, 8]) {
+    ctx.beginPath();
+    ctx.moveTo(sx - 1, -20.5);
+    ctx.quadraticCurveTo(sx + 1.5, -16, sx - 0.5, -11.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Near legs.
+  if (attack) {
+    leg(ctx, 11, -13, 8, 8, 1.35, -0.3, 4, TIGER.fur, TIGER.cream);
+    leg(ctx, -10, -12, 7, 8, -0.6, 0.5, 4.4, TIGER.fur, TIGER.cream);
+  } else {
+    leg(ctx, 11, -12, 6.5, 6.5, swing(0), 0.25, 4, TIGER.fur, TIGER.cream);
+    leg(ctx, -10, -12, 6.5, 7, swing(Math.PI), 0.45, 4.4, TIGER.fur, TIGER.cream);
+  }
+  // Leg stripes.
+  ctx.strokeStyle = TIGER.stripe;
+  ctx.lineWidth = 0.8;
+  for (const lx of [-10, 11]) {
+    ctx.beginPath();
+    ctx.moveTo(lx - 1.5, -9);
+    ctx.lineTo(lx + 1.5, -8);
+    ctx.stroke();
+  }
+
+  // Head.
+  const hx = attack ? 20 : 17.5;
+  const hy = attack ? -20 : -18;
+  ellipse(ctx, hx - 1, hy + 2, 5.5, 5, TIGER.cream, 0, null); // cheek ruff
+  ellipse(ctx, hx, hy, 6.2, 5.8, vGrad(ctx, hy - 6, hy + 6, [[0, TIGER.dark], [0.4, TIGER.fur], [1, TIGER.light]]));
+  // Ears.
+  for (const ex of [-3, 1.5]) {
+    ctx.beginPath();
+    ctx.moveTo(hx + ex - 1.8, hy - 4.5);
+    ctx.lineTo(hx + ex, hy - 8.2);
+    ctx.lineTo(hx + ex + 1.8, hy - 4.5);
+    ctx.closePath();
+    ctx.fillStyle = TIGER.fur;
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  }
+  // Head stripes.
+  ctx.strokeStyle = TIGER.stripe;
+  ctx.lineWidth = 0.9;
+  for (const k of [-2.5, 0]) {
+    ctx.beginPath();
+    ctx.moveTo(hx + k, hy - 5.4);
+    ctx.lineTo(hx + k + 0.6, hy - 2.6);
+    ctx.stroke();
+  }
+  // Muzzle, mouth, nose and eye.
+  if (attack) {
+    // Jaws wide open.
+    ctx.beginPath();
+    ctx.moveTo(hx + 3, hy + 0.5);
+    ctx.lineTo(hx + 10, hy - 1.5);
+    ctx.lineTo(hx + 9, hy + 5);
+    ctx.closePath();
+    ctx.fillStyle = '#7a1d1d';
+    ctx.fill();
+    ellipse(ctx, hx + 6.5, hy - 1.5, 3.8, 2.2, TIGER.cream, -0.25);
+    ellipse(ctx, hx + 6, hy + 4.2, 3.2, 1.6, TIGER.cream, 0.35);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(hx + 7.5, hy - 0.2, 0.8, 1.6);
+    ctx.fillRect(hx + 6.2, hy + 2.2, 0.8, 1.4);
+  } else {
+    ellipse(ctx, hx + 5, hy + 1.6, 3.4, 2.6, TIGER.cream);
+  }
+  ellipse(ctx, hx + (attack ? 9.8 : 8), hy + (attack ? -2.4 : 0.6), 1.2, 0.9, '#3a2320', 0, null);
+  ellipse(ctx, hx + 2.6, hy - 1.6, 1.3, 1, '#f2c230', 0, '#1a1208', 0.4);
+  ellipse(ctx, hx + 2.9, hy - 1.6, 0.45, 0.8, '#1a1208', 0, null);
+  ctx.restore();
+}
+
+// ───────────────────────────── scorpion ─────────────────────────────
+
+const SCORP = { shell: '#5a3219', dark: '#2e180b', light: '#a7683a', leg: '#4a2a15', sting: '#e0c48a' };
+
+function paintScorpion(ctx: Ctx, phase: number, attack: boolean): void {
+  // Legs fan out: the back pair reaches back, the front pair forward.
+  const legXs = [-7, -3, 1, 5];
+  const legFoot = (i: number, step: number, near: boolean) => {
+    const lx = legXs[i];
+    const fan = (i - 1.5) * 3.2;
+    const kx = lx + fan * 0.6 + (near ? 1.5 : -1.5);
+    return [
+      [lx, near ? -5 : -7],
+      [kx + step * 0.4, near ? -10.5 : -12],
+      [lx + fan * 1.5 + step + (near ? 1.5 : -1.5), 0],
+    ] as [number, number][];
+  };
+  legXs.forEach((_, i) => limb(ctx, legFoot(i, attack ? 0 : Math.sin(phase + i * 1.6 + Math.PI) * 1.8, false), 1.3, '#2c180a'));
+
+  // Tail: a chain of overlapping segments curling over the back to the sting.
+  const tail: [number, number][] = attack
+    ? [[-11, -9], [-14.5, -15], [-12, -22], [-5, -26.5], [2.5, -26], [8.5, -22]]
+    : [[-11, -9], [-16, -14], [-16.5, -21], [-12.5, -26], [-6, -27.5], [-1, -25]];
+  const segs: [number, number, number][] = [];
+  for (let i = 0; i < tail.length - 1; i++) {
+    const [x0, y0] = tail[i];
+    const [x1, y1] = tail[i + 1];
+    for (let k = 0; k < 3; k++) {
+      const t = k / 3;
+      segs.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 3.4 - ((i * 3 + k) / (tail.length * 3)) * 1.6]);
+    }
+  }
+  for (const [x, y, r] of segs) ellipse(ctx, x, y, r + 0.5, r + 0.5, SCORP.dark, 0, null);
+  segs.forEach(([x, y, r], i) => {
+    ellipse(ctx, x, y, r, r, vGrad(ctx, y - r, y + r, [[0, SCORP.light], [0.5, SCORP.shell], [1, SCORP.dark]]), 0, null);
+    if (i % 3 === 0) ellipse(ctx, x, y, r, r, 'rgba(0,0,0,0)', 0, 'rgba(20,10,4,0.6)', 0.5);
+  });
+  // Venom bulb and sting.
+  const [bx, by] = tail[tail.length - 1];
+  const sx = bx + (attack ? 3.5 : 2.2);
+  const sy = by + (attack ? 3.5 : 3.2);
+  ellipse(ctx, sx - 1.2, sy - 1.4, 3.1, 2.5, vGrad(ctx, sy - 4, sy, [[0, '#d39a5c'], [1, '#6e3d1a']]));
+  ctx.beginPath();
+  ctx.moveTo(sx + 0.8, sy - 0.5);
+  ctx.quadraticCurveTo(sx + 4, sy + 0.5, sx + 3.4, sy + 3.8);
+  ctx.strokeStyle = SCORP.dark;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = SCORP.sting;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  // Body: plated abdomen and the head shield.
+  ellipse(ctx, -2, -7.5, 11.5, 4.8, vGrad(ctx, -12, -3, [[0, SCORP.light], [0.45, SCORP.shell], [1, SCORP.dark]]));
+  ctx.strokeStyle = 'rgba(20,10,4,0.7)';
+  ctx.lineWidth = 0.7;
+  for (const px of [-9, -5.5, -2, 1.5]) {
+    ctx.beginPath();
+    ctx.moveTo(px, -12);
+    ctx.quadraticCurveTo(px + 1.2, -7.5, px, -3.2);
+    ctx.stroke();
+  }
+  ellipse(ctx, 8, -7.5, 5.2, 4.3, vGrad(ctx, -12, -3, [[0, '#b5774a'], [0.5, '#64391d'], [1, SCORP.dark]]));
+  ellipse(ctx, 10.6, -10.2, 0.7, 0.6, '#1a0d05', 0, null);
+  ellipse(ctx, 9.3, -10.6, 0.6, 0.5, '#1a0d05', 0, null);
+
+  // Near legs.
+  legXs.forEach((_, i) => limb(ctx, legFoot(i, attack ? 0 : Math.sin(phase + i * 1.6) * 1.8, true), 1.6, SCORP.leg));
+
+  // Pincers: a thick arm and a big claw, snapping forward when attacking.
+  const reach = attack ? 4 : Math.sin(phase) * 0.6;
+  const ax = 11;
+  const ay = -7.5;
+  const ex = ax + 5 + reach;
+  const ey = ay - 3.5;
+  limb(ctx, [[ax, ay], [ax + 2.5, ay - 2.5], [ex, ey]], 3, SCORP.shell);
+  const cx = ex + 5;
+  const cy = ey + 0.3;
+  ellipse(ctx, cx - 0.5, cy, 5.2, 3.4, vGrad(ctx, cy - 3.5, cy + 3.5, [[0, '#c18452'], [0.55, SCORP.shell], [1, SCORP.dark]]), -0.15);
+  const open = attack ? 0.7 : 0.3;
+  for (const [w, col] of [[2.4, SCORP.dark], [1.3, '#8a5530']] as [number, string][]) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(cx + 3.5, cy - 1.2);
+    ctx.quadraticCurveTo(cx + 7, cy - 3 - open * 3, cx + 9, cy - 0.8 - open * 2);
+    ctx.moveTo(cx + 3.5, cy + 1.2);
+    ctx.quadraticCurveTo(cx + 7, cy + 2.2 + open * 2, cx + 8.6, cy + 0.6 + open);
+    ctx.stroke();
+  }
+}
+
+// ───────────────────────────── alligator ─────────────────────────────
+
+const GATOR = { skin: '#4e6a33', dark: '#2c3d1c', light: '#7f9450', belly: '#cfc893', scute: '#25331a' };
+
+function paintAlligator(ctx: Ctx, phase: number, attack: boolean): void {
+  const tailSway = attack ? -1 : Math.sin(phase) * 1.2;
+  const swing = (o: number) => (attack ? 0 : Math.sin(phase + o) * 0.6);
+
+  // Far legs.
+  leg(ctx, 9, -5, 3.5, 3, swing(Math.PI) - 0.5, 0.9, 2.4, '#33461f', '#33461f');
+  leg(ctx, -11, -5, 3.5, 3, swing(0) - 0.5, 0.9, 2.6, '#33461f', '#33461f');
+
+  // Tail: tapering to a point, with a ridge of scutes.
+  ctx.beginPath();
+  ctx.moveTo(-13, -10.5);
+  ctx.quadraticCurveTo(-26, -9 + tailSway, -37, -6 + tailSway * 1.8);
+  ctx.quadraticCurveTo(-26, -3.5 + tailSway, -13, -2.5);
+  ctx.closePath();
+  ctx.fillStyle = vGrad(ctx, -11, -2, [[0, GATOR.light], [0.4, GATOR.skin], [1, GATOR.dark]]);
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.fillStyle = GATOR.scute;
+  for (let i = 0; i < 6; i++) {
+    const t = i / 6;
+    const x = -14 - t * 21;
+    const y = -10.3 + t * 3.6 + tailSway * t * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 1.2, y + 0.4);
+    ctx.lineTo(x, y - 1.6 * (1 - t * 0.6));
+    ctx.lineTo(x + 1.2, y + 0.4);
+    ctx.fill();
+  }
+
+  // Body.
+  ellipse(ctx, 0, -6.5, 15, 5, vGrad(ctx, -11.5, -1.5, [[0, GATOR.light], [0.35, GATOR.skin], [0.8, GATOR.dark], [1, GATOR.belly]]));
+  ctx.fillStyle = GATOR.scute;
+  for (let i = 0; i < 8; i++) {
+    const x = -11 + i * 3.2;
+    ellipse(ctx, x, -11 + Math.abs(x) * 0.02, 1.2, 0.9, GATOR.scute, 0, null);
+    ellipse(ctx, x + 1.4, -9.3, 0.9, 0.6, '#3b5126', 0, null);
+  }
+
+  // Head and jaws.
+  const hinge = { x: 14, y: -6.5 };
+  const open = attack ? 0.42 : 0;
+  // Lower jaw.
+  ctx.save();
+  ctx.translate(hinge.x, hinge.y);
+  ctx.rotate(open * 0.7);
+  ctx.beginPath();
+  ctx.moveTo(-1, 0);
+  ctx.lineTo(19, 1.2);
+  ctx.quadraticCurveTo(20, 3, 17, 3.4);
+  ctx.lineTo(-1, 4.5);
+  ctx.closePath();
+  ctx.fillStyle = GATOR.belly;
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 0.6;
+  ctx.stroke();
+  if (attack) {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 6; i++) ctx.fillRect(3 + i * 2.6, 0.2, 0.7, -1.4);
+  }
+  ctx.restore();
+  // Mouth inside.
+  if (attack) {
+    ctx.beginPath();
+    ctx.moveTo(hinge.x, hinge.y);
+    ctx.lineTo(hinge.x + 17, hinge.y - 7);
+    ctx.lineTo(hinge.x + 17, hinge.y + 7);
+    ctx.closePath();
+    ctx.fillStyle = '#d98a8a';
+    ctx.fill();
+  }
+  // Upper jaw and skull.
+  ctx.save();
+  ctx.translate(hinge.x, hinge.y);
+  ctx.rotate(-open);
+  ctx.beginPath();
+  ctx.moveTo(-3, -4.8);
+  ctx.quadraticCurveTo(6, -5.2, 19.5, -1.6);
+  ctx.quadraticCurveTo(21, 0, 19, 0.8);
+  ctx.lineTo(-2, 1.4);
+  ctx.closePath();
+  ctx.fillStyle = vGrad(ctx, -5, 1.5, [[0, GATOR.light], [0.5, GATOR.skin], [1, GATOR.dark]]);
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  // Teeth along the closed jaw line.
+  ctx.fillStyle = '#f4f1e0';
+  for (let i = 0; i < 6; i++) {
+    const x = 3 + i * 2.6;
+    ctx.beginPath();
+    ctx.moveTo(x, 0.6);
+    ctx.lineTo(x + 0.5, attack ? 2.4 : 1.9);
+    ctx.lineTo(x + 1, 0.6);
+    ctx.fill();
+  }
+  // Nostril bump and eye.
+  ellipse(ctx, 18.3, -2.2, 1.3, 0.9, GATOR.skin);
+  ellipse(ctx, 18.6, -2.5, 0.45, 0.3, '#111', 0, null);
+  ellipse(ctx, 3.5, -5.2, 2.2, 1.7, GATOR.skin);
+  ellipse(ctx, 3.8, -5.6, 1.2, 0.9, '#e8d23a', 0, '#111', 0.35);
+  ellipse(ctx, 3.9, -5.6, 0.25, 0.8, '#111', 0, null);
+  ctx.restore();
+
+  // Near legs: short and sprawled.
+  leg(ctx, 9, -4, 3.5, 3.2, swing(0) - 0.4, 0.9, 2.8, GATOR.skin, GATOR.dark);
+  leg(ctx, -10, -4, 3.5, 3.4, swing(Math.PI) - 0.4, 0.9, 3, GATOR.skin, GATOR.dark);
+}
+
+// ───────────────────────────── dens ─────────────────────────────
+
+export const DEN_ART = { w: 64, h: 36 };
+
+/** Ground decal for a den, centred on the den. */
+export function paintDen(species: Species): SpriteArt {
+  const { w, h } = DEN_ART;
+  const [canvas, ctx] = canvasFor(w, h, w / 2, h / 2);
+  let seed = species.length * 97;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  if (species === 'tiger') {
+    // Flattened, trampled earth with a few bones.
+    const ground = ctx.createRadialGradient(0, 0, 2, 0, 0, 28);
+    ground.addColorStop(0, 'rgba(92,70,40,0.85)');
+    ground.addColorStop(0.7, 'rgba(110,88,50,0.55)');
+    ground.addColorStop(1, 'rgba(110,88,50,0)');
+    ellipse(ctx, 0, 0, 29, 15, ground, 0, null);
+    ctx.strokeStyle = 'rgba(150,140,70,0.8)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 26; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 18 + rand() * 6;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * 3, y + Math.sin(a) * 1.2 - 1);
+      ctx.stroke();
+    }
+    bone(ctx, -9, 2, 0.4);
+    bone(ctx, 6, -3, -0.7);
+    bone(ctx, 11, 5, 1.2, 0.7);
+    // A skull.
+    ellipse(ctx, -2, 6, 2.6, 2, '#e9e2cc', 0, 'rgba(60,50,40,0.7)', 0.5);
+    ellipse(ctx, -2.8, 6, 0.6, 0.5, '#3a3226', 0, null);
+    ellipse(ctx, -1.2, 6, 0.6, 0.5, '#3a3226', 0, null);
+  } else if (species === 'scorpion') {
+    // A burrow: a ring of piled sand round a dark hole, with pebbles and a bleached rib cage.
+    ellipse(ctx, 0, 0, 22, 11, 'rgba(214,180,120,0.9)', 0, null);
+    ellipse(ctx, 0, -1, 17, 8, 'rgba(236,206,150,0.9)', 0, null);
+    const hole = ctx.createRadialGradient(0, 0, 1, 0, 0, 10);
+    hole.addColorStop(0, '#120a04');
+    hole.addColorStop(0.7, '#3d2612');
+    hole.addColorStop(1, 'rgba(110,80,40,0.8)');
+    ellipse(ctx, 0, 0.5, 10, 4.8, hole, 0, null);
+    for (let i = 0; i < 9; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 16 + rand() * 10;
+      ellipse(ctx, Math.cos(a) * r, Math.sin(a) * r * 0.5, 1 + rand() * 1.2, 0.8 + rand() * 0.6, '#9a8a70', 0, 'rgba(50,40,30,0.6)', 0.4);
+    }
+    ctx.strokeStyle = '#ece6d2';
+    ctx.lineWidth = 0.9;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(18 + i * 2, 7);
+      ctx.quadraticCurveTo(20 + i * 2, 3, 22 + i * 2, 7);
+      ctx.stroke();
+    }
+    bone(ctx, 17, 8, 0, 1.1);
+  } else {
+    // A nest of mud, reeds and twigs with eggs on top.
+    ellipse(ctx, 0, 2, 22, 11, 'rgba(70,58,34,0.95)', 0, null);
+    ellipse(ctx, 0, 0, 17, 8, vGrad(ctx, -8, 8, [[0, '#7b6a40'], [1, '#4b3d22']]), 0, null);
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 34; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 8 + rand() * 12;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r * 0.5;
+      ctx.strokeStyle = rand() < 0.5 ? '#a89660' : '#6f7b3e';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 7, y + (rand() - 0.5) * 2.5);
+      ctx.stroke();
+    }
+    for (const [ex, ey] of [[-3, -1.5], [1.5, -2], [0, 0.5], [4, 0]] as [number, number][]) {
+      ellipse(ctx, ex, ey, 2, 1.5, vGrad(ctx, ey - 1.5, ey + 1.5, [[0, '#fbf8ec'], [1, '#d6cfb4']]), 0, 'rgba(60,50,30,0.6)', 0.4);
+    }
+  }
+  return { canvas, originX: 0.5, originY: 0.5 };
+}
+
+function bone(ctx: Ctx, x: number, y: number, angle: number, scale = 1): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = 'rgba(60,50,40,0.7)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-3.5, 0);
+  ctx.lineTo(3.5, 0);
+  ctx.stroke();
+  ctx.strokeStyle = '#ede6d0';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  for (const ex of [-3.8, 3.8]) {
+    ellipse(ctx, ex, -0.7, 1, 0.8, '#ede6d0', 0, 'rgba(60,50,40,0.6)', 0.35);
+    ellipse(ctx, ex, 0.7, 1, 0.8, '#ede6d0', 0, 'rgba(60,50,40,0.6)', 0.35);
+  }
+  ctx.restore();
+}
+
+/** All creature and den textures: creature_<species>_<0..3|attack>, den_<species>. */
+export function creatureTextures(): [string, SpriteArt][] {
+  const out: [string, SpriteArt][] = [];
+  for (const species of ['tiger', 'scorpion', 'alligator'] as Species[]) {
+    for (let f = 0; f < CREATURE_FRAMES; f++) out.push([`creature_${species}_${f}`, paintCreature(species, f)]);
+    out.push([`creature_${species}_attack`, paintCreature(species, 'attack')]);
+    out.push([`den_${species}`, paintDen(species)]);
+  }
+  return out;
+}

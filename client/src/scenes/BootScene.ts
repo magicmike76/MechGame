@@ -3,6 +3,7 @@ import { biomeTextures } from '../render/biomeArt.ts';
 import { PILOT_FRAMES, PILOT_VIEWS, paintPilotArt } from '../render/pilotArt.ts';
 import { pickupTextures } from '../render/pickupArt.ts';
 import { FLAG_FRAMES, paintFlag } from '../render/flagArt.ts';
+import { creatureTextures } from '../render/creatureArt.ts';
 import { MECH_ORDER, VARIANTS_PER_PROP } from '@mech/shared';
 import { MECH_VIEWS, WALK_FRAMES, paintHealthPod, paintMechArm, paintMechBody, paintScorch, paintShadow } from '../render/mechArt.ts';
 import {
@@ -63,6 +64,7 @@ export class BootScene extends Phaser.Scene {
       add(`arm_${classId}_trim`, paintMechArm(classId, true));
     }
     for (const [key, art] of pickupTextures()) add(key, art);
+    for (const [key, art] of creatureTextures()) add(key, art);
     TEAM_COLORS.forEach((color, team) => {
       for (let f = 0; f < FLAG_FRAMES; f++) add(`flag${team}_${f}`, paintFlag(color, f));
     });

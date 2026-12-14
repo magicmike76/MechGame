@@ -27,6 +27,10 @@ import {
   type Pickup,
   type Flag,
   flagBases,
+  CREATURES,
+  WILDLIFE_LEVELS,
+  type WildlifeLevel,
+  XP,
   LEVEL_XP,
   MAX_LEVEL,
   GEAR,
@@ -54,6 +58,7 @@ import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../
 import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
+import { CREATURE_ART_RES, CREATURE_FRAMES, DEN_ART } from '../render/creatureArt.ts';
 import { type Column, Panel, type Section, type TableRow } from '../render/panel.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
@@ -205,6 +210,8 @@ export class GameScene extends Phaser.Scene {
   private pickupSprites = new Map<number, Phaser.GameObjects.Image>();
   private pickupLabels = new Map<number, Phaser.GameObjects.Text>();
   private flagSprites = new Map<number, Phaser.GameObjects.Image>();
+  private creatureViews = new Map<number, { body: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Image }>();
+  private lastWildWarning = 0;
   private flagLabels = new Map<number, Phaser.GameObjects.Text>();
   private perkText!: Phaser.GameObjects.Text;
   private gearText!: Phaser.GameObjects.Text;
@@ -267,6 +274,7 @@ export class GameScene extends Phaser.Scene {
     this.world.addTrainingTargets(0, 6);
     this.world.addHealthPods();
     this.world.addPickups();
+    this.world.addWildlife(this.settings.wildlife);
     this.podSprites.clear();
     this.accumulator = 0;
     this.lastFrameAt = 0;
@@ -278,6 +286,8 @@ export class GameScene extends Phaser.Scene {
     this.pickupLabels.clear();
     this.flagSprites.clear();
     this.flagLabels.clear();
+    this.creatureViews.clear();
+    this.lastWildWarning = 0;
     this.killFeed = [];
     this.banner = null;
     this.lastDeath = null;
@@ -324,6 +334,19 @@ export class GameScene extends Phaser.Scene {
       this.pickupSprites.set(pk.id, sprite);
       this.pickupLabels.set(pk.id, label);
       worldObjects.push(sprite, label);
+    }
+    for (const den of this.world.dens) {
+      const spot = this.denDecalSpot(den.x, den.y, den.species === 'alligator');
+      worldObjects.push(this.add.image(spot.x, spot.y, `den_${den.species}`).setScale(1 / CREATURE_ART_RES).setDepth(DEPTH_SCORCH + 1));
+    }
+    for (const c of this.world.creatures) {
+      const key = `creature_${c.species}_0`;
+      const view = {
+        shadow: this.add.image(c.x, c.y, 'shadow').setDepth(DEPTH_SHADOWS).setScale(c.radius * 0.03, c.radius * 0.016),
+        body: placeUpright(this.add.image(c.x, c.y, key), key).setScale(1 / CREATURE_ART_RES),
+      };
+      this.creatureViews.set(c.id, view);
+      worldObjects.push(view.shadow, view.body);
     }
     for (const t of this.world.targets) {
       const sprite = placeUpright(this.add.image(t.x, t.y, 'target'), 'target').setDepth(depthFor(t.y));
@@ -498,6 +521,7 @@ export class GameScene extends Phaser.Scene {
     this.syncMechs(dt);
     this.syncPilots();
     this.syncTargets();
+    this.syncCreatures();
     this.syncPods();
     this.syncPickups();
     this.syncFlags();
@@ -661,6 +685,44 @@ export class GameScene extends Phaser.Scene {
         }
         break;
       }
+      case 'creatureAttack': {
+        this.fx.bite(event.x, event.y - 8);
+        const onMe = event.targetId === this.player.id || event.targetId === this.player.mechId;
+        if (onMe && now - this.lastWildWarning > 8000) {
+          this.lastWildWarning = now;
+          const name = CREATURES[event.species].name.toLowerCase();
+          this.showBanner(event.targetId === this.player.id ? `${article(name, true)} ${name} is attacking you!` : `${article(name, true)} ${name} is attacking your mech!`, '#ff9a7a', 1600);
+        }
+        break;
+      }
+      case 'creatureKilled': {
+        const view = this.creatureViews.get(event.creatureId);
+        if (view) {
+          const corpse = this.addWorld(
+            placeUpright(this.add.image(event.x, event.y, view.body.texture.key), view.body.texture.key)
+              .setScale(1 / CREATURE_ART_RES)
+              .setFlipX(view.body.flipX)
+              .setTint(0x6a5040)
+              .setDepth(depthFor(event.y) - 0.01),
+          );
+          this.tweens.add({ targets: corpse, scaleY: (1 / CREATURE_ART_RES) * 0.55, duration: 300 });
+          this.tweens.add({ targets: corpse, alpha: 0, delay: 2500, duration: 1500, onComplete: () => corpse.destroy() });
+        }
+        this.fx.bite(event.x, event.y - 6);
+        const name = CREATURES[event.species].name.toLowerCase();
+        if (event.killerId === this.player.id) {
+          this.pushFeed(`You killed ${article(name)} ${name}`, true);
+          const text = this.addWorld(
+            this.add
+              .text(event.x, event.y - 24, `+${XP.creatureKilled} XP`, { fontFamily: FONT, fontSize: '9px', fontStyle: 'bold', color: '#c9f27a', stroke: '#000', strokeThickness: 2 })
+              .setOrigin(0.5)
+              .setResolution(4)
+              .setDepth(DEPTH_OVERLAY + 2),
+          );
+          this.floatAway(text);
+        } else if (event.killerId !== null) this.pushFeed(`${this.pilotName(event.killerId)} killed ${article(name)} ${name}`, false);
+        break;
+      }
       case 'perkChosen':
         if (event.pilotId === this.player.id) this.showBanner(`Perk: ${PERKS[event.perk].name}\n${PERKS[event.perk].blurb}`, '#f5c542', 2500);
         break;
@@ -744,7 +806,9 @@ export class GameScene extends Phaser.Scene {
     const owner = event.pilotId === this.player.id ? 'your' : event.pilotId !== null ? `${this.pilotName(event.pilotId)}'s` : 'an empty';
     const killer = event.killerId !== null ? this.pilotName(event.killerId) : null;
     const mine = event.killerId === this.player.id || event.pilotId === this.player.id;
-    this.pushFeed(killer ? `${killer} destroyed ${owner} ${mech.def.name}  [${event.weapon}]` : `${owner} ${mech.def.name} was destroyed`, mine);
+    const beast = creatureNamed(event.weapon);
+    const by = beast ? ` by ${article(beast)} ${beast}` : '';
+    this.pushFeed(killer ? `${killer} destroyed ${owner} ${mech.def.name}  [${event.weapon}]` : `${owner[0].toUpperCase()}${owner.slice(1)} ${mech.def.name} was destroyed${by}`, mine);
     if (event.pilotId === this.player.id) {
       this.showBanner(`Your ${mech.def.name} was destroyed!\nDouble-tap R to jump back to your hangar for another mech. This one is back in ${MECH_COOLDOWN_SECONDS}s.`, '#ff9a7a', 4500);
     } else if (event.killerId === this.player.id) {
@@ -756,8 +820,12 @@ export class GameScene extends Phaser.Scene {
     const victim = event.victimId === this.player.id ? 'you' : this.pilotName(event.victimId);
     const killer = event.killerId !== null ? this.pilotName(event.killerId) : null;
     const mine = event.killerId === this.player.id || event.victimId === this.player.id;
-    this.pushFeed(killer ? `${killer} killed ${victim}  [${event.weapon}]` : `${victim} died`, mine);
-    if (event.victimId === this.player.id) this.lastDeath = { by: killer ?? 'unknown', weapon: event.weapon };
+    const beast = creatureNamed(event.weapon);
+    if (beast) {
+      const who = event.victimId === this.player.id ? 'You were' : `${victim} was`;
+      this.pushFeed(`${who} killed by ${article(beast)} ${beast}`, mine);
+    } else this.pushFeed(killer ? `${killer} killed ${victim}  [${event.weapon}]` : `${victim} died`, mine);
+    if (event.victimId === this.player.id) this.lastDeath = beast ? { by: `${article(beast)} ${beast}`, weapon: '' } : { by: killer ?? 'unknown', weapon: event.weapon };
     else if (event.killerId === this.player.id) this.showBanner(`You killed ${victim}!`, '#ffd166');
   }
 
@@ -1245,6 +1313,62 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Where to draw a den: on the spot, or for an alligator nest on the nearest bit of dry land. */
+  private denDecalSpot(x: number, y: number, needsLand: boolean): { x: number; y: number } {
+    if (!needsLand) return { x, y };
+    const wet = (px: number, py: number) => {
+      const t = terrainAtPoint(this.map, px, py);
+      return t === Terrain.DeepWater || t === Terrain.ShallowWater;
+    };
+    for (let r = 0; r <= 160; r += 8) {
+      for (let k = 0; k < 16; k++) {
+        const px = x + Math.cos((k / 16) * Math.PI * 2) * r;
+        const py = y + Math.sin((k / 16) * Math.PI * 2) * r;
+        // Room for the whole nest on dry ground.
+        if (!wet(px, py) && !wet(px - DEN_ART.w * 0.3, py) && !wet(px + DEN_ART.w * 0.3, py)) return { x: px, y: py };
+      }
+    }
+    return { x, y };
+  }
+
+  /** Tigers, scorpions and alligators: walk cycle, attack pose, hit flash, health bar; alligators lurk under water. */
+  private syncCreatures(): void {
+    const g = this.worldOverlay;
+    const now = this.time.now;
+    const stride: Record<string, number> = { tiger: 7, scorpion: 4, alligator: 6 };
+    for (const c of this.world.creatures) {
+      const v = this.creatureViews.get(c.id);
+      if (!v) continue;
+      v.body.setVisible(c.alive);
+      v.shadow.setVisible(c.alive && !c.submerged);
+      if (!c.alive) continue;
+      const frame = c.attacking > 0 ? 'attack' : c.moving ? String(Math.floor(c.stride / stride[c.species]) % CREATURE_FRAMES) : '0';
+      const deep = terrainAtPoint(this.map, c.x, c.y) === Terrain.DeepWater;
+      const sink = c.submerged ? 7 : deep ? (c.species === 'alligator' ? 3 : 7) : 0;
+      const tex = this.textures.get(`creature_${c.species}_${frame}`).getSourceImage() as HTMLCanvasElement;
+      const origin = SPRITE_ORIGINS.get(`creature_${c.species}_0`)!;
+      v.body
+        .setTexture(`creature_${c.species}_${frame}`)
+        .setFlipX(Math.cos(c.facing) < 0)
+        .setPosition(c.x, c.y + sink)
+        .setDepth(depthFor(c.y))
+        .setAlpha(c.submerged ? 0.85 : 1);
+      // In the water only the top of the body shows.
+      if (sink > 0) v.body.setCrop(0, 0, tex.width, tex.height * origin.y - (sink + (c.submerged ? 2 : 0)) * CREATURE_ART_RES);
+      else v.body.setCrop();
+      if (c.lastHitAgo < 0.08) v.body.setTintFill(0xffffff);
+      else v.body.clearTint();
+      v.shadow.setPosition(c.x, c.y + 1);
+      if (c.submerged || deep) g.lineStyle(1, 0xcdefff, c.submerged ? 0.35 : 0.55).strokeEllipse(c.x, c.y + 1, c.radius * 2.4 + Math.sin(now * 0.006 + c.id) * 3, 7);
+      if (c.hp < c.maxHp && !c.submerged) {
+        const w = 18;
+        const top = c.y + sink - c.height - 10;
+        g.fillStyle(0x000000, 0.6).fillRect(c.x - w / 2 - 1, top, w + 2, 4);
+        g.fillStyle(0xff8a3d, 1).fillRect(c.x - w / 2, top + 1, (w * c.hp) / c.maxHp, 2);
+      }
+    }
+  }
+
   private syncTargets(): void {
     const g = this.worldOverlay;
     for (const t of this.world.targets) {
@@ -1393,7 +1517,7 @@ export class GameScene extends Phaser.Scene {
     this.uiCamera.setSize(width, height);
     this.minimap.layout(width);
     this.statusText.setY(height - 34);
-    this.helpPanel.setPosition(16, 70, height - 86);
+    this.helpPanel.setPosition(16, 70, height - 196);
     this.promptText.setPosition(width / 2, height - 90);
     this.mechPanelText.setPosition(16, height - 180);
     this.scoreText.setX(width / 2);
@@ -1548,7 +1672,8 @@ export class GameScene extends Phaser.Scene {
     const home = this.world.spawnPoint(p.slot);
     const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
     const carryingFlag = this.world.flagCarriedBy(p.mechId);
-    if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
+    if (p.alive && !mech && p.held > 0) this.promptText.setText('An alligator has you!  Shoot it to break free').setVisible(true);
+    else if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
     else if (carryingFlag && match.phase !== 'over') {
       const own = this.world.flagOf(p.team);
       const wait = own && own.state !== 'home' ? '\nYour own flag must be home to score: get it back!' : '';
@@ -1572,7 +1697,7 @@ export class GameScene extends Phaser.Scene {
     if (mech && mech.altitude > 4) ground = 'Flying';
     const speed = mech ? Math.round((Math.hypot(mech.vx, mech.vy) / mech.def.speed) * 100) : Math.round(pilotSpeedFactor(this.map, p.x, p.y) * 100);
     const fps = Math.round(this.game.loop.actualFps);
-    const who = mech ? `In ${mech.def.name}` : p.alive ? 'On foot' : 'Down';
+    const who = (mech ? `In ${mech.def.name}` : p.alive ? 'On foot' : 'Down') + (p.alive && !mech && p.poisoned > 0 ? '  ·  POISONED (slowed)' : '');
     this.statusText.setText(`Pilot HP ${Math.ceil(p.hp)}/${p.maxHp}  ·  ${who}  ·  Ground: ${ground} (speed ${speed}%)  ·  ${fps} FPS`);
 
     // Kill feed (newest at the bottom), fading out after 8 s.
@@ -1587,7 +1712,7 @@ export class GameScene extends Phaser.Scene {
     // Death screen.
     if (!p.alive && match.phase !== 'over') {
       g.fillStyle(0x1a0606, 0.45).fillRect(0, 0, width, height);
-      const by = this.lastDeath ? `Killed by ${this.lastDeath.by}  ·  ${this.lastDeath.weapon}` : 'You were killed';
+      const by = this.lastDeath ? `Killed by ${this.lastDeath.by}${this.lastDeath.weapon ? `  ·  ${this.lastDeath.weapon}` : ''}` : 'You were killed';
       this.deathText.setText(`${by}\n\nRespawning at your hangar in ${Math.max(1, Math.ceil(p.respawnTimer))}…`).setVisible(true);
     } else this.deathText.setVisible(false);
 
@@ -1779,6 +1904,10 @@ export class GameScene extends Phaser.Scene {
             'while carrying. Touch your dropped flag to send it home.',
           ]
         : ['Destroy a mech with a pilot inside: +100.  Take down a pilot: +25.', 'Empty mechs score nothing.'];
+    if (this.world.creatures.length > 0) {
+      const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water' }[this.map.environment];
+      rules.push(`${beast} and attack anyone near their dens.`, `Kill one for +${XP.creatureKilled} XP. They never enter a hangar.`);
+    }
     return [
       { type: 'title', text: 'CONTROLS', size: 17 },
       { type: 'table', header: false, columns: [{ label: 'Key', color: '#f5c542', bold: true }, { label: 'Action' }], rows },
@@ -1847,6 +1976,18 @@ function keyTable(rows: [string, string][]): Section {
   };
 }
 
+/** "a" or "an" for a word. */
+function article(word: string, capital = false): string {
+  const a = /^[aeiou]/i.test(word) ? 'an' : 'a';
+  return capital ? a[0].toUpperCase() + a.slice(1) : a;
+}
+
+/** "tiger" if the weapon name is a creature's (they kill with their own name as the weapon). */
+function creatureNamed(weapon: string): string | null {
+  const def = Object.values(CREATURES).find((d) => d.name === weapon);
+  return def ? def.name.toLowerCase() : null;
+}
+
 function formatClock(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -1866,6 +2007,8 @@ function settingsFromUrl(): GameSettings {
   const teams = params.get('teams');
   if (teams && teams in TEAM_SETUPS) s.teams = teams as GameSettings['teams'];
   fitTeamsToMode(s);
+  const wild = params.get('wildlife');
+  if (wild && WILDLIFE_LEVELS.includes(wild as WildlifeLevel)) s.wildlife = wild as WildlifeLevel;
   const caps = Number(params.get('caps'));
   if ([1, 3, 5].includes(caps)) s.captures = caps;
   return s;

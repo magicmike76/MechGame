@@ -13,7 +13,7 @@ import {
   TERRAIN_SPEED_MECH,
   type WeaponDef,
 } from '../mechs/defs.ts';
-import { circleHitsSolid, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
+import { circleHitsSolid, inBush, moveCircle, pilotSpeedFactor, segmentCircleHit, traceProps } from '../physics.ts';
 import {
   GEAR_IDS,
   MEDKIT,
@@ -37,10 +37,12 @@ import {
   levelForXp,
 } from '../pickups/defs.ts';
 import { Rng } from '../rng.ts';
-import type { Bullet, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
+import { CREATURES, type CreatureDef, SPECIES_FOR, type Species, WILDLIFE, type WildlifeLevel } from '../wildlife/defs.ts';
+import { type Mover, navGridFor } from '../ai/nav.ts';
+import type { Bullet, Creature, Den, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
-type Damageable = Pilot | Mech | TrainingTarget;
+type Damageable = Pilot | Mech | TrainingTarget | Creature;
 
 /** Who caused some damage: the pilot (for kill credit) and the weapon (for the kill feed). */
 interface DamageSource {
@@ -50,6 +52,9 @@ interface DamageSource {
 
 /** Team id of things nobody owns (empty mechs, practice targets): anyone can hit them. */
 export const NO_TEAM = -1;
+
+/** Team of wild creatures' venom: hurts every pilot and mech. */
+export const WILD_TEAM = -2;
 
 /** Seconds of protection after a pilot respawns. */
 export const SPAWN_SHIELD_SECONDS = 2;
@@ -71,6 +76,9 @@ export class World {
   readonly pickups: Pickup[] = [];
   /** Capture the Flag only: one flag per team. */
   readonly flags: Flag[] = [];
+  /** Wildlife: dens and the creatures living in them. */
+  readonly dens: Den[] = [];
+  readonly creatures: Creature[] = [];
   /** Kills, deaths etc. per pilot id. */
   readonly stats = new Map<number, PilotStats>();
   time = 0;
@@ -82,6 +90,8 @@ export class World {
   private readonly propHp = new Map<number, number>();
   /** Seconds until a destroyed mech returns to its hangar bay, keyed by mech id. */
   private readonly cooldowns = new Map<number, number>();
+  /** Planned routes of creatures, keyed by creature id. */
+  private readonly creaturePaths = new Map<number, { pts: { x: number; y: number }[]; age: number; gx: number; gy: number }>();
 
   constructor(map: GameMap) {
     this.map = map;
@@ -124,6 +134,8 @@ export class World {
       level: 1,
       perks: [],
       perkOffers: [],
+      poisoned: 0,
+      held: 0,
     };
     this.pilots.push(pilot);
     this.stats.set(pilot.id, { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0 });
@@ -388,6 +400,7 @@ export class World {
     this.updatePods(dt);
     this.updatePickups(dt);
     this.updateFlags(dt);
+    this.updateCreatures(dt);
     this.updateCooldowns(dt);
   }
 
@@ -412,6 +425,8 @@ export class World {
 
     pilot.spawnShield = Math.max(0, pilot.spawnShield - dt);
     pilot.lastHitAgo += dt;
+    pilot.poisoned = Math.max(0, pilot.poisoned - dt);
+    pilot.held = Math.max(0, pilot.held - dt);
 
     // Inside a mech: the pilot rides along; the mech handles the input.
     const mech = this.mechById(pilot.mechId);
@@ -479,11 +494,17 @@ export class World {
       mx /= len;
       my /= len;
     }
-    pilot.moving = len > 0.01;
+    // In an alligator's jaws: no moving.
+    if (pilot.held > 0) {
+      mx = 0;
+      my = 0;
+    }
+    pilot.moving = len > 0.01 && pilot.held <= 0;
     pilot.angle = input.aimAngle;
     if (pilot.moving) {
       // Flying over the ground ignores mud, water and bushes.
-      const speed = PILOT.speed * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
+      const poison = pilot.poisoned > 0 ? (CREATURES.scorpion.poison?.slow ?? 1) : 1;
+      const speed = PILOT.speed * poison * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
       const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, mx * speed * dt, my * speed * dt);
       pilot.x = p.x;
       pilot.y = p.y;
@@ -1185,6 +1206,16 @@ export class World {
           }
         }
         for (const t of this.targets) if (t.alive) consider(t, t.x, t.y, t.radius);
+        if (b.kind !== 'venom') {
+          for (const c of this.creatures) {
+            if (!c.alive) continue;
+            const t = columnHit(x0, y0, x1, y1, c.x, c.y, c.radius, c.submerged ? c.radius : c.height);
+            if (t >= 0 && t < hitT) {
+              hitT = t;
+              victim = { entity: c, t };
+            }
+          }
+        }
       }
 
       const hitVictim = victim as { entity: Damageable; t: number } | null;
@@ -1193,6 +1224,7 @@ export class World {
         const hy = y0 + (y1 - y0) * hitVictim.t;
         const isMech = 'def' in hitVictim.entity;
         this.damage(hitVictim.entity, b.damage * (isMech ? b.mechMultiplier : 1), hx, hy, { pilotId: this.shooterPilot(b), weapon: b.weapon });
+        if (b.kind === 'venom' && 'slot' in hitVictim.entity) hitVictim.entity.poisoned = Math.max(hitVictim.entity.poisoned, CREATURES.scorpion.poison?.seconds ?? 0);
         if (isMech) this.events.push({ type: 'impact', x: hx, y: hy, surface: 'mech', height: IMPACT_HEIGHT + 10 });
         this.detonate(b, hx, hy);
         this.bullets.splice(i, 1);
@@ -1328,6 +1360,11 @@ export class World {
       const d = Math.hypot(t.x - x, t.y - y);
       if (d < r + t.radius) this.damage(t, b.damage * falloff(d), t.x, t.y, source);
     }
+    for (const c of this.creatures) {
+      if (!c.alive) continue;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < r + c.radius) this.damage(c, b.damage * falloff(Math.max(0, d - c.radius)), c.x, c.y, source);
+    }
     const trees: Prop[] = [];
     this.map.propIndex.forEachIn(x - r, y - r, x + r, y + r, (p) => {
       if (p.maxHp > 0 && Math.hypot(p.x - x, p.y - y) < r + p.radius) trees.push(p);
@@ -1350,6 +1387,376 @@ export class World {
     }
     if (!best) return null;
     return { ...best, x: x0 + (x1 - x0) * best.t, y: y0 + (y1 - y0) * best.t };
+  }
+
+  // ───────────────────────────── wildlife ─────────────────────────────
+
+  /** Places dens for this map's environment (away from hangars and flags) and fills them with creatures. */
+  addWildlife(level: WildlifeLevel): void {
+    if (level === 'off') return;
+    const species = SPECIES_FOR[this.map.environment];
+    const def = CREATURES[species];
+    const count = Math.max(1, Math.round((WILDLIFE.dens[level] * this.map.width * this.map.height) / (200 * 200)));
+    for (let i = 0; i < count; i++) {
+      const spot = this.denSpot(def);
+      if (!spot) continue;
+      const den: Den = { id: this.nextId++, species, x: spot.x, y: spot.y };
+      this.dens.push(den);
+      for (let k = 0; k < def.pack[level]; k++) {
+        const c: Creature = {
+          id: this.nextId++,
+          species,
+          denId: den.id,
+          x: den.x,
+          y: den.y,
+          vx: 0,
+          vy: 0,
+          radius: def.radius,
+          height: def.height,
+          hp: def.maxHp,
+          maxHp: def.maxHp,
+          alive: true,
+          respawnTimer: 0,
+          state: 'idle',
+          targetId: null,
+          facing: this.rng.float(0, Math.PI * 2),
+          moving: false,
+          stride: 0,
+          attackCooldown: 0,
+          attacking: 0,
+          pounce: 0,
+          pounceCooldown: 0,
+          spitCooldown: 0,
+          submerged: false,
+          lastHitAgo: 99,
+          wanderX: den.x,
+          wanderY: den.y,
+          wanderTimer: this.rng.float(0, 3),
+        };
+        this.placeAtDen(c, den);
+        this.creatures.push(c);
+      }
+    }
+  }
+
+  /** A den spot that suits the species: a tree grove (tigers), open sand (scorpions) or a pool (alligators). */
+  private denSpot(def: CreatureDef): { x: number; y: number } | null {
+    const W = mapPixelWidth(this.map);
+    const H = mapPixelHeight(this.map);
+    const isWater = (t: number) => t === Terrain.DeepWater || t === Terrain.ShallowWater;
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const strict = attempt < 250;
+      const x = this.rng.float(80, W - 80);
+      const y = this.rng.float(80, H - 80);
+      const t = terrainAtPoint(this.map, x, y);
+      if (def.den === 'water') {
+        if (!isWater(t)) continue;
+        // At the edge of the water, so there is land to ambush.
+        const shore = [0, 1, 2, 3, 4, 5, 6, 7].some((k) => !isWater(terrainAtPoint(this.map, x + Math.cos(k * 0.785) * 110, y + Math.sin(k * 0.785) * 110)));
+        if (strict && !shore) continue;
+      } else {
+        if (isWater(t) || t === Terrain.Rock) continue;
+        if (def.den === 'sand' && strict && t !== Terrain.Sand && t !== Terrain.Dirt) continue;
+        if (def.den === 'grove' && strict) {
+          let trees = 0;
+          this.map.propIndex.forEachIn(x - 170, y - 170, x + 170, y + 170, (p) => {
+            if (p.kind === PropKind.Tree && Math.hypot(p.x - x, p.y - y) < 170) trees++;
+          });
+          if (trees < 3) continue;
+        }
+      }
+      if (circleHitsSolid(this.map, x, y, def.radius + 12)) continue;
+      if (this.map.spawns.some((_, slot) => {
+        const sp = this.spawnPoint(slot);
+        return Math.hypot(sp.x - x, sp.y - y) < WILDLIFE.hangarClearance;
+      })) continue;
+      if (this.flags.some((f) => Math.hypot(f.homeX - x, f.homeY - y) < WILDLIFE.flagClearance)) continue;
+      if (this.dens.some((d) => Math.hypot(d.x - x, d.y - y) < WILDLIFE.denSpacing)) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  /** Puts a creature on a free spot near its den. */
+  private placeAtDen(c: Creature, den: Den): void {
+    for (let i = 0; i < 12; i++) {
+      const a = this.rng.float(0, Math.PI * 2);
+      const d = this.rng.float(10, 60);
+      const x = den.x + Math.cos(a) * d;
+      const y = den.y + Math.sin(a) * d;
+      if (!circleHitsSolid(this.map, x, y, c.radius)) {
+        c.x = x;
+        c.y = y;
+        return;
+      }
+    }
+    c.x = den.x;
+    c.y = den.y;
+  }
+
+  /** True when (x, y) is on (or within margin of) any hangar pad: creatures never go there. */
+  nearAnyPad(x: number, y: number, margin = 0): boolean {
+    const ts = this.map.tileSize;
+    return this.map.spawns.some((_, slot) => {
+      const sp = this.spawnPoint(slot);
+      return Math.abs(x - sp.x) <= (HANGAR_PAD.halfWidth + 0.5) * ts + margin && Math.abs(y - sp.y) <= (HANGAR_PAD.halfHeight + 0.5) * ts + margin;
+    });
+  }
+
+  private denOf(c: Creature): Den {
+    return this.dens.find((d) => d.id === c.denId)!;
+  }
+
+  private updateCreatures(dt: number): void {
+    for (const c of this.creatures) {
+      const den = this.denOf(c);
+      if (!c.alive) {
+        c.respawnTimer -= dt;
+        const watched = this.pilots.some((p) => p.alive && Math.hypot(p.x - den.x, p.y - den.y) < WILDLIFE.respawnClearance);
+        if (c.respawnTimer <= 0 && !watched) {
+          this.placeAtDen(c, den);
+          Object.assign(c, { hp: c.maxHp, alive: true, state: 'idle', targetId: null, attacking: 0, pounce: 0, lastHitAgo: 99, vx: 0, vy: 0 });
+          this.events.push({ type: 'creatureSpawned', creatureId: c.id });
+        }
+        continue;
+      }
+      this.updateCreature(c, den, CREATURES[c.species], dt);
+    }
+    // Keep them from stacking on top of each other.
+    for (let i = 0; i < this.creatures.length; i++) {
+      const a = this.creatures[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.creatures.length; j++) {
+        const b = this.creatures[j];
+        if (!b.alive) continue;
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        const overlap = a.radius + b.radius - d;
+        if (overlap <= 0 || d < 0.01) continue;
+        const nx = (b.x - a.x) / d;
+        const ny = (b.y - a.y) / d;
+        const pa = moveCircle(this.map, a.x, a.y, a.radius, -nx * overlap * 0.5, -ny * overlap * 0.5);
+        const pb = moveCircle(this.map, b.x, b.y, b.radius, nx * overlap * 0.5, ny * overlap * 0.5);
+        if (!this.nearAnyPad(pa.x, pa.y)) Object.assign(a, { x: pa.x, y: pa.y });
+        if (!this.nearAnyPad(pb.x, pb.y)) Object.assign(b, { x: pb.x, y: pb.y });
+      }
+    }
+  }
+
+  /** The pilot (on foot) or piloted mech with this id, if a creature can still go for it. */
+  private creaturePrey(id: number | null): { x: number; y: number; radius: number; altitude: number; entity: Pilot | Mech } | null {
+    if (id === null) return null;
+    const m = this.mechById(id);
+    if (m) return m.alive && m.pilotId !== null ? { x: m.x, y: m.y, radius: m.def.radius, altitude: m.altitude, entity: m } : null;
+    const p = this.pilotById(id);
+    if (p) return p.alive && p.mechId === null && p.spawnShield <= 0 && !this.isSafeInHangar(p) ? { x: p.x, y: p.y, radius: p.radius, altitude: p.altitude, entity: p } : null;
+    return null;
+  }
+
+  /** Nearest prey it can see: pilots on foot first; mechs only if nothing softer is around. */
+  private findPrey(c: Creature, den: Den, def: CreatureDef): ReturnType<World['creaturePrey']> {
+    let best: ReturnType<World['creaturePrey']> = null;
+    let bestScore = def.sight;
+    const consider = (id: number, score: number) => {
+      if (score >= bestScore) return;
+      const prey = this.creaturePrey(id);
+      if (!prey || this.nearAnyPad(prey.x, prey.y) || Math.hypot(prey.x - den.x, prey.y - den.y) > def.leash) return;
+      bestScore = score;
+      best = prey;
+    };
+    for (const p of this.pilots) {
+      if (!p.alive || p.mechId !== null) continue;
+      const d = Math.hypot(p.x - c.x, p.y - c.y);
+      if (d > def.sight || (inBush(this.map, p.x, p.y) && d > WILDLIFE.bushSight)) continue;
+      consider(p.id, d);
+    }
+    for (const m of this.mechs) {
+      if (!m.alive || m.pilotId === null) continue;
+      const d = Math.hypot(m.x - c.x, m.y - c.y);
+      if (d > def.sight) continue;
+      // Alligators love anything wading through their water.
+      const wet = terrainAtPoint(this.map, m.x, m.y);
+      const wading = c.species === 'alligator' && (wet === Terrain.DeepWater || wet === Terrain.ShallowWater);
+      consider(m.id, d * (wading ? 1 : def.mechReluctance));
+    }
+    return best;
+  }
+
+  private updateCreature(c: Creature, den: Den, def: CreatureDef, dt: number): void {
+    c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+    c.spitCooldown = Math.max(0, c.spitCooldown - dt);
+    c.pounceCooldown = Math.max(0, c.pounceCooldown - dt);
+    c.attacking = Math.max(0, c.attacking - dt);
+    c.lastHitAgo += dt;
+    c.wanderTimer -= dt;
+    c.moving = false;
+    c.vx = 0;
+    c.vy = 0;
+
+    let prey = c.state === 'hunt' ? this.creaturePrey(c.targetId) : null;
+    // Once chasing it follows a bit beyond its usual range, but never onto a hangar pad.
+    if (prey && (this.nearAnyPad(prey.x, prey.y) || Math.hypot(prey.x - den.x, prey.y - den.y) > def.leash * 1.25)) prey = null;
+    if (!prey && c.state !== 'return') prey = this.findPrey(c, den, def);
+    if (prey) {
+      // A moment's wind-up before the first bite at new prey.
+      if (c.targetId !== prey.entity.id) c.attackCooldown = Math.max(c.attackCooldown, 0.5);
+      c.state = 'hunt';
+      c.targetId = prey.entity.id;
+    } else if (c.state === 'hunt') {
+      c.state = 'return';
+      c.targetId = null;
+    }
+    const homeDist = Math.hypot(c.x - den.x, c.y - den.y);
+    if (c.state === 'return' && homeDist < 60) c.state = 'idle';
+
+    if (c.state === 'hunt' && prey) {
+      const d = Math.hypot(prey.x - c.x, prey.y - c.y);
+      const gap = d - prey.radius - c.radius;
+      const reachable = prey.altitude <= WILDLIFE.maxAltitude;
+      const toward = Math.atan2(prey.y - c.y, prey.x - c.x);
+      if (def.pounce && c.pounce <= 0 && c.pounceCooldown <= 0 && reachable && gap < def.pounce.range && gap > def.reach + 12) {
+        c.pounce = def.pounce.seconds;
+        c.pounceCooldown = def.pounce.cooldown;
+      }
+      if (def.spit && c.spitCooldown <= 0 && gap > def.reach + 40 && d < def.spit.range && !traceProps(this.map, c.x, c.y, prey.x, prey.y)) {
+        c.spitCooldown = def.spit.interval;
+        c.attacking = 0.3;
+        c.facing = toward;
+        const height = c.height * 0.9;
+        this.spawnBullet({
+          ownerId: c.id,
+          ownerTeam: WILD_TEAM,
+          weapon: def.name,
+          ownerMechId: null,
+          kind: 'venom',
+          x: c.x,
+          y: c.y,
+          angle: Math.atan2(prey.y - prey.altitude - c.y, prey.x - c.x),
+          speed: def.spit.speed,
+          range: def.spit.range * 1.1,
+          damage: def.spit.damage,
+          splash: 0,
+          treeMultiplier: 0,
+          mechMultiplier: def.mechScale,
+          startHeight: height,
+          aimDistance: d,
+        });
+        this.events.push({ type: 'shot', ownerId: c.id, x: c.x, y: c.y, angle: toward, kind: 'venom', height });
+      }
+      if (gap <= def.reach) {
+        c.facing = toward;
+        c.pounce = 0;
+        if (c.attackCooldown <= 0 && reachable) this.creatureAttack(c, def, prey.entity, prey.x, prey.y);
+      } else {
+        this.creatureMove(c, def, prey.x, prey.y, c.pounce > 0 && def.pounce ? def.pounce.speed : 1, dt, gap + prey.radius + c.radius);
+      }
+    } else if (c.state === 'return') {
+      this.creatureMove(c, def, den.x, den.y, 1, dt, homeDist);
+    } else {
+      // Resting near the den: heal up and wander about.
+      if (c.lastHitAgo > 4) c.hp = Math.min(c.maxHp, c.hp + c.maxHp * WILDLIFE.regen * dt);
+      if (c.wanderTimer <= 0) {
+        c.wanderTimer = this.rng.float(2, 6);
+        const a = this.rng.float(0, Math.PI * 2);
+        const r = this.rng.float(0, WILDLIFE.wander);
+        c.wanderX = den.x + Math.cos(a) * r;
+        c.wanderY = den.y + Math.sin(a) * r;
+      }
+      const wd = Math.hypot(c.wanderX - c.x, c.wanderY - c.y);
+      if (wd > 8) this.creatureMove(c, def, c.wanderX, c.wanderY, WILDLIFE.wanderSpeed, dt, wd);
+    }
+    c.pounce = Math.max(0, c.pounce - dt);
+    const t = terrainAtPoint(this.map, c.x, c.y);
+    c.submerged = c.species === 'alligator' && c.state === 'idle' && (t === Terrain.DeepWater || t === Terrain.ShallowWater);
+  }
+
+  private creatureAttack(c: Creature, def: CreatureDef, target: Pilot | Mech, x: number, y: number): void {
+    const isMech = 'def' in target;
+    c.attackCooldown = def.interval;
+    c.attacking = 0.35;
+    this.events.push({ type: 'creatureAttack', creatureId: c.id, species: c.species, targetId: target.id, x, y });
+    if (!isMech) {
+      if (def.poison) target.poisoned = Math.max(target.poisoned, def.poison.seconds);
+      if (def.grab) target.held = Math.max(target.held, def.grab.seconds);
+    }
+    this.damage(target, def.damage * (isMech ? def.mechScale : 1), x, y, { pilotId: null, weapon: def.name });
+  }
+
+  /** Walks toward (tx, ty) along a planned route (around trees, rocks and ground it dislikes), never onto a hangar pad. */
+  private creatureMove(c: Creature, def: CreatureDef, tx: number, ty: number, speedMul: number, dt: number, distance: number): void {
+    let wx = tx;
+    let wy = ty;
+    if (distance > 70) {
+      let path = this.creaturePaths.get(c.id);
+      if (!path || path.age > 1.2 || Math.hypot(tx - path.gx, ty - path.gy) > Math.max(40, distance * 0.2)) {
+        const pts = navGridFor(this.map).findPath(c.x, c.y, tx, ty, creatureMover(def), 5000) ?? [];
+        path = { pts, age: this.rng.float(0, 0.4), gx: tx, gy: ty };
+        this.creaturePaths.set(c.id, path);
+      }
+      path.age += dt;
+      while (path.pts.length > 1 && Math.hypot(path.pts[0].x - c.x, path.pts[0].y - c.y) < 14) path.pts.shift();
+      if (path.pts.length > 0) {
+        wx = path.pts[0].x;
+        wy = path.pts[0].y;
+      }
+    }
+    const wd = Math.hypot(wx - c.x, wy - c.y);
+    if (wd < 1) return;
+    const speed = def.speed * (def.terrainSpeed[terrainAtPoint(this.map, c.x, c.y)] ?? 1) * speedMul;
+    const step = Math.min(speed * dt, wd);
+    const dx = ((wx - c.x) / wd) * step;
+    const dy = ((wy - c.y) / wd) * step;
+    let p = moveCircle(this.map, c.x, c.y, c.radius, dx, dy);
+    if (this.nearAnyPad(p.x, p.y, c.radius)) {
+      // Slide along the edge of the pad instead of stepping on it.
+      const sx = moveCircle(this.map, c.x, c.y, c.radius, dx, 0);
+      const sy = moveCircle(this.map, c.x, c.y, c.radius, 0, dy);
+      if (!this.nearAnyPad(sx.x, sx.y, c.radius)) p = sx;
+      else if (!this.nearAnyPad(sy.x, sy.y, c.radius)) p = sy;
+      else return;
+    }
+    // Mechs are solid.
+    for (const m of this.mechs) {
+      if (!m.alive) continue;
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      const overlap = m.def.radius + c.radius - d;
+      if (overlap > 0 && d > 0.01) p = moveCircle(this.map, p.x, p.y, c.radius, ((p.x - m.x) / d) * overlap, ((p.y - m.y) / d) * overlap);
+    }
+    const moved = Math.hypot(p.x - c.x, p.y - c.y);
+    c.vx = (p.x - c.x) / dt;
+    c.vy = (p.y - c.y) / dt;
+    c.stride += moved;
+    c.moving = moved > 0.05;
+    if (c.moving) c.facing = Math.atan2(dy, dx);
+    c.x = p.x;
+    c.y = p.y;
+  }
+
+  private damageCreature(c: Creature, amount: number, x: number, y: number, source: DamageSource): void {
+    const def = CREATURES[c.species];
+    c.hp = Math.max(0, c.hp - amount);
+    c.lastHitAgo = 0;
+    c.submerged = false;
+    this.events.push({ type: 'hit', targetId: c.id, x, y, damage: amount, attackerId: source.pilotId });
+    // It goes for whoever hurt it (if they're not too far from its den).
+    const attacker = this.pilotById(source.pilotId);
+    if (attacker?.alive && c.hp > 0) {
+      const prey = this.creaturePrey(attacker.mechId ?? attacker.id);
+      const den = this.denOf(c);
+      if (prey && !this.nearAnyPad(prey.x, prey.y) && Math.hypot(prey.x - den.x, prey.y - den.y) < def.leash * 1.25) {
+        c.state = 'hunt';
+        c.targetId = prey.entity.id;
+      }
+    }
+    if (c.hp > 0) return;
+    c.alive = false;
+    c.respawnTimer = def.respawnSeconds;
+    c.attacking = 0;
+    c.pounce = 0;
+    c.targetId = null;
+    this.creaturePaths.delete(c.id);
+    this.gainXp(source.pilotId, XP.creatureKilled);
+    this.events.push({ type: 'destroyed', targetId: c.id, x: c.x, y: c.y });
+    this.events.push({ type: 'creatureKilled', creatureId: c.id, species: c.species, killerId: source.pilotId, x: c.x, y: c.y });
   }
 
   // ───────────────────────────── damage ─────────────────────────────
@@ -1381,6 +1788,10 @@ export class World {
 
   private damage(entity: Damageable, amount: number, x: number, y: number, source: DamageSource): void {
     if (!entity.alive || amount <= 0) return;
+    if ('species' in entity) {
+      this.damageCreature(entity, amount, x, y, source);
+      return;
+    }
     const isMech = 'def' in entity;
     const isPilot = !isMech && 'slot' in entity;
     if (isMech && this.isParkedInHangar(entity)) return;
@@ -1408,6 +1819,8 @@ export class World {
   }
 
   private killPilot(pilot: Pilot, source: DamageSource): void {
+    pilot.poisoned = 0;
+    pilot.held = 0;
     pilot.respawnTimer = this.hasPerk(pilot, 'quickRespawn') ? 2.5 : PILOT.respawnSeconds;
     pilot.boarding = null;
     // Gear is lost; XP and perks stay for the match.
@@ -1528,6 +1941,20 @@ function columnHit(x0: number, y0: number, x1: number, y1: number, cx: number, c
     if (up >= reach) break;
   }
   return best;
+}
+
+const CREATURE_MOVERS = new Map<Species, Mover>();
+
+/** Path-finding costs for a species: its body size and the ground it likes or avoids. */
+function creatureMover(def: CreatureDef): Mover {
+  let mover = CREATURE_MOVERS.get(def.species);
+  if (!mover) {
+    const cost = new Float32Array(8).fill(1);
+    for (let t = 0; t < 8; t++) cost[t] = def.terrainCost[t] ?? 1;
+    mover = { radius: def.radius, cost };
+    CREATURE_MOVERS.set(def.species, mover);
+  }
+  return mover;
 }
 
 /** Signed smallest difference between two angles (a - b), in -PI..PI. */

@@ -46,6 +46,10 @@ export class Fx {
         const y = event.y - event.height;
         if (event.kind === 'flame') break;
         if (event.kind === 'mine' || event.kind === 'sticky') break;
+        if (event.kind === 'venom') {
+          this.burst(event.x, y, 0xa6e22e, 5, 35, 0.3, 1.4, { angle: event.angle, spread: 0.7 });
+          break;
+        }
         if (event.kind === 'rail') {
           this.burst(event.x, y, 0xbff6ff, 8, 90, 0.12, 1.8, { angle: event.angle, spread: 0.3, additive: true });
           break;
@@ -117,6 +121,12 @@ export class Fx {
   }
 
   /** Burst of light where a health pod is taken or a pilot is recalled. */
+  /** A creature's bite or claw: a spray of dark red flecks. */
+  bite(x: number, y: number): void {
+    this.burst(x, y, 0xb3261e, 7, 55, 0.35, 1.2);
+    this.burst(x, y, 0xffe2d8, 3, 70, 0.1, 0.8, { additive: true });
+  }
+
   flash(x: number, y: number, color: number, size: number): void {
     this.ring(x, y, color, 0.6, size);
     this.burst(x, y - 6, color, 12, 50, 0.6, 1.4, { additive: true, rise: 30, grow: 0.4 });
@@ -233,6 +243,13 @@ export class Fx {
           const fast = b.fuse < 0.8;
           const on = Math.floor(b.fuse * (fast ? 10 : 4)) % 2 === 0;
           glow.fillStyle(0xff3b30, on ? 1 : 0.2).fillCircle(x + 0.6, y - 1.4, on ? 1.4 : 0.8);
+          break;
+        }
+        case 'venom': {
+          g.fillStyle(0x000000, 0.22).fillEllipse(x, b.y, 4, 1.8);
+          glow.fillStyle(0x9be22e, 0.4).fillCircle(x, y, 3.6);
+          g.fillStyle(0xc8f25a, 1).fillCircle(x, y, 1.9);
+          if (Math.random() < 0.5) this.burst(x, y, 0x8fd62a, 1, 10, 0.35, 0.9);
           break;
         }
         case 'flame': {

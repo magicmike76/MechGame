@@ -131,13 +131,21 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - Each item can be upgraded through levels 1→3.
 - **No timer and no overtime.** A match ends only when a base core is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
 
-### 5.4 Wildlife (planned, later)
+### 5.4 Wildlife (built)
 Non-mech creatures native to each environment that **attack everyone**, whatever their team, to add more than mech-vs-mech shooting:
 - **Jungle: tigers.** Fast pouncers that stalk from the undergrowth and go for pilots on foot.
 - **Desert: scorpions.** Armoured, come up out of the sand in groups, poison sting that slows.
 - **Swamp: alligators.** Lurk under water/mud, ambush anything wading through, drag pilots under.
 
-Ideas: they live in dens/nests placed by the map generator, roam and hunt nearby targets, threaten pilots far more than mechs (but can chip away at a mech), and give a few points or pickups when killed. In **Base Defense** they can come in waves that attack both bases, so players have to defend against them as well as each other. Tuned per mode (off / few / many in the lobby).
+**Built:**
+- Lobby setting **Wildlife: Off / A few dens / Lots of dens** (default a few; about 4 or 7 dens on a normal map, 2–4 creatures each). Each map gets the creature of its environment.
+- **Dens** are placed when the match starts (same seed, same dens): tiger lairs among tree groves, scorpion burrows on open sand, alligator pools at the water's edge (the nest is drawn on the nearest bank). They keep well clear of hangars, flags and each other.
+- **Behaviour:** creatures wander near the den and heal there; they hunt the nearest prey they can see, pilots on foot first (a pilot hidden in a bush is only noticed up close), mechs if nothing softer is around (alligators go for anything wading through their water). They chase only so far from the den, then go home. They never set foot on a hangar pad and ignore anyone standing on one. Shooting one makes it come for you.
+- **Tiger** (170 HP, fast): leaps at prey from a few metres. **Scorpion** (240 HP, armoured, slower): pincer attack that poisons (a poisoned pilot walks at 55% for 3 s) and spits venom from range. **Alligator** (300 HP): slow on land, quick in water, lies submerged with only its back showing, and its bite holds a pilot in place for a second.
+- They do far less to mechs (a light chip) than to pilots: a pilot who fights back beats a small pack, a big pack is deadly. Kills give **+25 XP** (no score). They come back to the den 60 s after being killed, once nobody is standing next to it.
+- Bots shoot creatures that come for them or get close.
+
+Still to come: in **Base Defense** they can come in waves that attack both bases, so players have to defend against them as well as each other; maybe a pickup dropped now and then.
 
 ## 6. Environments / Maps
 

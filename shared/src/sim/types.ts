@@ -1,4 +1,5 @@
 import type { MechClassId, MechDef, ProjectileKind, WeaponDef } from '../mechs/defs.ts';
+import type { Species } from '../wildlife/defs.ts';
 import type { PerkId, PickupItem, PickupKind, SpecialWeaponId, UpgradeId } from '../pickups/defs.ts';
 
 /** What a player wants to do this tick. Produced by keyboard/mouse (or gamepad, or AI). */
@@ -71,6 +72,9 @@ export interface Pilot {
   perks: PerkId[];
   /** Level-ups waiting for a perk choice (each a list of PERK_CHOICES perks). */
   perkOffers: PerkId[][];
+  /** Wildlife: seconds left poisoned (slowed) by a scorpion, and held in an alligator's jaws. */
+  poisoned: number;
+  held: number;
 }
 
 export interface Mech {
@@ -178,6 +182,51 @@ export interface HealthPod {
   respawnTimer: number;
 }
 
+/** Where a pack of wild creatures lives. */
+export interface Den {
+  id: number;
+  species: Species;
+  x: number;
+  y: number;
+}
+
+/** A wild creature: attacks pilots and mechs of every team. */
+export interface Creature {
+  id: number;
+  species: Species;
+  denId: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  height: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnTimer: number;
+  /** idle: wandering near the den; hunt: going for targetId (a pilot or mech id); return: going home. */
+  state: 'idle' | 'hunt' | 'return';
+  targetId: number | null;
+  facing: number;
+  moving: boolean;
+  /** Walk cycle distance, for the leg animation. */
+  stride: number;
+  attackCooldown: number;
+  /** Seconds left of the attack animation. */
+  attacking: number;
+  /** Tiger leap: seconds left, and wait before the next one. */
+  pounce: number;
+  pounceCooldown: number;
+  spitCooldown: number;
+  /** Alligator lying still under deep water (hard to see). */
+  submerged: boolean;
+  lastHitAgo: number;
+  wanderX: number;
+  wanderY: number;
+  wanderTimer: number;
+}
+
 /** Practice dummy near the hangar so shooting can be tried before there are enemies. */
 export interface TrainingTarget {
   id: number;
@@ -223,6 +272,10 @@ export type GameEvent =
   | { type: 'flagDropped'; team: number; pilotId: number | null; x: number; y: number }
   | { type: 'flagReturned'; team: number; pilotId: number | null; x: number; y: number }
   | { type: 'flagCaptured'; team: number; pilotId: number; x: number; y: number }
+  /** Wildlife: a creature bit/clawed/stung something (targetId: pilot or mech id). */
+  | { type: 'creatureAttack'; creatureId: number; species: Species; targetId: number; x: number; y: number }
+  | { type: 'creatureKilled'; creatureId: number; species: Species; killerId: number | null; x: number; y: number }
+  | { type: 'creatureSpawned'; creatureId: number }
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {

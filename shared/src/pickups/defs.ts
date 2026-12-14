@@ -123,6 +123,7 @@ export const XP = {
   flagCaptured: 150,
   flagReturned: 30,
   flagTaken: 20,
+  creatureKilled: 25,
 } as const;
 
 /** Total XP needed for each level (level 1 at 0 XP). */

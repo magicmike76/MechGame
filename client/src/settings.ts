@@ -1,4 +1,4 @@
-import { BOT_DIFFICULTIES, type BotDifficulty, CAPTURE_LIMITS, ENVIRONMENTS, type Environment, MATCH_MINUTES, MATCH_MODES, type MatchMode, TEAM_SETUPS, type TeamSetupId, teamSetupsFor } from '@mech/shared';
+import { BOT_DIFFICULTIES, type BotDifficulty, CAPTURE_LIMITS, ENVIRONMENTS, type Environment, MATCH_MINUTES, MATCH_MODES, type MatchMode, TEAM_SETUPS, type TeamSetupId, teamSetupsFor, WILDLIFE_LEVELS, type WildlifeLevel } from '@mech/shared';
 
 /** What the lobby sets up. Remembered in the browser between visits. */
 export interface GameSettings {
@@ -9,9 +9,11 @@ export interface GameSettings {
   difficulty: BotDifficulty;
   /** Capture the Flag: captures to win. */
   captures: number;
+  /** Tigers, scorpions or alligators (by environment): none, a few dens or many. */
+  wildlife: WildlifeLevel;
 }
 
-export const DEFAULT_SETTINGS: GameSettings = { mode: 'deathmatch', environment: 'random', minutes: 10, teams: 'ffa', difficulty: 'easy', captures: 3 };
+export const DEFAULT_SETTINGS: GameSettings = { mode: 'deathmatch', environment: 'random', minutes: 10, teams: 'ffa', difficulty: 'easy', captures: 3, wildlife: 'few' };
 
 const KEY = 'mech-arena-settings';
 
@@ -27,6 +29,7 @@ export function loadSettings(): GameSettings {
     fitTeamsToMode(s);
     if (!(CAPTURE_LIMITS as readonly number[]).includes(s.captures)) s.captures = DEFAULT_SETTINGS.captures;
     if (!BOT_DIFFICULTIES.includes(s.difficulty)) s.difficulty = 'easy';
+    if (!WILDLIFE_LEVELS.includes(s.wildlife)) s.wildlife = DEFAULT_SETTINGS.wildlife;
     return s;
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -43,6 +46,7 @@ export function saveSettings(s: GameSettings): void {
 
 export const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp' };
 export const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+export const WILDLIFE_NAMES: Record<WildlifeLevel, string> = { off: 'Off', few: 'A few dens', many: 'Lots of dens' };
 export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', practice: 'Practice (no timer)' };
 
 /** Capture the Flag has its own two-team layouts: switch to a matching one when the mode changes. */

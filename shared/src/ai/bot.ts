@@ -577,6 +577,16 @@ export class BotBrain {
         }
       }
     }
+    // Wild creatures: shoot back at one that's coming for us, or that gets close.
+    for (const c of world.creatures) {
+      if (!c.alive) continue;
+      const huntingMe = c.targetId === me.id || (me.mechId !== null && c.targetId === me.mechId);
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < Math.min(range, huntingMe ? 480 : 200) && d < bestD) {
+        bestD = d;
+        best = { id: c.id, x: c.x, y: c.y, vx: c.vx, vy: c.vy, altitude: 0, height: c.submerged ? c.radius : c.height, isMech: false };
+      }
+    }
     return best;
   }
 
