@@ -1,0 +1,20 @@
+# Render blueprint (render.com → New → Blueprint → pick this repository).
+# One web service: the game server, which also serves the game itself.
+services:
+  - type: web
+    name: mech-arena
+    runtime: docker
+    # free: sleeps after 15 idle minutes (the first visit then takes about a minute to wake it) and
+    # forgets the Top 10 whenever it restarts. starter (paid) + the disk below keeps it running and
+    # keeps the Top 10.
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: STATS_FILE
+        value: /data/stats.json
+    # Uncomment with plan: starter to keep saved stats (disks need a paid plan):
+    # disk:
+    #   name: mech-data
+    #   mountPath: /data
+    #   sizeGB: 1

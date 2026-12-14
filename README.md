@@ -24,7 +24,7 @@ In the lobby press **O** (or click **Play online**), type a nickname and **Creat
 
 To test it alone, open the game in two browser windows (or a normal and a private window) and join your own room from the second.
 
-Friends on the same home network can open `http://<your computer's address>:5173` (it's printed as "Network" when the game starts; your firewall may ask to allow it). Players elsewhere on the internet need the game hosted on a server: that's phase 12. A built game (`npm run build`) is also served by the game server itself (`npm run server`, http://localhost:2567), so on a host one process serves everything.
+Friends on the same home network can open `http://<your computer's address>:5173` (it's printed as "Network" when the game starts; your firewall may ask to allow it). Players elsewhere on the internet need the game hosted online: see [Put it online](#put-it-online) below. A built game (`npm run build`) is also served by the game server itself (`npm run server`, http://localhost:2567), so on a host one process serves everything.
 
 ### Controls (current build)
 
@@ -62,6 +62,25 @@ Walk up to one of the five mechs parked in your hangar and press **E** to climb 
 **Pickups:** olive crates give your mech a special right-click weapon (railgun, plasma cannon, homing missiles, mine layer, EMP), floating crystals upgrade it (armour, speed, damage, fuel, up to 3 levels each, lost if the mech is destroyed), and small items help you on foot (burst rifle, med kits, sticky bombs). Damage, kills and pickups earn **XP**; each level lets you pick one of three perks with 1 / 2 / 3.
 
 Each map is generated from a **seed** and an **environment** (jungle, desert or swamp), shown in the top-left corner and in the address bar (`?seed=12345&env=desert&bots=easy&play=1`). Open the same address to replay the same map with your last lobby settings, skipping the lobby (`&mode=practice`, `&mode=ctf&teams=ctf2v2&caps=3`, `&mode=base&teams=ctf2v2`, `&teams=2v2` and `&wildlife=off|few|many` also work). Open the plain address to get the lobby.
+
+## Put it online
+
+The game server also serves the game, so one service runs everything; the `Dockerfile` builds it. Players then just open its web address, play single player there, or choose Play online.
+
+**On Render** (no command line needed; `render.yaml` sets it up):
+
+1. Sign in at [render.com](https://render.com) with your GitHub account.
+2. **New → Blueprint**, pick this repository, and confirm. Render builds it (a few minutes) and gives it an address like `https://mech-arena-xxxx.onrender.com`.
+3. Send that address to friends. Every push to `main` redeploys it automatically.
+
+The free plan sleeps after 15 minutes without players (the first visit after that takes about a minute to wake it) and forgets the Top 10 whenever it restarts. To keep it awake and keep the Top 10, switch the service to the Starter plan and add a 1 GB disk mounted at `/data` (both are in `render.yaml`, commented out).
+
+**Anywhere else that runs a Docker container** (Railway, Fly.io, your own server): build the `Dockerfile`, let the host set `PORT` (or use 2567), and mount a volume at `/data` to keep saved stats. Optional settings: `MAX_ROOMS` (default 40 rooms at once), `STATS_FILE`.
+
+```bash
+docker build -t mech-arena .
+docker run -p 2567:2567 -v mech-data:/data mech-arena
+```
 
 ## Project layout
 

@@ -146,4 +146,15 @@ describe('multiplayer rooms', () => {
     lobby.handle(a, null);
     lobby.handle(a, { type: 'nonsense' });
   });
+
+  it('turns away new rooms when the server is full', () => {
+    const lobby = new Lobby({ clock: fakeClock().clock, maxRooms: 2 });
+    const hosts = ['a', 'b', 'c'].map((id) => new Browser(id));
+    for (const h of hosts) lobby.handle(h, { type: 'create', name: h.id, save: false, settings: DEFAULT_SETTINGS });
+    expect(lobby.roomCount).toBe(2);
+    expect(hosts[2].last('error')!.message).toMatch(/full/);
+    lobby.handle(hosts[0], { type: 'leave' });
+    lobby.handle(hosts[2], { type: 'create', name: 'c', save: false, settings: DEFAULT_SETTINGS });
+    expect(hosts[2].last('joined')).toBeDefined();
+  });
 });

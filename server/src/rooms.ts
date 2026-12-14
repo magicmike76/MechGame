@@ -331,10 +331,13 @@ export class Lobby {
   private readonly byConn = new Map<Conn, Room>();
   private readonly stats: StatsStore | null;
   private readonly clock: Clock | undefined;
+  /** Most rooms open at once (each running match costs CPU). */
+  private readonly maxRooms: number;
 
-  constructor(opts: { stats?: StatsStore | null; clock?: Clock } = {}) {
+  constructor(opts: { stats?: StatsStore | null; clock?: Clock; maxRooms?: number } = {}) {
     this.stats = opts.stats ?? null;
     this.clock = opts.clock;
+    this.maxRooms = opts.maxRooms ?? 40;
   }
 
   get roomCount(): number {
@@ -352,6 +355,7 @@ export class Lobby {
     if (msg.type === 'ping') return conn.send({ type: 'pong', t: msg.t });
     if (msg.type === 'create') {
       if (current) return;
+      if (this.rooms.size >= this.maxRooms) return conn.send({ type: 'error', message: 'The server is full right now. Try again in a few minutes.' });
       const code = this.newCode();
       const room = new Room(code, conn, msg.name, msg.save === true, msg.settings, { stats: this.stats, clock: this.clock, onEmpty: (r) => this.closed(r) });
       this.rooms.set(code, room);

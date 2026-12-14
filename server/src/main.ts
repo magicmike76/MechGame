@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { type Conn, Lobby } from './rooms.ts';
 import { StatsStore } from './stats.ts';
@@ -11,6 +12,7 @@ import { StatsStore } from './stats.ts';
  *   PORT        port to listen on (default 2567)
  *   STATS_FILE  where saved stats are kept (default server/data/stats.json)
  *   CLIENT_DIR  built client to serve (default client/dist)
+ *   MAX_ROOMS   most rooms open at once (default 40)
  */
 const here = new URL('.', import.meta.url).pathname;
 const PORT = Number(process.env.PORT ?? 2567);
@@ -18,7 +20,10 @@ const STATS_FILE = process.env.STATS_FILE ?? resolve(here, '../data/stats.json')
 const CLIENT_DIR = resolve(process.env.CLIENT_DIR ?? resolve(here, '../../client/dist'));
 
 const stats = new StatsStore(STATS_FILE);
-const lobby = new Lobby({ stats });
+const lobby = new Lobby({ stats, maxRooms: Number(process.env.MAX_ROOMS ?? 40) });
+/** Most connections at once, and most messages one may send a second (a player sends about 61). */
+const MAX_CONNECTIONS = 400;
+const MAX_MESSAGES_PER_SECOND = 300;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -45,21 +50,63 @@ const http = createServer((req, res) => {
     return;
   }
   // The built game, if there is one.
-  const path = normalize(join(CLIENT_DIR, decodeURIComponent(url.pathname)));
-  let file = path.startsWith(CLIENT_DIR) && existsSync(path) && statSync(path).isFile() ? path : join(CLIENT_DIR, 'index.html');
-  if (!existsSync(file)) {
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    pathname = '/';
+  }
+  const path = normalize(join(CLIENT_DIR, pathname));
+  const file = path.startsWith(CLIENT_DIR + sep) && existsSync(path) && statSync(path).isFile() ? path : join(CLIENT_DIR, 'index.html');
+  const body = staticFile(file);
+  if (!body) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Mech Arena server. Build the client (npm run build) to play from here.');
     return;
   }
-  if (!file.startsWith(CLIENT_DIR)) file = join(CLIENT_DIR, 'index.html');
-  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
-  res.end(readFileSync(file));
+  const headers: Record<string, string> = {
+    'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+    // Files under assets/ have a hash in their name, so they never change; the page itself can.
+    'Cache-Control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    Vary: 'Accept-Encoding',
+  };
+  const gzip = body.gzip && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+  if (gzip) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(gzip ? body.gzip : body.raw);
 });
+
+/** The built game's files, read (and compressed) once. */
+const fileCache = new Map<string, { raw: Buffer; gzip: Buffer | null }>();
+function staticFile(file: string): { raw: Buffer; gzip: Buffer | null } | null {
+  const cached = fileCache.get(file);
+  if (cached) return cached;
+  if (!existsSync(file)) return null;
+  const raw = readFileSync(file);
+  const compressible = ['.html', '.js', '.css', '.json', '.svg'].includes(extname(file));
+  const entry = { raw, gzip: compressible && raw.length > 1024 ? gzipSync(raw, { level: 9 }) : null };
+  fileCache.set(file, entry);
+  return entry;
+}
 
 const wss = new WebSocketServer({ server: http, path: '/ws', perMessageDeflate: { threshold: 512 }, maxPayload: 64 * 1024 });
 let nextConn = 1;
 wss.on('connection', (ws) => {
+  if (wss.clients.size > MAX_CONNECTIONS) {
+    ws.close(1013, 'Server full');
+    return;
+  }
+  // Sockets that stop answering (a laptop lid closed, a dropped network) are let go, so their
+  // player is treated as disconnected and a bot takes over.
+  let alive = true;
+  ws.on('pong', () => (alive = true));
+  const heartbeat = setInterval(() => {
+    if (!alive) return ws.terminate();
+    alive = false;
+    ws.ping();
+  }, 15000);
+  let windowStart = Date.now();
+  let messages = 0;
   const conn: Conn = {
     id: `p${nextConn++}`,
     send(msg) {
@@ -67,6 +114,12 @@ wss.on('connection', (ws) => {
     },
   };
   ws.on('message', (data) => {
+    const now = Date.now();
+    if (now - windowStart >= 1000) {
+      windowStart = now;
+      messages = 0;
+    }
+    if (++messages > MAX_MESSAGES_PER_SECOND) return ws.close(1008, 'Too many messages');
     let msg: unknown;
     try {
       msg = JSON.parse(String(data));
@@ -79,7 +132,20 @@ wss.on('connection', (ws) => {
       console.error('Error handling a message:', err);
     }
   });
-  ws.on('close', () => lobby.disconnected(conn));
+  ws.on('close', () => {
+    clearInterval(heartbeat);
+    lobby.disconnected(conn);
+  });
 });
 
 http.listen(PORT, () => console.log(`Mech Arena server on http://localhost:${PORT}  (WebSocket /ws)`));
+
+// Hosts stop the server with SIGTERM when they redeploy it: close connections so browsers start
+// reconnecting straight away. (Saved stats are written as soon as each match ends.)
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    for (const ws of wss.clients) ws.close(1012, 'Server restarting');
+    http.close();
+    setTimeout(() => process.exit(0), 500).unref();
+  });
+}

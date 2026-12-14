@@ -229,7 +229,7 @@ Map creation options:
 | Multiplayer server | **Node.js + WebSockets (`ws`)**, our own rooms and delta snapshots | Planned as Colyseus; changed when building it: its state sync wasn't needed (we send our own snapshots of the shared simulation) and its new major version changed the API, so a plain WebSocket server is simpler |
 | Shared game logic | `shared/` package (pure TS, no rendering) | Same simulation in single player & server |
 | Art (start) | Generated vector shapes / placeholder sprites | Replace with real sprite art later |
-| Hosting | Client: GitHub Pages/Netlify. Server: Render/Fly.io/Railway | Free/cheap tiers to start |
+| Hosting | One Docker container: the game server also serves the built game (same address for page and WebSocket). Render blueprint included; any Docker host works | Free/cheap tiers to start; one service is simpler than separate client and server hosting |
 
 Alternatives considered: PixiJS (rendering only, more DIY), Godot (exports to web but not a pure web stack), raw Canvas (too much reinvention).
 
