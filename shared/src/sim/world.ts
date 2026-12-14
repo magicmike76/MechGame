@@ -1,4 +1,4 @@
-import { HANGAR_REPAIR, HEALTH_POD, PILOT, RECALL_SECONDS, SIDEARM, TRAINING_TARGET } from '../constants.ts';
+import { HANGAR_REPAIR, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
 import { HANGAR_PAD } from '../map/biomes.ts';
 import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
@@ -85,7 +85,10 @@ export class World {
       moving: false,
       mechId: null,
       spawnShield: 0,
-      recall: null,
+      altitude: 0,
+      fuel: PILOT_JETPACK.fuel,
+      fuelRegenWait: 0,
+      jetting: false,
       lastHitAgo: 99,
       boarding: null,
     };
@@ -301,7 +304,7 @@ export class World {
       pilot.respawnTimer -= dt;
       if (pilot.respawnTimer <= 0) {
         const spawn = this.spawnPoint(pilot.slot);
-        Object.assign(pilot, { x: spawn.x, y: spawn.y + 30, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, recall: null });
+        Object.assign(pilot, { x: spawn.x, y: spawn.y + 30, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, altitude: 0, fuel: PILOT_JETPACK.fuel, jetting: false });
         this.events.push({ type: 'respawn', targetId: pilot.id });
       }
       return;
@@ -345,16 +348,16 @@ export class World {
     if (this.onHangarPad(pilot.slot, pilot.x, pilot.y) && pilot.lastHitAgo > HANGAR_REPAIR.calmSeconds) {
       pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * dt);
     }
-    this.updateRecall(pilot, input, dt);
+    this.updateRecall(pilot, input);
+    this.updatePilotJetpack(pilot, input, dt);
     if (!input) {
       pilot.moving = false;
       return;
     }
 
-    if (input.interact) {
+    if (input.interact && pilot.altitude <= 2) {
       const mech = this.boardableMech(pilot);
       if (mech) {
-        this.cancelRecall(pilot);
         pilot.boarding = { mechId: mech.id, remaining: BOARDING_SECONDS };
         mech.reservedBy = pilot.id;
         return;
@@ -371,7 +374,8 @@ export class World {
     pilot.moving = len > 0.01;
     pilot.angle = input.aimAngle;
     if (pilot.moving) {
-      const speed = PILOT.speed * pilotSpeedFactor(this.map, pilot.x, pilot.y);
+      // Flying over the ground ignores mud, water and bushes.
+      const speed = PILOT.speed * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
       const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, mx * speed * dt, my * speed * dt);
       pilot.x = p.x;
       pilot.y = p.y;
@@ -398,37 +402,39 @@ export class World {
         splash: 0,
         treeMultiplier: 1,
         mechMultiplier: SIDEARM.mechDamageScale,
-        startHeight: 9,
+        startHeight: PILOT.gunHeight,
         aimDistance: input.aimDistance,
       });
-      this.events.push({ type: 'shot', ownerId: pilot.id, x, y, angle, kind: 'bullet', height: 9 });
+      this.events.push({ type: 'shot', ownerId: pilot.id, x, y, angle, kind: 'bullet', height: PILOT.gunHeight });
     }
   }
 
-  /** Home key: a short countdown, then the pilot is back at their hangar. Press again to cancel. */
-  private updateRecall(pilot: Pilot, input: PlayerInput | undefined, dt: number): void {
-    if (input?.home) {
-      if (pilot.recall !== null) this.cancelRecall(pilot);
-      else if (!this.onHangarPad(pilot.slot, pilot.x, pilot.y)) {
-        pilot.recall = RECALL_SECONDS;
-        this.events.push({ type: 'recallStarted', pilotId: pilot.id });
-      }
-    }
-    if (pilot.recall === null) return;
-    pilot.recall -= dt;
-    if (pilot.recall > 0) return;
+  /** Double-tap R (or Home) on foot: straight back to your own hangar. */
+  private updateRecall(pilot: Pilot, input: PlayerInput | undefined): void {
+    if (!input?.home || this.onHangarPad(pilot.slot, pilot.x, pilot.y)) return;
     const from = { x: pilot.x, y: pilot.y };
     const spawn = this.spawnPoint(pilot.slot);
     pilot.x = spawn.x;
     pilot.y = spawn.y + 30;
-    pilot.recall = null;
+    pilot.altitude = 0;
     this.events.push({ type: 'recalled', pilotId: pilot.id, fromX: from.x, fromY: from.y });
   }
 
-  private cancelRecall(pilot: Pilot): void {
-    if (pilot.recall === null) return;
-    pilot.recall = null;
-    this.events.push({ type: 'recallCancelled', pilotId: pilot.id });
+  /** The pilot's jetpack: hold to rise, drifts down when released; fuel refills after a short rest on the ground. */
+  private updatePilotJetpack(pilot: Pilot, input: PlayerInput | undefined, dt: number): void {
+    const jet = PILOT_JETPACK;
+    pilot.jetting = !!input?.jet && pilot.fuel > 0;
+    if (pilot.jetting) {
+      pilot.altitude = Math.min(jet.maxAltitude, pilot.altitude + jet.riseSpeed * dt);
+      pilot.fuel = Math.max(0, pilot.fuel - dt);
+      pilot.fuelRegenWait = jet.regenDelay;
+    } else {
+      pilot.altitude = Math.max(0, pilot.altitude - 50 * dt);
+      if (pilot.altitude === 0) {
+        pilot.fuelRegenWait -= dt;
+        if (pilot.fuelRegenWait <= 0) pilot.fuel = Math.min(jet.fuel, pilot.fuel + jet.regenRate * dt);
+      }
+    }
   }
 
   /** Touching an active pod heals a hurt pilot on foot or a hurt mech. */
@@ -766,8 +772,23 @@ export class World {
             victim = { entity, t };
           }
         };
-        for (const p of this.pilots) if (p.alive && p.mechId === null && p.id !== b.ownerId && !this.sameTeam(b.ownerTeam, p.team)) consider(p, p.x, p.y, p.radius);
-        for (const m of this.mechs) if (m.alive && m.id !== b.ownerMechId && !this.sameTeam(b.ownerTeam, this.mechTeam(m))) consider(m, m.x, m.y, m.def.radius);
+        // Pilots and mechs can be hit anywhere on their drawn body (see columnHit).
+        for (const p of this.pilots) {
+          if (!p.alive || p.mechId !== null || p.id === b.ownerId || this.sameTeam(b.ownerTeam, p.team)) continue;
+          const t = columnHit(x0, y0, x1, y1, p.x, p.y - p.altitude, p.radius, PILOT.height);
+          if (t >= 0 && t < hitT) {
+            hitT = t;
+            victim = { entity: p, t };
+          }
+        }
+        for (const m of this.mechs) {
+          if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
+          const t = columnHit(x0, y0, x1, y1, m.x, m.y - m.altitude, m.def.radius, m.def.height);
+          if (t >= 0 && t < hitT) {
+            hitT = t;
+            victim = { entity: m, t };
+          }
+        }
         for (const t of this.targets) if (t.alive) consider(t, t.x, t.y, t.radius);
       }
 
@@ -812,12 +833,12 @@ export class World {
     const source = { pilotId: this.shooterPilot(b), weapon: b.weapon };
     for (const p of this.pilots) {
       if (!p.alive || p.mechId !== null || this.sameTeam(b.ownerTeam, p.team)) continue;
-      const d = Math.hypot(p.x - x, p.y - y);
+      const d = columnDistance(x, y, p.x, p.y - p.altitude, PILOT.height);
       if (d < r + p.radius) this.damage(p, b.damage * falloff(d), p.x, p.y, source);
     }
     for (const m of this.mechs) {
       if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
-      const d = Math.hypot(m.x - x, m.y - y);
+      const d = columnDistance(x, y, m.x, m.y - m.altitude, m.def.height);
       if (d < r + m.def.radius) this.damage(m, b.damage * b.mechMultiplier * falloff(Math.max(0, d - m.def.radius)), m.x, m.y, source);
     }
     for (const t of this.targets) {
@@ -885,10 +906,7 @@ export class World {
     const dealt = Math.min(entity.hp, amount);
     entity.hp = Math.max(0, entity.hp - amount);
     if (isMech) entity.lastHitAgo = 0;
-    if (isPilot) {
-      entity.lastHitAgo = 0;
-      this.cancelRecall(entity);
-    }
+    if (isPilot) entity.lastHitAgo = 0;
     const attacker = source.pilotId;
     if (attacker !== null && (isMech || isPilot)) this.statsFor(attacker).damageDealt += dealt;
     this.events.push({ type: 'hit', targetId: entity.id, x, y, damage: amount, attackerId: attacker });
@@ -905,7 +923,7 @@ export class World {
   private killPilot(pilot: Pilot, source: DamageSource): void {
     pilot.respawnTimer = PILOT.respawnSeconds;
     pilot.boarding = null;
-    pilot.recall = null;
+    pilot.altitude = 0;
     const res = this.mechs.find((m) => m.reservedBy === pilot.id);
     if (res) res.reservedBy = null;
     this.statsFor(pilot.id).deaths++;
@@ -983,4 +1001,32 @@ export class World {
       }
     }
   }
+}
+
+/**
+ * In the three-quarter view a standing figure is drawn above (north of) its feet, and players aim
+ * at what they see. So a pilot or mech can be hit anywhere on its body: the hit area is a column
+ * of circles from the feet (cx, cy) up to the top of the body. Returns the earliest hit along the
+ * segment (0..1), or -1.
+ */
+function columnHit(x0: number, y0: number, x1: number, y1: number, cx: number, cy: number, r: number, height: number): number {
+  const reach = Math.max(0, height - r);
+  // Quick reject: the segment's box must touch the column's box.
+  if (Math.max(x0, x1) < cx - r || Math.min(x0, x1) > cx + r || Math.max(y0, y1) < cy - reach - r || Math.min(y0, y1) > cy + r) return -1;
+  const step = Math.max(3, r * 0.9);
+  let best = -1;
+  for (let h = 0; ; h += step) {
+    const up = Math.min(h, reach);
+    const t = segmentCircleHit(x0, y0, x1, y1, cx, cy - up, r);
+    if (t >= 0 && (best < 0 || t < best)) best = t;
+    if (up >= reach) break;
+  }
+  return best;
+}
+
+/** Distance from a point to a body's column (feet at (cx, cy), reaching up by height). */
+function columnDistance(px: number, py: number, cx: number, cy: number, height: number): number {
+  const top = cy - height * 0.85;
+  const ny = py < top ? top : py > cy ? cy : py;
+  return Math.hypot(px - cx, py - ny);
 }

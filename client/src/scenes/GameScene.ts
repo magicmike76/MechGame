@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import {
   BOARDING_SECONDS,
-  RECALL_SECONDS,
+  PILOT_JETPACK,
   BotBrain,
   type GameEvent,
   type GameMap,
@@ -34,6 +34,7 @@ import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
 import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
+import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
@@ -103,6 +104,7 @@ interface PilotAnim {
 }
 
 interface PilotView {
+  shadow: Phaser.GameObjects.Image;
   body: Phaser.GameObjects.Image;
   gun: Phaser.GameObjects.Image;
   tag: Phaser.GameObjects.Text;
@@ -327,7 +329,11 @@ export class GameScene extends Phaser.Scene {
         ? ENVIRONMENTS[(current + 1) % ENVIRONMENTS.length]
         : ENVIRONMENTS[Math.floor(Math.random() * ENVIRONMENTS.length)];
       // Show the "generating" message first, then build the new map.
-      document.getElementById('loading')?.classList.remove('hidden');
+      const loading = document.getElementById('loading');
+      if (loading) {
+        loading.textContent = `Generating ${environment}…`;
+        loading.classList.remove('hidden');
+      }
       this.scene.pause();
       setTimeout(() => this.scene.restart({ seed: randomSeed(), bots: this.botsEnabled, environment }), 50);
       return;
@@ -428,12 +434,6 @@ export class GameScene extends Phaser.Scene {
         this.floatAway(text);
         break;
       }
-      case 'recallStarted':
-        if (event.pilotId === this.player.id) this.showBanner('Returning to your hangar… (taking damage cancels it)', '#9ad1ff', 1500);
-        break;
-      case 'recallCancelled':
-        if (event.pilotId === this.player.id) this.showBanner('Return to hangar cancelled', '#ff9a7a', 1500);
-        break;
       case 'recalled': {
         const pilot = this.world.pilotById(event.pilotId);
         this.fx.flash(event.fromX, event.fromY, 0x9ad1ff, 8);
@@ -525,7 +525,7 @@ export class GameScene extends Phaser.Scene {
     const mine = event.killerId === this.player.id || event.pilotId === this.player.id;
     this.pushFeed(killer ? `${killer} destroyed ${owner} ${mech.def.name}  [${event.weapon}]` : `${owner} ${mech.def.name} was destroyed`, mine);
     if (event.pilotId === this.player.id) {
-      this.showBanner(`Your ${mech.def.name} was destroyed!\nPress Home (or R) to return to your hangar for another mech. This one is back in ${MECH_COOLDOWN_SECONDS}s.`, '#ff9a7a', 4500);
+      this.showBanner(`Your ${mech.def.name} was destroyed!\nDouble-tap R to jump back to your hangar for another mech. This one is back in ${MECH_COOLDOWN_SECONDS}s.`, '#ff9a7a', 4500);
     } else if (event.killerId === this.player.id) {
       this.showBanner(`You destroyed ${owner} ${mech.def.name}!`, '#ffd166');
     }
@@ -628,15 +628,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   private buildPilotView(p: Pilot): Phaser.GameObjects.GameObject[] {
-    const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_0`;
+    const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_front_0`;
     const view: PilotView = {
-      body: placeUpright(this.add.image(p.x, p.y, bodyKey), bodyKey),
-      gun: placeUpright(this.add.image(p.x, p.y, 'gun'), 'gun'),
+      shadow: this.add.image(p.x, p.y, 'shadow').setDepth(DEPTH_SHADOWS).setScale(0.24, 0.26),
+      body: placeUpright(this.add.image(p.x, p.y, bodyKey), bodyKey).setScale(1 / PILOT_ART_RES),
+      gun: placeUpright(this.add.image(p.x, p.y, 'gun'), 'gun').setScale(1.2),
       tag: this.nameTag(),
       anim: null,
     };
     this.pilotViews.set(p.id, view);
-    return [view.body, view.gun, view.tag];
+    return [view.shadow, view.body, view.gun, view.tag];
   }
 
   // ───────────────────────────── per-frame sync ─────────────────────────────
@@ -788,12 +789,16 @@ export class GameScene extends Phaser.Scene {
       const inMech = p.mechId !== null;
       const swimming = !inMech && terrainAtPoint(this.map, p.x, p.y) === Terrain.DeepWater;
       const facingLeft = Math.cos(p.angle) < 0;
-      const step = p.moving ? Math.floor(now / 140) % 2 : 0;
-      const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_${step}`;
-      const sink = swimming ? 7 : 0;
+      const sinA = Math.sin(p.angle);
+      // Facing down the screen shows the front, up shows the back (jetpack), otherwise the side.
+      const pose = sinA > 0.6 ? 'front' : sinA < -0.6 ? 'back' : 'side';
+      const flying = p.altitude > 1;
+      const step = p.moving && !flying ? Math.floor(now / 110) % PILOT_FRAMES : 0;
+      const bodyKey = `pilot${p.slot % TEAM_COLORS.length}_${pose}_${step}`;
+      const sink = swimming && !flying ? 9 : 0;
       let x = p.x;
       let y = p.y + sink;
-      let lift = 0;
+      let lift = p.altitude;
       let alpha = p.spawnShield > 0 ? 0.45 + 0.4 * Math.abs(Math.sin(now * 0.012)) : 1;
       let depth = depthFor(y);
       let flip = facingLeft;
@@ -833,23 +838,36 @@ export class GameScene extends Phaser.Scene {
       }
 
       const visible = p.alive && !inMech;
-      v.body.setTexture(bodyKey).setVisible(visible).setAlpha(alpha).setPosition(x, y - lift).setFlipX(flip).setDepth(depth + (p.boarding ? 0.02 : 0));
-      if (swimming && !v.anim) v.body.setCrop(0, 0, 18, 13);
+      const climbing = !!p.boarding || !!v.anim;
+      v.body
+        .setTexture(climbing ? `pilot${p.slot % TEAM_COLORS.length}_side_0` : bodyKey)
+        .setVisible(visible)
+        .setAlpha(alpha)
+        .setPosition(x, y - lift)
+        .setFlipX(climbing || pose === 'side' ? flip : false)
+        .setDepth(depth + (p.boarding ? 0.02 : 0));
+      if (sink > 0 && !v.anim) v.body.setCrop(0, 0, PILOT_ART.width * PILOT_ART_RES, (PILOT_ART.footY - sink) * PILOT_ART_RES);
       else v.body.setCrop();
-      const aimingUp = Math.sin(p.angle) < -0.3;
+      v.shadow.setVisible(visible && !climbing && !swimming).setPosition(p.x, p.y).setAlpha(Math.max(0.25, 0.8 - p.altitude / 40));
+      // The gun is held at the chest: beside the body in side view, in front of it facing down, behind it facing up.
+      const gunX = pose === 'side' ? (facingLeft ? -2 : 2) : Math.cos(p.angle) * 3;
       v.gun
-        .setVisible(visible && !p.boarding && !v.anim)
-        .setPosition(x + (facingLeft ? -1 : 1), y - GUN_HEIGHT + sink * 0.6)
+        .setVisible(visible && !climbing)
+        .setPosition(x + gunX, y - lift - GUN_HEIGHT + sink * 0.6)
         .setRotation(p.angle)
         .setFlipY(facingLeft)
-        .setDepth(depth + (aimingUp ? -0.01 : 0.01));
+        .setDepth(depth + (pose === 'back' ? -0.01 : 0.01));
+      if (p.jetting && visible) {
+        const back = pose === 'side' ? (facingLeft ? 4 : -4) : 0;
+        this.fx.thruster(x + back, y - lift - 9);
+      }
       // Names over other pilots on foot.
       const showTag = visible && p.id !== this.player.id && !p.boarding;
       v.tag.setVisible(showTag);
-      if (showTag) v.tag.setText(p.name).setColor(teamColor(p.team)).setPosition(x, y - lift - 17);
+      if (showTag) v.tag.setText(p.name).setColor(teamColor(p.team)).setPosition(x, y - lift - 31);
       if (visible && p.id !== this.player.id && !p.boarding && p.hp < p.maxHp) {
-        g.fillStyle(0x000000, 0.6).fillRect(x - 7, y - 27, 14, 3);
-        g.fillStyle(0xe5484d, 1).fillRect(x - 6, y - 26.5, (12 * p.hp) / p.maxHp, 2);
+        g.fillStyle(0x000000, 0.6).fillRect(x - 7, y - lift - 40, 14, 3);
+        g.fillStyle(0xe5484d, 1).fillRect(x - 6, y - lift - 39.5, (12 * p.hp) / p.maxHp, 2);
       }
       if (swimming && p.alive) g.lineStyle(1, 0xcdefff, 0.55).strokeEllipse(p.x, p.y + 1, 16 + Math.sin(now * 0.01) * 2, 6);
     }
@@ -1102,18 +1120,14 @@ export class GameScene extends Phaser.Scene {
       this.mechPanelText.setVisible(false);
     }
 
-    // Recall progress bar.
-    if (p.recall !== null && p.alive) {
-      const f = 1 - p.recall / RECALL_SECONDS;
-      bar(width / 2 - 110, height - 140, 220, 10, f, 0x9ad1ff);
-    }
+    // Pilot jetpack fuel, under the health bar.
+    if (!mech && p.alive && p.fuel < PILOT_JETPACK.fuel) bar(16, height - 44, 220, 5, p.fuel / PILOT_JETPACK.fuel, p.jetting ? 0xffb347 : 0x4fb3ff);
 
     // Prompt to climb in / out (or to head home).
     const boardable = this.world.boardableMech(p);
     const home = this.world.spawnPoint(p.slot);
     const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
     if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
-    else if (p.recall !== null && p.alive) this.promptText.setText(`Returning to your hangar in ${Math.ceil(p.recall)}…   (Home / R to cancel)`).setVisible(true);
     else if (boardable) {
       const d = boardable.def;
       const weapons = d.secondary ? `${d.primary.name} + ${d.secondary.name}` : d.primary.name;
@@ -1124,7 +1138,7 @@ export class GameScene extends Phaser.Scene {
     } else if (mech && mech.altitude <= 2 && now % 6000 < 3000 && mech.hp === mech.maxHp && !mech.moving) {
       this.promptText.setText('Press E to climb out').setVisible(true);
     } else if (!mech && p.alive && farFromHome) {
-      this.promptText.setText('On foot and far from home?  Press Home (or R) to return to your hangar').setVisible(true);
+      this.promptText.setText('On foot and far from home?  Double-tap R to jump back to your hangar').setVisible(true);
     } else this.promptText.setVisible(false);
 
     let ground = TERRAIN_NAMES[terrainAtPoint(this.map, p.x, p.y)] ?? '';
@@ -1176,7 +1190,8 @@ export class GameScene extends Phaser.Scene {
         '                thrusters (Warden, Breaker, Titan)',
         'Tab (hold)      scoreboard',
         'Mouse wheel     zoom',
-        'Home / R        return to your hangar (on foot)',
+        'Space (on foot) pilot jetpack',
+        'R R (double)    jump back to your hangar (on foot)',
         'B               enemy bots on / off',
         'N               new map, random environment',
         'M               new map, next environment',

@@ -25,9 +25,9 @@ Then open http://localhost:5173 in your browser.
 | Left click | Shoot (main weapon) |
 | Right click | Mech secondary weapon |
 | E | Climb into / out of a mech |
-| Space (hold) | Jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan) |
+| Space (hold) | Pilot jetpack on foot; in a mech: jetpack (Scout, Striker) or ground thrusters (Warden, Breaker, Titan) |
 | Tab (hold) | Scoreboard |
-| Home or R | Return to your hangar (on foot) |
+| R R (double-tap, or Home twice) | Jump straight back to your hangar (on foot) |
 | B | Enemy bots on/off |
 | Mouse wheel | Zoom in/out |
 | N | New map, random environment |

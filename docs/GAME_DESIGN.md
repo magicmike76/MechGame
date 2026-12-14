@@ -22,7 +22,9 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 
 ## 2. The Pilot (On-Foot Layer)
 
-- WASD to move, mouse to aim, left click to shoot a small sidearm.
+- WASD to move (as fast as the Scout), mouse to aim, left click to shoot a small sidearm.
+- **Pilot jetpack**: hold Space on foot to rise and hop over water, mud and bushes (about 2 s of fuel, refills on the ground).
+- The pilot is drawn from the front, back and side like the mechs, in a flight suit with the team colour on the chest and shoulders.
 - Sidearm: fast fire, low damage. It kills pilots in 2–3 hits and does ~1% chip damage to mechs.
 - **Mech Bay / Hangar**: each team's spawn has a row of 5 parked mechs. Walk up to one, press **E**, and the pilot climbs in (short animation). This is the mech-selection screen, done inside the world instead of in a menu.
 - **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
@@ -31,7 +33,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - **Pilot killed**: respawns at the team hangar after 5 s, with 2 s of spawn protection.
 - **Hangars are safe**: a pilot on foot on their own hangar pad can't be hurt, and empty mechs parked on their home pad can't be damaged. This stops spawn camping.
 - **No friendly fire**: teammates' shots pass through each other.
-- **Return home**: press **Home** (or **R**) on foot to be carried back to your own hangar after 3 s. Getting hit cancels it. Useful when your mech is destroyed far from base.
+- **Return home**: double-tap **R** (or **Home**) on foot to jump straight back to your own hangar. Useful when your mech is destroyed far from base.
 - **Hangar repair**: a mech standing on its owner's hangar pad repairs (12% of its armour per second) once it hasn't been hit for 2 s. Pilots on their own pad heal too.
 - **Health pods** are scattered around the map. Touching one heals a hurt pilot or mech: green pods (75%) restore half health, gold pods (25%) restore full health. A used pod reappears at a new random spot 12–30 s later. Players at full health don't use them up.
 
@@ -53,9 +55,11 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
 | Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
 | Warden | 35 ft | 620 | 105 | Autocannon (small blast) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
-| Breaker | 42 ft | 820 | 94 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
-| Titan | 50 ft | 1150 | 68 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
+| Breaker | 34 ft | 820 | 94 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
+| Titan | 40 ft | 1150 | 68 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
+- **Hit area = the whole body**: shots hit a pilot or mech anywhere on its drawn figure, from the feet to the top, not just at the feet.
+- Breaker and Titan were scaled down 20% from their first size.
 - Rockets and grenades come down where you aim; bullets and shells fly on until they hit something.
 - **Deep water**: every mech can wade through it at half speed (the legs disappear under the surface). Jetpack mechs can also fly over it. Pilots on foot swim slowly.
 - **Ground thrusters** (Warden, Breaker, Titan): hold Space while moving for a burst of speed. The feet stay on the ground; it drains a fuel bar that refills after a short rest, like the jetpack. Thrusting heavies smash trees even faster.

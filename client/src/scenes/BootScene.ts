@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { biomeTextures } from '../render/biomeArt.ts';
+import { PILOT_FRAMES, PILOT_VIEWS, paintPilotArt } from '../render/pilotArt.ts';
 import { MECH_ORDER, VARIANTS_PER_PROP } from '@mech/shared';
 import { MECH_VIEWS, WALK_FRAMES, paintHealthPod, paintMechArm, paintMechBody, paintScorch, paintShadow } from '../render/mechArt.ts';
 import {
@@ -9,7 +10,6 @@ import {
   paintFern,
   paintFlowers,
   paintGun,
-  paintPilot,
   paintReeds,
   paintRock,
   paintStump,
@@ -41,8 +41,7 @@ export class BootScene extends Phaser.Scene {
     }
     for (const [key, art] of biomeTextures(VARIANTS_PER_PROP)) add(key, art);
     TEAM_COLORS.forEach((color, slot) => {
-      add(`pilot${slot}_0`, paintPilot(color, 0));
-      add(`pilot${slot}_1`, paintPilot(color, 1));
+      for (const view of PILOT_VIEWS) for (let f = 0; f < PILOT_FRAMES; f++) add(`pilot${slot}_${view}_${f}`, paintPilotArt(color, view, f));
     });
     add('gun', paintGun());
     add('target', paintTarget());

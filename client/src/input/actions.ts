@@ -21,11 +21,31 @@ export interface FrameActions {
 export class KeyboardMouseInput {
   private readonly keys: Record<string, Phaser.Input.Keyboard.Key>;
   private wheel = 0;
+  /** When R or Home was last pressed (ms), to detect a double-tap. */
+  private lastHomeTap = -Infinity;
+  /** A double-tap happened since the last read. */
+  private homeTapped = false;
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
     this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
+    // Double-tap R (or Home) within half a second: jump back to your hangar. Timed from the
+    // key events themselves, so a slow frame between the taps doesn't matter.
+    const tap = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const now = performance.now();
+      if (now - this.lastHomeTap < 500) {
+        this.homeTapped = true;
+        this.lastHomeTap = -Infinity;
+      } else this.lastHomeTap = now;
+    };
+    kb.on('keydown-R', tap);
+    kb.on('keydown-HOME', tap);
+    scene.events.once('shutdown', () => {
+      kb.off('keydown-R', tap);
+      kb.off('keydown-HOME', tap);
+    });
     scene.input.mouse?.disableContextMenu();
     scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
       this.wheel += dy > 0 ? -1 : 1;
@@ -44,6 +64,8 @@ export class KeyboardMouseInput {
     const world = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const aimX = world.x;
     const aimY = world.y + AIM_HEIGHT;
+    const home = this.homeTapped;
+    this.homeTapped = false;
     const zoom = Math.sign(this.wheel);
     this.wheel = 0;
     return {
@@ -56,7 +78,7 @@ export class KeyboardMouseInput {
         fire2: pointer.rightButtonDown(),
         jet: k.SPACE.isDown,
         interact: Phaser.Input.Keyboard.JustDown(k.E),
-        home: Phaser.Input.Keyboard.JustDown(k.HOME) || Phaser.Input.Keyboard.JustDown(k.R),
+        home,
       },
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),

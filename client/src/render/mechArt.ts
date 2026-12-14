@@ -857,8 +857,14 @@ const titan: Painter = {
 
 const PAINTERS: Record<MechClassId, Painter> = { scout, striker, warden, breaker, titan };
 
+/** Breaker and Titan are drawn 20% smaller than their painters' natural size. */
+const ART_SCALE: Record<MechClassId, number> = { scout: 1, striker: 1, warden: 1, breaker: 0.8, titan: 0.8 };
+
 export function mechArtInfo(classId: MechClassId): MechArtInfo {
-  return PAINTERS[classId].info;
+  const i = PAINTERS[classId].info;
+  const k = ART_SCALE[classId];
+  const pt = (p: { x: number; y: number }) => ({ x: p.x * k, y: p.y * k });
+  return { width: i.width * k, height: i.height * k, shoulder: pt(i.shoulder), thruster: pt(i.thruster), cockpit: pt(i.cockpit) };
 }
 
 /**
@@ -867,7 +873,9 @@ export function mechArtInfo(classId: MechClassId): MechArtInfo {
  */
 export function paintMechBody(classId: MechClassId, view: MechView, frame: number, open: boolean, trimLayer: boolean): SpriteArt {
   const p = PAINTERS[classId];
-  const [c, ctx] = canvas(p.info.width, p.info.height);
+  const k = ART_SCALE[classId];
+  const [c, ctx] = canvas(p.info.width * k, p.info.height * k);
+  ctx.scale(k, k);
   const pen = new Pen(ctx, trimLayer);
   const bx = p.info.width / 2;
   const by = p.info.height - 3;
@@ -883,9 +891,10 @@ export function paintMechArm(classId: MechClassId, trimLayer: boolean): SpriteAr
   const [c, ctx] = canvas(64, 24);
   const size = PAINTERS[classId].arm(new Pen(ctx, trimLayer));
   ctx.globalCompositeOperation = 'source-over';
-  const [out, octx] = canvas(size.width, size.height);
+  const k = ART_SCALE[classId];
+  const [out, octx] = canvas(size.width * k, size.height * k);
   octx.setTransform(1, 0, 0, 1, 0, 0);
-  octx.drawImage(c, 0, 0);
+  octx.drawImage(c, 0, 0, size.width * ART_RES, size.height * ART_RES, 0, 0, out.width, out.height);
   return { canvas: out, originX: size.pivotX / size.width, originY: size.pivotY / size.height };
 }
 

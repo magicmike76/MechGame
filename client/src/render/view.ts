@@ -7,10 +7,10 @@ import type { Bullet } from '@mech/shared';
  */
 
 /** Height of the pilot's gun above the ground (px). */
-export const GUN_HEIGHT = 9;
+export const GUN_HEIGHT = 15;
 
 /** The cursor is assumed to point at something about this high (chest height of a pilot). */
-export const AIM_HEIGHT = 8;
+export const AIM_HEIGHT = 12;
 
 /** Draw order for something standing at ground position y. */
 export const depthFor = (y: number) => y;

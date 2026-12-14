@@ -12,7 +12,8 @@ import {
   BotBrain,
   HANGAR_REPAIR,
   HEALTH_POD,
-  RECALL_SECONDS,
+  PILOT,
+  PILOT_JETPACK,
   World,
   terrainAtPoint,
 } from '../src/index.ts';
@@ -431,33 +432,13 @@ describe('bots', () => {
 });
 
 describe('getting home and healing', () => {
-  it('Home key: after a short countdown the pilot is back at their hangar', () => {
+  it('Home (double-tapped R) takes the pilot straight back to their hangar', () => {
     const world = new World(openMap(100));
     const p = world.addPilot(0, 'P');
     p.x = 1200;
     p.y = 1200;
     world.step(SIM_DT, new Map([[p.id, input({ home: true })]]));
-    expect(p.recall).not.toBeNull();
-    run(world, new Map(), RECALL_SECONDS - 0.5);
-    expect(p.x).toBe(1200);
-    run(world, new Map(), 0.6);
     expect(world.onHangarPad(p.slot, p.x, p.y)).toBe(true);
-    expect(p.recall).toBeNull();
-  });
-
-  it('taking damage cancels the recall', () => {
-    const world = new World(openMap(100));
-    const p = world.addPilot(0, 'P');
-    const enemy = world.addPilot(1, 'E');
-    p.x = 1200;
-    p.y = 1200;
-    enemy.x = 1050;
-    enemy.y = 1200;
-    world.step(SIM_DT, new Map([[p.id, input({ home: true })]]));
-    run(world, new Map([[enemy.id, input({ fire: true })]]), 0.6);
-    expect(p.recall).toBeNull();
-    run(world, new Map(), RECALL_SECONDS);
-    expect(world.onHangarPad(p.slot, p.x, p.y)).toBe(false);
   });
 
   it('mechs repair on their own hangar pad', () => {
@@ -531,5 +512,57 @@ describe('getting home and healing', () => {
     expect(MECHS.breaker.primary.kind).toBe('bullet');
     expect(MECHS.breaker.primary.range).toBeGreaterThan(500);
     expect(MECH_COOLDOWN_SECONDS).toBe(10);
+  });
+});
+
+describe('pilot on foot', () => {
+  it('runs as fast as the Scout', () => {
+    expect(PILOT.speed).toBe(MECHS.scout.speed);
+  });
+
+  it('has a jetpack: rises while Space is held, runs out of fuel, refills on the ground', () => {
+    const world = new World(openMap(100));
+    const p = world.addPilot(0, 'P');
+    p.x = 900;
+    p.y = 900;
+    run(world, new Map([[p.id, input({ jet: true })]]), 0.5);
+    expect(p.altitude).toBeGreaterThan(20);
+    run(world, new Map([[p.id, input({ jet: true })]]), PILOT_JETPACK.fuel);
+    expect(p.fuel).toBe(0);
+    run(world, new Map(), 3);
+    expect(p.altitude).toBe(0);
+    expect(p.fuel).toBeGreaterThan(1);
+  });
+});
+
+describe('hit areas', () => {
+  it('a shot at the upper body of a mech hits it, not just a shot at the feet', () => {
+    for (const classId of ['scout', 'titan'] as const) {
+      const world = new World(openMap(100));
+      const shooter = world.addPilot(0, 'S');
+      world.addPilot(1, 'E');
+      const roster = world.addHangarRoster(1);
+      const mech = roster.find((m) => m.classId === classId)!;
+      mech.x = 1500;
+      mech.y = 1500;
+      shooter.x = 1250;
+      // Aim level with the mech's chest: well above (north of) its feet.
+      shooter.y = mech.y - mech.def.height * 0.7;
+      run(world, new Map([[shooter.id, input({ fire: true, aimAngle: 0, aimDistance: 250 })]]), 1);
+      expect(mech.hp).toBeLessThan(mech.maxHp);
+    }
+  });
+
+  it('a shot that passes clearly above the head misses', () => {
+    const world = new World(openMap(100));
+    const shooter = world.addPilot(0, 'S');
+    world.addPilot(1, 'E');
+    const mech = world.addHangarRoster(1).find((m) => m.classId === 'scout')!;
+    mech.x = 1500;
+    mech.y = 1500;
+    shooter.x = 1250;
+    shooter.y = mech.y - mech.def.height - 25;
+    run(world, new Map([[shooter.id, input({ fire: true, aimAngle: 0, aimDistance: 250 })]]), 1);
+    expect(mech.hp).toBe(mech.maxHp);
   });
 });

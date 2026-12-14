@@ -9,11 +9,18 @@ export const SIM_DT = 1 / SIM_HZ;
 export const MAX_PLAYERS = 4;
 
 export const PILOT = {
-  radius: 6,
+  radius: 7,
+  /** Drawn height (px): bullets hit anywhere from the feet up to the head. */
+  height: 17,
+  /** Height of the sidearm above the feet (px). */
+  gunHeight: 15,
   maxHp: 100,
-  speed: 95, // px per second on normal ground
+  speed: 165, // px per second on normal ground (as fast as the Scout)
   respawnSeconds: 5,
 } as const;
+
+/** The pilot's own small jetpack: hold Space on foot to hop over water, bushes and mud. */
+export const PILOT_JETPACK = { maxAltitude: 26, fuel: 2.2, riseSpeed: 75, regenDelay: 0.8, regenRate: 0.8 } as const;
 
 export const SIDEARM = {
   damage: 34, // 3 hits kill a pilot
@@ -30,9 +37,6 @@ export const TRAINING_TARGET = {
   maxHp: 100,
   respawnSeconds: 3,
 } as const;
-
-/** Press Home (or R) on foot: after this many seconds the pilot is back at their hangar. Taking damage cancels it. */
-export const RECALL_SECONDS = 3;
 
 /** Repair rates on your own hangar pad (fraction of max health per second), after not being hit for a moment. */
 export const HANGAR_REPAIR = {

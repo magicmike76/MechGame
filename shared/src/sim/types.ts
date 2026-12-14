@@ -16,7 +16,7 @@ export interface PlayerInput {
   jet: boolean;
   /** Enter / exit a mech. True only on the tick the key was pressed. */
   interact: boolean;
-  /** Start (or cancel) the recall to the home hangar. True only on the tick the key was pressed. */
+  /** Return to the home hangar at once (the client sends it on a double-tap of R or Home). True only on that tick. */
   home: boolean;
 }
 
@@ -45,8 +45,12 @@ export interface Pilot {
   mechId: number | null;
   /** Brief protection after respawning (seconds left). */
   spawnShield: number;
-  /** Seconds left until the recall to the home hangar completes (null = not recalling). */
-  recall: number | null;
+  /** Jetpack height above the ground (px), fuel left (seconds) and the wait before it refills. */
+  altitude: number;
+  fuel: number;
+  fuelRegenWait: number;
+  /** Jetpack firing this tick (for the flame effect). */
+  jetting: boolean;
   /** Seconds since the pilot last took damage. */
   lastHitAgo: number;
   /** Climbing into a mech: which one and how long is left. */
@@ -161,8 +165,6 @@ export type GameEvent =
   /** A pilot was killed. killerId is the pilot who did it (null if nobody, e.g. the map). */
   | { type: 'killed'; victimId: number; killerId: number | null; weapon: string; x: number; y: number }
   | { type: 'mechReady'; mechId: number }
-  | { type: 'recallStarted'; pilotId: number }
-  | { type: 'recallCancelled'; pilotId: number }
   | { type: 'recalled'; pilotId: number; fromX: number; fromY: number }
   | { type: 'podTaken'; podId: number; x: number; y: number; full: boolean; targetId: number; amount: number }
   | { type: 'podSpawned'; podId: number }

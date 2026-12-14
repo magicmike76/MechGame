@@ -288,59 +288,6 @@ export function paintBush(variant: number, palettes: string[][] = JUNGLE_BUSH, f
 
 export const TEAM_COLORS = ['#3d8bfd', '#e5484d', '#f5a524', '#30a46c'];
 
-/**
- * Standing pilot seen from the three-quarter view, facing right (the game mirrors it to face left).
- * ~12 px tall (6 ft). frame 0/1 alternate the legs for walking.
- */
-export function paintPilot(teamColor: string, frame: number): SpriteArt {
-  const W = 18;
-  const H = 24;
-  const bx = 9;
-  const by = 22;
-  const [c, ctx] = makeCanvas(W, H);
-  groundShadow(ctx, bx + 1, by, 5, 1.8, 0.4);
-  // legs
-  ctx.fillStyle = '#3a3d2e';
-  const stride = frame === 0 ? 0 : 1.6;
-  ctx.fillRect(bx - 2.6 - stride * 0.5, by - 7, 2.2, 7);
-  ctx.fillRect(bx + 0.4 + stride * 0.5, by - 7, 2.2, 7);
-  ctx.fillStyle = '#1e1f18';
-  ctx.fillRect(bx - 2.8 - stride * 0.5, by - 1.2, 2.8, 1.4);
-  ctx.fillRect(bx + 0.4 + stride * 0.5, by - 1.2, 2.8, 1.4);
-  // backpack
-  ctx.fillStyle = '#4a4a3c';
-  ctx.fillRect(bx - 5, by - 14, 2.6, 6);
-  // torso
-  const torso = ctx.createLinearGradient(bx - 4, by - 15, bx + 4, by - 7);
-  torso.addColorStop(0, shade(teamColor, 1.25));
-  torso.addColorStop(1, shade(teamColor, 0.7));
-  ctx.fillStyle = torso;
-  ctx.beginPath();
-  ctx.roundRect(bx - 3.6, by - 15, 7.2, 8.6, 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.lineWidth = 0.7;
-  ctx.stroke();
-  // belt
-  ctx.fillStyle = '#2b2a22';
-  ctx.fillRect(bx - 3.6, by - 8.2, 7.2, 1.2);
-  // head + helmet
-  ctx.fillStyle = '#c9a27e';
-  ctx.beginPath();
-  ctx.arc(bx + 0.6, by - 17.4, 2.6, 0, Math.PI * 2);
-  ctx.fill();
-  const helmet = ctx.createRadialGradient(bx - 0.5, by - 19.5, 0.4, bx, by - 18.5, 3.4);
-  helmet.addColorStop(0, '#e8e2d0');
-  helmet.addColorStop(1, '#6f6a5e');
-  ctx.fillStyle = helmet;
-  ctx.beginPath();
-  ctx.arc(bx + 0.2, by - 18.4, 3.1, Math.PI * 0.95, Math.PI * 2.1);
-  ctx.fill();
-  ctx.fillStyle = '#1d3a4f';
-  ctx.fillRect(bx + 1.8, by - 18.2, 1.6, 1.6); // visor
-  return { canvas: c, originX: bx / W, originY: by / H };
-}
-
 /** Sidearm held at the shoulder, pointing right; the game rotates it toward the mouse. */
 export function paintGun(): SpriteArt {
   const [c, ctx] = makeCanvas(14, 6);

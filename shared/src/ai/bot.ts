@@ -1,5 +1,5 @@
 import { type MechClassId, MECH_ORDER } from '../mechs/defs.ts';
-import { PropKind, mapPixelHeight, mapPixelWidth } from '../map/types.ts';
+import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from '../map/types.ts';
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
 import { type PlayerInput, NO_INPUT, type Mech, type Pilot } from '../sim/types.ts';
@@ -99,11 +99,11 @@ export class BotBrain {
     const homeDist = Math.hypot(home.x - me.x, home.y - me.y);
     const mechNearby = want && Math.hypot(want.x - me.x, want.y - me.y) < 600;
     if (homeDist > 900 && !mechNearby) {
-      if (me.recall === null && this.interactWait <= 0 && !enemy) {
+      if (this.interactWait <= 0 && !enemy) {
         input.home = true;
         this.interactWait = 1;
+        return input;
       }
-      if (me.recall !== null) return { ...input, fire: false };
     }
     const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 400) : undefined;
     if (pod) {
@@ -113,6 +113,7 @@ export class BotBrain {
 
     if (want) {
       this.steer(input, me.x, me.y, want.x, want.y, dt, want.def.radius + 4);
+      this.hopOverSlowGround(world, me, input);
       if (!enemy) input.aimAngle = Math.atan2(want.y - me.y, want.x - me.x);
       if (world.boardableMech(me) === want && this.interactWait <= 0) {
         input.interact = true;
@@ -128,6 +129,13 @@ export class BotBrain {
   }
 
   /** The mech to go for: its own hangar first, its favourite type first. */
+  /** On foot: use the jetpack to hop over water and mud (if there is fuel to spare). */
+  private hopOverSlowGround(world: World, me: Pilot, input: PlayerInput): void {
+    const ahead = terrainAtPoint(world.map, me.x + input.moveX * 30, me.y + input.moveY * 30);
+    const slow = ahead === Terrain.DeepWater || ahead === Terrain.ShallowWater || ahead === Terrain.Mud;
+    input.jet = (slow && me.fuel > 0.6) || (me.altitude > 2 && me.fuel > 0.1 && slow);
+  }
+
   private pickMech(world: World, me: Pilot): Mech | undefined {
     let best: Mech | undefined;
     let bestScore = Infinity;
