@@ -228,6 +228,13 @@ Map creation options:
 - **Music,** composed as it plays: a calm theme in the menus, a driving one (108 BPM, D minor) in matches with drums, bass, pads, arpeggio and a lead line; the arrangement changes every 8 bars. It stops at the final whistle for the victory/defeat fanfare.
 - **Settings:** music and effects volume in the lobby (saved in the browser); **V** mutes everything anywhere.
 
+## 7c. Controller
+
+- **Built:** Xbox-style controllers through the browser's standard Gamepad API (`client/src/input/gamepad.ts`), no setup: left stick moves (analog speed), right stick aims (a full push reaches near the edge of the view at any zoom; let go and the aim stays). RT/LT fire, A jetpack/thrusters, X board, B sticky bomb, LB twice home, D-pad ↑ ↓ + Y for the build and perk menus (the chosen line is highlighted), D-pad ← → zoom, View scoreboard, Menu pause. Keyboard/mouse work at the same time; whichever was used last aims (a drawn crosshair replaces the mouse cursor while the controller aims).
+- **Aim assist** (controller only): the aim leans onto the best enemy within about 10° of where the stick points (wider up close), at its distance, so grenades land on it.
+- **Rumble** when hit, near explosions, losing your mech and firing heavy weapons (where the browser supports it).
+- Lobby, pause menu, results and the online screen work with the controller; typing a nickname or code still needs a keyboard.
+
 ## 8. Technology (Recommendation)
 
 | Layer | Choice | Why |

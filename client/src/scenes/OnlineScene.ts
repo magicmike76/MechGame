@@ -1,4 +1,5 @@
 import { music } from '../audio/music.ts';
+import { PAD, gamepad } from '../input/gamepad.ts';
 import Phaser from 'phaser';
 import {
   BOT_DIFFICULTIES,
@@ -258,6 +259,17 @@ export class OnlineScene extends Phaser.Scene {
     forgetRoom();
     this.setRoomInUrl(null);
     this.layout();
+  }
+
+  /** Controller: A creates a room (or, for the host, starts the match), B goes back. Typing still needs a keyboard. */
+  update(): void {
+    const pad = gamepad.read(this.game.loop.frame);
+    if (!pad.connected) return;
+    if (pad.pressed(PAD.B)) return this.net.inRoom ? this.leaveRoom() : this.back();
+    if (pad.pressed(PAD.A) || pad.pressed(PAD.Menu)) {
+      if (!this.net.inRoom) this.createRoom();
+      else this.startMatch();
+    }
   }
 
   private back(): void {

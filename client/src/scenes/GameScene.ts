@@ -1,6 +1,7 @@
 import { audio } from '../audio/engine.ts';
 import { GameAudio } from '../audio/gameAudio.ts';
 import { music } from '../audio/music.ts';
+import { gamepad } from '../input/gamepad.ts';
 import Phaser from 'phaser';
 import {
   type MatchStart,
@@ -86,7 +87,7 @@ import { HANGAR_ART, STRUCT_ART_RES } from '../render/structureArt.ts';
 import { type Column, Panel, type Section, type TableRow } from '../render/panel.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
-import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, GUN_HEIGHT, depthFor } from '../render/view.ts';
+import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, AIM_HEIGHT, GUN_HEIGHT, depthFor } from '../render/view.ts';
 import { SPRITE_ORIGINS } from './BootScene.ts';
 import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES, fitTeamsToMode, loadSettings, pilotName, resolveEnvironment } from '../settings.ts';
 
@@ -187,6 +188,13 @@ export class GameScene extends Phaser.Scene {
   private map!: GameMap;
   private world!: World;
   private sounds!: GameAudio;
+  /** Controller: the highlighted line of the build/perk menu, and which menu it belongs to. */
+  private padChoice = 0;
+  private padMenu = '';
+  private usingPad = false;
+  private lastAim = { aimAngle: 0, aimDistance: 0 };
+  /** The controller crosshair (drawn on the map). */
+  private reticle!: Phaser.GameObjects.Graphics;
   private player!: Pilot;
   private bots: BotBrain[] = [];
   private botsEnabled = true;
@@ -412,9 +420,10 @@ export class GameScene extends Phaser.Scene {
     for (const m of this.world.mechs) worldObjects.push(...this.buildMechView(m));
     for (const p of this.world.pilots) worldObjects.push(...this.buildPilotView(p));
     this.worldOverlay = this.add.graphics().setDepth(DEPTH_OVERLAY - 1);
+    this.reticle = this.add.graphics().setDepth(DEPTH_OVERLAY + 5);
     this.fx = new Fx(this);
     this.fx.setEnvironment(this.map.environment);
-    worldObjects.push(this.worldOverlay, ...this.fx.objects);
+    worldObjects.push(this.worldOverlay, this.reticle, ...this.fx.objects);
 
     // Main camera follows the pilot (or their mech) around a map much bigger than the screen.
     const cam = this.cameras.main;
@@ -543,9 +552,23 @@ export class GameScene extends Phaser.Scene {
   update(): void {
     const myMech = this.world.mechById(this.player.mechId);
     const ground = myMech ?? this.player;
-    const actions = this.controls.read(ground.x, ground.y);
-    const practice = this.settings.mode === 'practice';
     const over = this.match.phase === 'over';
+    const actions = this.controls.read(ground.x, ground.y, over ? 'results' : this.paused ? 'pause' : 'none');
+    const practice = this.settings.mode === 'practice';
+    this.usingPad = actions.usingPad;
+    this.input.setDefaultCursor(actions.usingPad ? 'none' : 'crosshair');
+    if (actions.usingPad) this.aimAssist(actions.input, ground.x, ground.y);
+    this.lastAim = { aimAngle: actions.input.aimAngle, aimDistance: actions.input.aimDistance };
+    // Controller: D-pad ↑ ↓ moves through the build or perk menu, Y picks (as its number key would).
+    const padItems = this.padMenuItems();
+    if (padItems.key !== this.padMenu) {
+      this.padMenu = padItems.key;
+      this.padChoice = 0;
+    }
+    if (padItems.count > 0) {
+      if (actions.menuMove) this.padChoice = (this.padChoice + actions.menuMove + padItems.count) % padItems.count;
+      if (actions.menuPick) actions.number = this.padChoice + 1;
+    }
     // Results screen: Enter plays again on a new map, L goes back to the lobby.
     if (this.online) {
       // Online the match never stops for anyone: Esc just opens a menu. The host ends it or takes everyone back to the room.
@@ -696,6 +719,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.hurt = Math.max(0, this.hurt - dt * 1.6);
     this.drawHud();
+    this.drawReticle();
     if (this.paused && !this.online) audio.stopLoops();
     else {
       const view = this.cameras.main.worldView;
@@ -703,10 +727,91 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** The menu the controller's D-pad works on right now: the build menu, or a perk choice. */
+  private padMenuItems(): { key: string; count: number } {
+    if (this.match.phase === 'over' || this.paused) return { key: '', count: 0 };
+    const at = this.world.buildTargetFor(this.player);
+    if (at) {
+      const built = at.spot ? this.world.structureById(at.spot.structureId) : this.world.coreOf(this.player.team);
+      const key = `build:${at.spot?.id ?? 'terminal'}:${built?.id ?? 'empty'}`;
+      return { key, count: built ? 2 : BUILD_MENU.length };
+    }
+    const offer = this.player.perkOffers[0];
+    if (offer) return { key: `perk:${this.player.perkOffers.length}:${offer.join()}`, count: offer.length };
+    return { key: '', count: 0 };
+  }
+
+  /**
+   * Controller aim help: a thumbstick isn't a mouse, so the aim leans onto an enemy close to where
+   * it points (within about 10°), at that enemy's distance (so grenades land on it).
+   */
+  private aimAssist(input: PlayerInput, x: number, y: number): void {
+    const team = this.player.team;
+    const range = 650;
+    const candidates: { x: number; y: number }[] = [];
+    for (const p of this.world.pilots) if (p.alive && p.mechId === null && p.team !== team) candidates.push(p);
+    for (const m of this.world.mechs) if (m.alive && m.pilotId !== null && this.world.mechTeam(m) !== team) candidates.push(m);
+    for (const c of this.world.creatures) if (c.alive) candidates.push(c);
+    for (const t of this.world.targets) if (t.alive) candidates.push(t);
+    for (const st of this.world.structures) if (st.alive && st.maxHp > 0 && st.team !== team) candidates.push(st);
+    let best: { angle: number; dist: number; off: number } | null = null;
+    for (const c of candidates) {
+      const dist = Math.hypot(c.x - x, c.y - y);
+      if (dist < 20 || dist > range) continue;
+      const angle = Math.atan2(c.y - y, c.x - x);
+      const off = Math.abs(Phaser.Math.Angle.Wrap(angle - input.aimAngle));
+      // Wider for close things (they cover more of the view).
+      const allowed = 0.17 + 18 / dist;
+      if (off > allowed) continue;
+      if (!best || off / allowed + dist / range < best.off) best = { angle, dist, off: off / allowed + dist / range };
+    }
+    if (!best) return;
+    input.aimAngle += Phaser.Math.Angle.Wrap(best.angle - input.aimAngle) * 0.85;
+    input.aimDistance = best.dist;
+  }
+
+  /** Controller rumble: getting hit, big blasts nearby, losing your mech. */
+  private rumbleFor(event: GameEvent): void {
+    const me = this.player;
+    const myMech = this.world.mechById(me.mechId);
+    const focus = myMech ?? me;
+    if (event.type === 'hit' && (event.targetId === me.id || event.targetId === myMech?.id)) {
+      const scale = myMech ? myMech.maxHp : me.maxHp;
+      gamepad.rumble(0.25 + Math.min(0.6, (event.damage / scale) * 6), 110);
+    } else if (event.type === 'explosion') {
+      const d = Math.hypot(event.x - focus.x, event.y - focus.y);
+      if (d < 260) gamepad.rumble(0.7 * (1 - d / 260) * Math.min(1, event.radius / 40), 180);
+    } else if (event.type === 'mechDestroyed' && event.pilotId === me.id) gamepad.rumble(1, 450);
+    else if (event.type === 'shot' && myMech && event.ownerId === me.id && (event.kind === 'shell' || event.kind === 'rail' || event.kind === 'rocket')) gamepad.rumble(0.35, 90);
+  }
+
+  /** A key's name in menus, or its controller button while a controller is in use. */
+  private padKey(key: string, button: string): string {
+    return this.usingPad ? button : key;
+  }
+
+  /** The controller crosshair: where the shots go. */
+  private drawReticle(): void {
+    const g = this.reticle;
+    g.clear();
+    const ground = this.world.mechById(this.player.mechId) ?? this.player;
+    if (!this.usingPad || !this.player.alive || this.match.phase === 'over') return;
+    const { aimAngle, aimDistance } = this.lastAim;
+    // Kept inside the view (aim assist can lock onto something near the edge).
+    const view = this.cameras.main.worldView;
+    const x = Phaser.Math.Clamp(ground.x + Math.cos(aimAngle) * aimDistance, view.left + 16, view.right - 16);
+    const y = Phaser.Math.Clamp(ground.y + Math.sin(aimAngle) * aimDistance - AIM_HEIGHT, view.top + 16, view.bottom - 16);
+    g.lineStyle(2, 0x000000, 0.5).strokeCircle(x, y, 11);
+    g.lineStyle(1.5, 0xffffff, 0.95).strokeCircle(x, y, 10);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g.lineBetween(x + dx * 6, y + dy * 6, x + dx * 15, y + dy * 15);
+    g.fillStyle(0xffffff, 1).fillCircle(x, y, 1.5);
+  }
+
   // ───────────────────────────── events ─────────────────────────────
 
   private handleEvent(event: GameEvent): void {
     this.sounds.event(event);
+    if (this.usingPad) this.rumbleFor(event);
     this.fx.handle(event);
     const now = this.time.now;
     switch (event.type) {
@@ -2072,8 +2177,8 @@ export class GameScene extends Phaser.Scene {
     const offer = p.perkOffers[0];
     if (offer && match.phase !== 'over') {
       const pad = (s: string, n: number) => s + ' '.repeat(Math.max(1, n - s.length));
-      const lines = [`LEVEL UP!  Choose a perk (press 1, 2 or 3)`, ''];
-      offer.forEach((id, i) => lines.push(`${i + 1}   ${pad(PERKS[id].name, 20)}${PERKS[id].blurb}`));
+      const lines = [this.usingPad ? 'LEVEL UP!  Choose a perk (D-pad ↑ ↓, then Y)' : `LEVEL UP!  Choose a perk (press 1, 2 or 3)`, ''];
+      offer.forEach((id, i) => lines.push(`${this.usingPad && i === this.padChoice ? '▶' : i + 1}   ${pad(PERKS[id].name, 20)}${PERKS[id].blurb}`));
       if (p.perkOffers.length > 1) lines.push('', `(${p.perkOffers.length - 1} more waiting)`);
       this.perkText.setText(lines.join('\n')).setPosition(width - 16, height - 50).setVisible(true);
     } else this.perkText.setVisible(false);
@@ -2088,7 +2193,14 @@ export class GameScene extends Phaser.Scene {
     const carryingFlag = this.world.flagCarriedBy(p.mechId);
     const buildAt = match.phase !== 'over' && !this.paused ? this.world.buildTargetFor(p) : null;
     if (buildAt) {
-      this.buildPanel.show(this.buildSections(buildAt));
+      const sections = this.buildSections(buildAt);
+      if (this.usingPad) {
+        // Controller: highlight the chosen line, and say how to choose.
+        const table = sections.find((sec) => sec.type === 'table');
+        if (table && table.type === 'table') table.rows = table.rows.map((r, i) => (i === this.padChoice ? { ...r, highlight: true, color: '#f5c542', dim: false } : r));
+        sections.push({ type: 'text', text: 'D-pad ↑ ↓ choose   ·   Y build / pick', color: '#9fb39a' });
+      }
+      this.buildPanel.show(sections);
       this.promptText.setVisible(false);
     } else this.buildPanel.setVisible(false);
     if (buildAt) {
@@ -2168,15 +2280,15 @@ export class GameScene extends Phaser.Scene {
       const host = this.net?.isHost ?? false;
       const keys: [string, string][] = this.online
         ? [
-            ['Esc', 'Back to the game (it keeps going while this is open)'],
-            ...(host ? ([['Q', 'End the match for everyone (see results)']] as [string, string][]) : []),
-            ['L', 'Leave the room'],
+            [this.padKey('Esc', 'Menu or A'), 'Back to the game (it keeps going while this is open)'],
+            ...(host ? ([[this.padKey('Q', 'Y'), 'End the match for everyone (see results)']] as [string, string][]) : []),
+            [this.padKey('L', 'X'), 'Leave the room'],
             ['V', 'Sound on / off  (volumes: in the lobby)'],
           ]
         : [
-            ['Esc', 'Resume'],
-            ['Q', match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
-            ['L', 'Leave to the lobby'],
+            [this.padKey('Esc', 'Menu or A'), 'Resume'],
+            [this.padKey('Q', 'Y'), match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
+            [this.padKey('L', 'X'), 'Leave to the lobby'],
             ['V', 'Sound on / off  (volumes: in the lobby)'],
           ];
       this.overlayPanel.show([
@@ -2415,6 +2527,19 @@ export class GameScene extends Phaser.Scene {
       row('V', 'Sound on / off'),
       row('H', 'Hide this help'),
     ];
+    if (this.usingPad || gamepad.connected)
+      rows.push(
+        group('CONTROLLER'),
+        row('Left stick / right stick', 'Move / aim (the aim leans onto nearby enemies)'),
+        row('RT / LT', 'Shoot / secondary weapon'),
+        row('A (hold)', 'Jetpack or thrusters'),
+        row('X', 'Climb into / out of a mech'),
+        row('B', 'Throw a sticky bomb'),
+        row('LB LB (double tap)', 'Back to your hangar'),
+        row('D-pad ↑ ↓, Y', 'Choose and pick in the build / perk menu'),
+        row('D-pad ← →', 'Zoom'),
+        row('View (hold) / Menu', 'Scoreboard / pause menu'),
+      );
     if (this.settings.mode === 'practice')
       rows.push(group('PRACTICE'), row('B', 'Enemy bots on / off'), row('1 / 2 / 3', 'Bots easy / normal / hard'), row('N', 'New map, random environment'), row('M', 'New map, next environment'));
     const rules =
@@ -2494,17 +2619,17 @@ export class GameScene extends Phaser.Scene {
         ? keyTable(
             this.net?.isHost
               ? [
-                  ['Enter', 'Back to the room for the next match'],
-                  ['L', 'Leave the room'],
+                  [this.padKey('Enter', 'A'), 'Back to the room for the next match'],
+                  [this.padKey('L', 'X'), 'Leave the room'],
                 ]
               : [
                   ['…', 'Waiting for the host to start the next match'],
-                  ['L', 'Leave the room'],
+                  [this.padKey('L', 'X'), 'Leave the room'],
                 ],
           )
         : keyTable([
-            ['Enter', 'Play again (new map)'],
-            ['L', 'Back to the lobby'],
+            [this.padKey('Enter', 'A'), 'Play again (new map)'],
+            [this.padKey('L', 'X'), 'Back to the lobby'],
           ]),
     ];
   }

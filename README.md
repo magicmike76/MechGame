@@ -45,6 +45,25 @@ Friends on the same home network can open `http://<your computer's address>:5173
 | 1 / 2 / 3 | Bots easy / normal / hard (Practice only) |
 | N | New map, random environment (Practice only) |
 | M | New map, next environment, jungle → desert → swamp (Practice only) |
+
+### Controller
+
+Plug in an Xbox-style controller (USB or Bluetooth) and press any button: it works straight away, no setup. Keyboard and mouse keep working alongside it; whichever you touched last aims.
+
+| Button | Action |
+|---|---|
+| Left stick / right stick | Move / aim (the aim leans gently onto enemies near where you point) |
+| RT / LT | Shoot / secondary weapon |
+| A (hold) | Jetpack or thrusters |
+| X | Climb into / out of a mech |
+| B | Throw a sticky bomb |
+| LB twice | Back to your hangar |
+| D-pad ↑ ↓, then Y | Choose and pick in the build menu or a perk choice |
+| D-pad ← → | Zoom |
+| View (hold) | Scoreboard |
+| Menu | Pause menu (there: A resume, Y end the match, X leave; on the results: A play again, X leave) |
+
+In the lobby: D-pad or left stick to change the settings, A to start, Y for Play online (where A makes a room or starts the match and B goes back; typing a nickname or room code still needs a keyboard). The controller rumbles when you're hit, near explosions and when firing heavy weapons.
 | G | Throw a sticky bomb (on foot, if you have one) |
 | 1 / 2 / 3 | Choose a perk when you level up |
 | 1 – 8 | Base Defense: build, upgrade (1) or sell (2) at one of your build pads; hangar upgrades at your hangar terminal |

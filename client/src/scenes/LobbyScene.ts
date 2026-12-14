@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { BOT_DIFFICULTIES, CAPTURE_LIMITS, ENVIRONMENTS, MATCH_MINUTES, MATCH_MODES, MECH_ORDER, TEAM_SETUPS, WILDLIFE_LEVELS, teamSetupsFor } from '@mech/shared';
 import { audio } from '../audio/engine.ts';
 import { music } from '../audio/music.ts';
+import { PAD, gamepad } from '../input/gamepad.ts';
 import { ART_RES } from '../render/mechArt.ts';
 import {
   DIFFICULTY_NAMES,
@@ -131,7 +132,7 @@ export class LobbyScene extends Phaser.Scene {
     this.onlineButton.on('pointerover', () => this.onlineButton.setBackgroundColor('#3f6445'));
     this.onlineButton.on('pointerout', () => this.onlineButton.setBackgroundColor('#2f4a33'));
     this.add
-      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends   ·   V sound on/off', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
+      .text(0, 0, '↑ ↓ choose   ·   ← → change   ·   Enter start   ·   O play online with friends   ·   V sound on/off   ·   Controller: A start, Y online', { fontFamily: FONT, fontSize: '14px', color: '#7f8f7a' })
       .setOrigin(0.5)
       .setName('hint');
 
@@ -148,6 +149,26 @@ export class LobbyScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
     this.layout();
     this.refresh();
+  }
+
+  /** Controller: D-pad or left stick to move and change (held: repeats), A starts, Y plays online. */
+  private padHeld = { dir: '', next: 0 };
+  update(time: number): void {
+    const pad = gamepad.read(this.game.loop.frame);
+    if (!pad.connected || this.starting) return;
+    if (pad.pressed(PAD.A) || pad.pressed(PAD.Menu)) return this.start();
+    if (pad.pressed(PAD.Y)) return void this.scene.start('online');
+    const dir =
+      pad.down(PAD.Up) || pad.moveY < -0.6 ? 'up' : pad.down(PAD.Down) || pad.moveY > 0.6 ? 'down' : pad.down(PAD.Left) || pad.moveX < -0.6 ? 'left' : pad.down(PAD.Right) || pad.moveX > 0.6 ? 'right' : '';
+    if (!dir) {
+      this.padHeld.dir = '';
+      return;
+    }
+    if (dir === this.padHeld.dir && time < this.padHeld.next) return;
+    this.padHeld = { dir, next: time + (dir === this.padHeld.dir ? 140 : 380) };
+    if (dir === 'up') this.select((this.selected + this.rows.length - 1) % this.rows.length);
+    else if (dir === 'down') this.select((this.selected + 1) % this.rows.length);
+    else this.change(this.selected, dir === 'left' ? -1 : 1);
   }
 
   private select(i: number): void {
