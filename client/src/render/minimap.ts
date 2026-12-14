@@ -83,6 +83,7 @@ export class Minimap {
     pilots: { x: number; y: number; color: number }[] = [],
     pods: { x: number; y: number; color: number }[] = [],
     flags: { x: number; y: number; color: number }[] = [],
+    structures: { x: number; y: number; color: number; core: boolean }[] = [],
   ): void {
     const s = this.size / (this.map.width * this.map.tileSize);
     const g = this.overlay;
@@ -112,6 +113,18 @@ export class Minimap {
       g.lineStyle(1.2, 0xffffff, 1).lineBetween(fx, fy, fx, fy - 8);
       g.fillStyle(0x000000, 1).fillTriangle(fx, fy - 9.5, fx + 8, fy - 6.5, fx, fy - 3.5);
       g.fillStyle(f.color, 1).fillTriangle(fx + 0.5, fy - 8.5, fx + 6.5, fy - 6.5, fx + 0.5, fy - 4.5);
+    }
+    for (const st of structures) {
+      const sx = this.x + st.x * s;
+      const sy = this.y + st.y * s;
+      if (st.core) {
+        // A diamond for a base core.
+        g.fillStyle(0x000000, 1).fillTriangle(sx, sy - 6, sx + 6, sy, sx - 6, sy).fillTriangle(sx, sy + 6, sx + 6, sy, sx - 6, sy);
+        g.fillStyle(st.color, 1).fillTriangle(sx, sy - 4.5, sx + 4.5, sy, sx - 4.5, sy).fillTriangle(sx, sy + 4.5, sx + 4.5, sy, sx - 4.5, sy);
+      } else {
+        g.fillStyle(0x000000, 0.9).fillRect(sx - 1.5, sy - 1.5, 3, 3);
+        g.fillStyle(st.color, 1).fillRect(sx - 1, sy - 1, 2, 2);
+      }
     }
     for (const p of pilots) {
       g.fillStyle(0x000000, 1).fillCircle(this.x + p.x * s, this.y + p.y * s, 2.2);

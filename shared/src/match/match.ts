@@ -8,10 +8,12 @@ import type { World } from '../sim/world.ts';
  * sudden death (the next point scored wins). The player can also end the match at any time.
  * Capture the Flag: two teams; a team's score is its captures. First to the capture limit wins,
  * or the most captures when the clock runs out (a tie goes to sudden death: next capture wins).
+ * Base Defense: two teams, each with a base core. Destroy the enemy core to win. No clock; a
+ * team's score is the damage it has done to the enemy core.
  * Practice: no clock and no winner, just play.
  */
-export type MatchMode = 'deathmatch' | 'ctf' | 'practice';
-export const MATCH_MODES: readonly MatchMode[] = ['deathmatch', 'ctf', 'practice'];
+export type MatchMode = 'deathmatch' | 'ctf' | 'base' | 'practice';
+export const MATCH_MODES: readonly MatchMode[] = ['deathmatch', 'ctf', 'base', 'practice'];
 export const CAPTURE_LIMITS = [1, 3, 5] as const;
 export type MatchPhase = 'countdown' | 'playing' | 'suddenDeath' | 'over';
 
@@ -36,6 +38,8 @@ export interface TeamStanding {
   pilots: number[];
 }
 
+export type EndReason = 'time' | 'suddenDeath' | 'captures' | 'core' | 'ended';
+
 export type MatchEvent = { type: 'phase'; phase: MatchPhase } | { type: 'scored'; pilotId: number; points: number };
 
 export class Match {
@@ -46,7 +50,7 @@ export class Match {
   countdownLeft: number;
   timeLeft: number;
   /** Why it ended: the clock, sudden death, or the player stopped it. */
-  endReason: 'time' | 'suddenDeath' | 'captures' | 'ended' | null = null;
+  endReason: EndReason | null = null;
   readonly captureLimit: number;
   private readonly world: World;
   private readonly events: MatchEvent[] = [];
@@ -67,7 +71,13 @@ export class Match {
     return this.phase === 'playing' || this.phase === 'suddenDeath';
   }
 
+  /** Has a clock (Base Defense and practice don't). */
   get timed(): boolean {
+    return this.mode !== 'practice' && this.mode !== 'base';
+  }
+
+  /** Can be won (everything but practice). */
+  get competitive(): boolean {
     return this.mode !== 'practice';
   }
 
@@ -79,6 +89,10 @@ export class Match {
     }
     if (!this.running) return;
     this.noteScores();
+    if (this.mode === 'base') {
+      if (this.world.bases.some((b) => !this.world.structureById(b.coreId)?.alive)) this.finish('core');
+      return;
+    }
     if (!this.timed) return;
     if (this.mode === 'ctf' && this.standings().some((t) => t.score >= this.captureLimit)) {
       this.finish('captures');
@@ -102,6 +116,7 @@ export class Match {
   scoreOf(pilotId: number): number {
     const s = this.world.statsFor(pilotId);
     if (this.mode === 'ctf') return s.captures;
+    if (this.mode === 'base') return Math.round(s.coreDamage);
     return s.mechsDestroyed * SCORE.mechDestroyed + s.kills * SCORE.pilotKilled;
   }
 
@@ -131,7 +146,13 @@ export class Match {
 
   /** The winning team, once the match is over (null for a draw or practice). */
   winner(): number | null {
-    if (this.phase !== 'over' || !this.timed) return null;
+    if (this.phase !== 'over' || !this.competitive) return null;
+    if (this.mode === 'base') {
+      // Only a destroyed core decides it; stopping early is a draw.
+      if (this.endReason !== 'core') return null;
+      const standing = this.world.bases.filter((b) => this.world.structureById(b.coreId)?.alive);
+      return standing.length === 1 ? standing[0].team : null;
+    }
     const top = this.leaders();
     return top.length === 1 ? top[0] : null;
   }
@@ -157,7 +178,7 @@ export class Match {
     }
   }
 
-  private finish(reason: 'time' | 'suddenDeath' | 'captures' | 'ended'): void {
+  private finish(reason: EndReason): void {
     this.endReason = reason;
     this.setPhase('over');
   }
@@ -171,8 +192,8 @@ export class Match {
 /**
  * Team layouts (slot 0 is the human). Each entry is the team of each slot; there are as many
  * pilots as entries. Hangars: slot 0 top-left, 1 bottom-right, 2 top-right, 3 bottom-left.
- * Capture the Flag needs exactly two teams, with team 0's base at slot 0 and team 1's at slot 1
- * (opposite corners), so teammates are placed on the same side of the map.
+ * Capture the Flag and Base Defense need exactly two teams, with team 0's base at slot 0 and team
+ * 1's at slot 1 (opposite corners), so teammates are placed on the same side of the map.
  */
 export const TEAM_SETUPS = {
   ffa: { name: 'Free-for-all', teams: [0, 1, 2, 3], ctf: false },
@@ -187,12 +208,17 @@ export const TEAM_SETUPS = {
 } as const;
 export type TeamSetupId = keyof typeof TEAM_SETUPS;
 
-/** The team setups offered for a mode (Capture the Flag has its own two-team layouts). */
-export function teamSetupsFor(mode: MatchMode): TeamSetupId[] {
-  return (Object.keys(TEAM_SETUPS) as TeamSetupId[]).filter((id) => TEAM_SETUPS[id].ctf === (mode === 'ctf'));
+/** Modes played by two teams with a base each (they use the two-team layouts). */
+export function hasBases(mode: MatchMode): boolean {
+  return mode === 'ctf' || mode === 'base';
 }
 
-/** Capture the Flag bases: each team's flag stands at its first slot's hangar. */
+/** The team setups offered for a mode (Capture the Flag and Base Defense have their own two-team layouts). */
+export function teamSetupsFor(mode: MatchMode): TeamSetupId[] {
+  return (Object.keys(TEAM_SETUPS) as TeamSetupId[]).filter((id) => TEAM_SETUPS[id].ctf === hasBases(mode));
+}
+
+/** Team bases (Capture the Flag flags, Base Defense cores): each at its team's first slot's hangar. */
 export function flagBases(teams: readonly number[]): { team: number; slot: number }[] {
   const out: { team: number; slot: number }[] = [];
   teams.forEach((team, slot) => {

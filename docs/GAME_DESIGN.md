@@ -131,6 +131,18 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - Each item can be upgraded through levels 1→3.
 - **No timer and no overtime.** A match ends only when a base core is destroyed or the host ends the game from the menu. Ending early shows the current stats but declares no winner.
 
+**Built (single player):**
+- Lobby mode **Base Defense** with the two-team layouts (1v1, 2v2, 1v3, 3v1); no time limit.
+- Each team's **core** (5000 HP) stands 22 tiles from its hangar toward the middle of the map, on cleared, dry ground. Around it are **8 build pads** in a ring (120 px out) and a **core terminal** between the core and the hangar.
+- **Credits:** 300 to start, +2 a second, +40 a pilot kill, +100 a mech destroyed, +20 a creature, +60 an enemy structure destroyed, +15 a pickup, and 0.1 per point of damage to the enemy core.
+- Stand on one of your pads (on foot **or in a mech** on the ground) and press **1–8** to build: machine-gun turret (150), rocket turret (250), flak turret (180, only shoots things flying on a jetpack), tesla coil (300, lightning that jumps to 2 more targets and knocks mechs out briefly), mine field (120, re-lays its mines), tar pit (100, slows enemies), EMP plate (160, knocks out a mech that steps on it, then recharges), wall (80, three blocks that stop enemy mechs, pilots and bullets; your own side walks through). On a built pad, **1** upgrades (to level 3: more HP and +30% damage a level, wider tar, more mines, longer EMP) and **2** sells it (half of what was spent, less if damaged). At the terminal, **1** buys core armour (−10% damage a level) and **2** a recharging core shield (400 / 800 / 1200).
+- Turrets pick the nearest enemy in range and in line of sight (trees and rocks block), turn toward it and fire; their kills count for whoever built them. Friendly bullets pass through your own structures; a pilot's sidearm barely scratches them.
+- **Siege:** so a match can't stall forever, from 6 minutes on cores take more damage: +35% for each minute after that. (Not a timer: nothing ends the match except a core falling, or the host.)
+- **Wildlife raids:** with wildlife on, every 75 s (first after 90 s) a pack of 2 (4 with lots of dens) leaves its dens and marches on one of the cores (the bases take turns), attacking defenders and anything built in its way.
+- **HUD:** both cores' health and shields under the clock, the siege multiplier, credits by the level line, a build menu while you stand on a pad or the terminal (with the turret's range shown), "your core is under attack" warnings and an edge arrow to it, an arrow to the enemy core, cores and structures on the minimap; the scoreboard and results show core damage (the score) and things built.
+- **Bots:** they spend their credits at their own pads (turrets first, then a mix, then upgrades and core upgrades), on foot or from their mech. Attackers knock down turrets and walls in their way and go for the core (preferring it once in range); defenders guard the core and shoot raiders; once the siege starts, defenders join the attack unless their core is under fire.
+- Not built: spike walls (plain walls only), gates.
+
 ### 5.4 Wildlife (built)
 Non-mech creatures native to each environment that **attack everyone**, whatever their team, to add more than mech-vs-mech shooting:
 - **Jungle: tigers.** Fast pouncers that stalk from the undergrowth and go for pilots on foot.
@@ -145,7 +157,7 @@ Non-mech creatures native to each environment that **attack everyone**, whatever
 - They do far less to mechs (a light chip) than to pilots: a pilot who fights back beats a small pack, a big pack is deadly. Kills give **+25 XP** (no score). They come back to the den 60 s after being killed, once nobody is standing next to it.
 - Bots shoot creatures that come for them or get close.
 
-Still to come: in **Base Defense** they can come in waves that attack both bases, so players have to defend against them as well as each other; maybe a pickup dropped now and then.
+In **Base Defense** packs raid the bases now and then (see 5.3). Still to come: maybe a pickup dropped now and then.
 
 ## 6. Environments / Maps
 

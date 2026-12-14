@@ -14,8 +14,8 @@ export interface FrameActions {
   nextEnvironment: boolean;
   toggleHelp: boolean;
   toggleBots: boolean;
-  /** 1 / 2 / 3 picks the bots' difficulty. */
-  difficulty: 'easy' | 'normal' | 'hard' | null;
+  /** A number key 1..8 pressed this frame (0 = none): builds, perks, or (1-3 in practice) the bots' difficulty. */
+  number: number;
   /** Scoreboard shown while held. */
   scoreboard: boolean;
   /** Esc / P: pause menu. */
@@ -38,7 +38,7 @@ export class KeyboardMouseInput {
 
   constructor(private readonly scene: Phaser.Scene) {
     const kb = scene.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,ESC,P,Q,L,ENTER,G') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,LEFT,DOWN,RIGHT,N,M,H,B,R,HOME,SPACE,E,TAB,ONE,TWO,THREE,FOUR,FIVE,SIX,SEVEN,EIGHT,ESC,P,Q,L,ENTER,G') as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('TAB,SPACE');
     // Double-tap R (or Home) within half a second: jump back to your hangar. Timed from the
     // key events themselves, so a slow frame between the taps doesn't matter.
@@ -91,19 +91,14 @@ export class KeyboardMouseInput {
         home,
         throw: Phaser.Input.Keyboard.JustDown(k.G),
         perk: 0,
+        build: 0,
       },
       zoom,
       newMap: Phaser.Input.Keyboard.JustDown(k.N),
       nextEnvironment: Phaser.Input.Keyboard.JustDown(k.M),
       toggleHelp: Phaser.Input.Keyboard.JustDown(k.H),
       toggleBots: Phaser.Input.Keyboard.JustDown(k.B),
-      difficulty: Phaser.Input.Keyboard.JustDown(k.ONE)
-        ? 'easy'
-        : Phaser.Input.Keyboard.JustDown(k.TWO)
-          ? 'normal'
-          : Phaser.Input.Keyboard.JustDown(k.THREE)
-            ? 'hard'
-            : null,
+      number: 1 + ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT'].findIndex((name) => Phaser.Input.Keyboard.JustDown(k[name])),
       scoreboard: k.TAB.isDown,
       pause: Phaser.Input.Keyboard.JustDown(k.ESC) || Phaser.Input.Keyboard.JustDown(k.P),
       endMatch: Phaser.Input.Keyboard.JustDown(k.Q),

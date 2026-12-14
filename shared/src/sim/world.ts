@@ -1,7 +1,31 @@
 import { FLAG, HANGAR_REPAIR, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
-import { HANGAR_PAD } from '../map/biomes.ts';
-import { type GameMap, type Prop, PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter } from '../map/types.ts';
+import { BIOMES, HANGAR_PAD } from '../map/biomes.ts';
+import {
+  AIR_ALTITUDE,
+  BASE_LAYOUT,
+  BUILD_MENU,
+  CORE_ARMOR_PER_LEVEL,
+  CORE_MENU,
+  CORE_SHIELD,
+  CORE_UPGRADES,
+  CREDITS,
+  EMP_PLATE,
+  STRUCTURE_MAX_LEVEL,
+  MINE_FIELD,
+  RAIDS,
+  STRUCTURE_HEIGHT,
+  STRUCTURE_XP,
+  STRUCTURES,
+  type StructureKind,
+  TAR_PIT,
+  type TurretDef,
+  WALL,
+  levelScale,
+  siegeScale,
+  upgradeCost,
+} from '../base/defs.ts';
+import { type GameMap, type Prop, PropKind, Terrain, inBounds, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter, tileIndex } from '../map/types.ts';
 import {
   BOARD_REACH,
   BOARDING_SECONDS,
@@ -39,10 +63,10 @@ import {
 import { Rng } from '../rng.ts';
 import { CREATURES, type CreatureDef, SPECIES_FOR, type Species, WILDLIFE, type WildlifeLevel } from '../wildlife/defs.ts';
 import { type Mover, navGridFor } from '../ai/nav.ts';
-import type { Bullet, Creature, Den, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, TrainingTarget } from './types.ts';
+import type { Base, BuildSpot, Bullet, Creature, Den, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, Structure, TrainingTarget } from './types.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
-type Damageable = Pilot | Mech | TrainingTarget | Creature;
+type Damageable = Pilot | Mech | TrainingTarget | Creature | Structure;
 
 /** Who caused some damage: the pilot (for kill credit) and the weapon (for the kill feed). */
 interface DamageSource {
@@ -79,6 +103,13 @@ export class World {
   /** Wildlife: dens and the creatures living in them. */
   readonly dens: Den[] = [];
   readonly creatures: Creature[] = [];
+  /** Base Defense: one base per team, and every core, turret, trap and wall standing. */
+  readonly bases: Base[] = [];
+  readonly structures: Structure[] = [];
+  /** Base Defense: seconds until the next wildlife raid, and how many creatures go. */
+  raidTimer = 0;
+  private raidSize = 0;
+  private raids = 0;
   /** Kills, deaths etc. per pilot id. */
   readonly stats = new Map<number, PilotStats>();
   time = 0;
@@ -136,9 +167,10 @@ export class World {
       perkOffers: [],
       poisoned: 0,
       held: 0,
+      credits: 0,
     };
     this.pilots.push(pilot);
-    this.stats.set(pilot.id, { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0 });
+    this.stats.set(pilot.id, emptyStats());
     return pilot;
   }
 
@@ -348,7 +380,7 @@ export class World {
   statsFor(pilotId: number): PilotStats {
     let s = this.stats.get(pilotId);
     if (!s) {
-      s = { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0 };
+      s = emptyStats();
       this.stats.set(pilotId, s);
     }
     return s;
@@ -401,6 +433,7 @@ export class World {
     this.updatePickups(dt);
     this.updateFlags(dt);
     this.updateCreatures(dt);
+    if (this.bases.length > 0) this.updateBases(dt);
     this.updateCooldowns(dt);
   }
 
@@ -435,6 +468,7 @@ export class World {
       pilot.y = mech.y;
       pilot.moving = false;
       if (input?.interact && mech.altitude <= 2) this.exitMech(pilot, mech);
+      else if (input?.build) this.useBuildKey(pilot, input.build);
       return;
     }
 
@@ -478,6 +512,8 @@ export class World {
       return;
     }
 
+    if (input.build) this.useBuildKey(pilot, input.build);
+
     if (input.interact && pilot.altitude <= 2) {
       const mech = this.boardableMech(pilot);
       if (mech) {
@@ -504,11 +540,13 @@ export class World {
     if (pilot.moving) {
       // Flying over the ground ignores mud, water and bushes.
       const poison = pilot.poisoned > 0 ? (CREATURES.scorpion.poison?.slow ?? 1) : 1;
-      const speed = PILOT.speed * poison * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * (pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y));
+      const ground = pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y) * this.tarSlow(pilot.x, pilot.y, pilot.team);
+      const speed = PILOT.speed * poison * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * ground;
       const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, mx * speed * dt, my * speed * dt);
       pilot.x = p.x;
       pilot.y = p.y;
     }
+    if (this.structures.length > 0) this.pushOutOfStructures(pilot, pilot.radius, pilot.team, pilot.altitude);
     this.pushOutOfMechs(pilot);
 
     if (input.fire && pilot.fireCooldown <= 0) {
@@ -741,6 +779,7 @@ export class World {
       pickup.respawnTimer = this.rng.float(PICKUPS.respawnMin, PICKUPS.respawnMax);
       this.events.push({ type: 'pickupTaken', pickupId: pickup.id, kind: pickup.kind, item: pickup.item, x: pickup.x, y: pickup.y, takerId: taker.pilot.id, mechId: taker.mech?.id ?? null });
       this.gainXp(taker.pilot.id, XP.pickup);
+      this.giveCredits(taker.pilot.id, CREDITS.pickup, 'pickup');
     }
   }
 
@@ -898,6 +937,7 @@ export class World {
     const ground = terrainAtPoint(this.map, mech.x, mech.y);
     let terrainFactor = TERRAIN_SPEED_MECH[ground] ?? 1;
     if (def.mudImmune && ground === Terrain.Mud) terrainFactor = 1;
+    if (!flying && this.structures.length > 0) terrainFactor *= this.tarSlow(mech.x, mech.y, this.mechTeam(mech));
     let speed = def.speed * (1 + mech.upgrades.speed * UPGRADES.speed.perLevel) * (flying ? 1.15 : terrainFactor) * (stunned ? 0.6 : 1) * (carrying ? FLAG.carrierSpeed : 1);
     let accel = def.acceleration;
     if (mech.boosting && thr) {
@@ -926,6 +966,7 @@ export class World {
       mech.x = p.x;
       mech.y = p.y;
       this.pushOutOfOtherMechs(mech);
+      if (this.structures.length > 0) this.pushOutOfStructures(mech, def.radius, this.mechTeam(mech), mech.altitude);
       mech.stride += Math.hypot(mech.x - before.x, mech.y - before.y);
       // Thrusting heavies smash trees even harder.
       if (!flying) this.crushThings(mech, Math.atan2(dy, dx), dt * (mech.boosting ? 2 : 1));
@@ -1207,6 +1248,18 @@ export class World {
         }
         for (const t of this.targets) if (t.alive) consider(t, t.x, t.y, t.radius);
         if (b.kind !== 'venom') {
+          for (const s of this.structures) {
+            if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
+            for (const k of s.blocks) {
+              const t = columnHit(x0, y0, x1, y1, k.x, k.y, s.radius, s.height);
+              if (t >= 0 && t < hitT) {
+                hitT = t;
+                victim = { entity: s, t };
+              }
+            }
+          }
+        }
+        if (b.kind !== 'venom') {
           for (const c of this.creatures) {
             if (!c.alive) continue;
             const t = columnHit(x0, y0, x1, y1, c.x, c.y, c.radius, c.submerged ? c.radius : c.height);
@@ -1222,7 +1275,8 @@ export class World {
       if (hitVictim) {
         const hx = x0 + (x1 - x0) * hitVictim.t;
         const hy = y0 + (y1 - y0) * hitVictim.t;
-        const isMech = 'def' in hitVictim.entity;
+        // Structures are armoured like mechs (a pilot's sidearm barely scratches them).
+        const isMech = 'def' in hitVictim.entity || 'blocks' in hitVictim.entity;
         this.damage(hitVictim.entity, b.damage * (isMech ? b.mechMultiplier : 1), hx, hy, { pilotId: this.shooterPilot(b), weapon: b.weapon });
         if (b.kind === 'venom' && 'slot' in hitVictim.entity) hitVictim.entity.poisoned = Math.max(hitVictim.entity.poisoned, CREATURES.scorpion.poison?.seconds ?? 0);
         if (isMech) this.events.push({ type: 'impact', x: hx, y: hy, surface: 'mech', height: IMPACT_HEIGHT + 10 });
@@ -1365,6 +1419,11 @@ export class World {
       const d = Math.hypot(c.x - x, c.y - y);
       if (d < r + c.radius) this.damage(c, b.damage * falloff(Math.max(0, d - c.radius)), c.x, c.y, source);
     }
+    for (const s of this.structures) {
+      if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
+      const d = Math.min(...s.blocks.map((k) => columnDistance(x, y, k.x, k.y, s.height)));
+      if (d < r + s.radius) this.damage(s, b.damage * b.mechMultiplier * falloff(Math.max(0, d - s.radius)), s.x, s.y, source);
+    }
     const trees: Prop[] = [];
     this.map.propIndex.forEachIn(x - r, y - r, x + r, y + r, (p) => {
       if (p.maxHp > 0 && Math.hypot(p.x - x, p.y - y) < r + p.radius) trees.push(p);
@@ -1394,6 +1453,8 @@ export class World {
   /** Places dens for this map's environment (away from hangars and flags) and fills them with creatures. */
   addWildlife(level: WildlifeLevel): void {
     if (level === 'off') return;
+    this.raidSize = RAIDS.size[level];
+    this.raidTimer = RAIDS.firstAfter;
     const species = SPECIES_FOR[this.map.environment];
     const def = CREATURES[species];
     const count = Math.max(1, Math.round((WILDLIFE.dens[level] * this.map.width * this.map.height) / (200 * 200)));
@@ -1432,6 +1493,7 @@ export class World {
           wanderX: den.x,
           wanderY: den.y,
           wanderTimer: this.rng.float(0, 3),
+          raidTeam: NO_TEAM,
         };
         this.placeAtDen(c, den);
         this.creatures.push(c);
@@ -1471,6 +1533,7 @@ export class World {
         return Math.hypot(sp.x - x, sp.y - y) < WILDLIFE.hangarClearance;
       })) continue;
       if (this.flags.some((f) => Math.hypot(f.homeX - x, f.homeY - y) < WILDLIFE.flagClearance)) continue;
+      if (this.structures.some((s) => s.kind === 'core' && Math.hypot(s.x - x, s.y - y) < WILDLIFE.flagClearance + BASE_LAYOUT.ring)) continue;
       if (this.dens.some((d) => Math.hypot(d.x - x, d.y - y) < WILDLIFE.denSpacing)) continue;
       return { x, y };
     }
@@ -1591,6 +1654,10 @@ export class World {
     c.moving = false;
     c.vx = 0;
     c.vy = 0;
+    if (c.state === 'raid') {
+      this.updateRaider(c, def, dt);
+      return;
+    }
 
     let prey = c.state === 'hunt' ? this.creaturePrey(c.targetId) : null;
     // Once chasing it follows a bit beyond its usual range, but never onto a hangar pad.
@@ -1688,7 +1755,7 @@ export class World {
     if (distance > 70) {
       let path = this.creaturePaths.get(c.id);
       if (!path || path.age > 1.2 || Math.hypot(tx - path.gx, ty - path.gy) > Math.max(40, distance * 0.2)) {
-        const pts = navGridFor(this.map).findPath(c.x, c.y, tx, ty, creatureMover(def), 5000) ?? [];
+        const pts = navGridFor(this.map).findPath(c.x, c.y, tx, ty, creatureMover(def), c.state === 'raid' ? 15000 : 5000) ?? [];
         path = { pts, age: this.rng.float(0, 0.4), gx: tx, gy: ty };
         this.creaturePaths.set(c.id, path);
       }
@@ -1701,7 +1768,7 @@ export class World {
     }
     const wd = Math.hypot(wx - c.x, wy - c.y);
     if (wd < 1) return;
-    const speed = def.speed * (def.terrainSpeed[terrainAtPoint(this.map, c.x, c.y)] ?? 1) * speedMul;
+    const speed = def.speed * (def.terrainSpeed[terrainAtPoint(this.map, c.x, c.y)] ?? 1) * speedMul * (this.structures.length > 0 ? this.tarSlow(c.x, c.y, WILD_TEAM) : 1);
     const step = Math.min(speed * dt, wd);
     const dx = ((wx - c.x) / wd) * step;
     const dy = ((wy - c.y) / wd) * step;
@@ -1714,12 +1781,17 @@ export class World {
       else if (!this.nearAnyPad(sy.x, sy.y, c.radius)) p = sy;
       else return;
     }
-    // Mechs are solid.
+    // Mechs and structures are solid.
     for (const m of this.mechs) {
       if (!m.alive) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       const overlap = m.def.radius + c.radius - d;
       if (overlap > 0 && d > 0.01) p = moveCircle(this.map, p.x, p.y, c.radius, ((p.x - m.x) / d) * overlap, ((p.y - m.y) / d) * overlap);
+    }
+    if (this.structures.length > 0) {
+      const body = { x: p.x, y: p.y };
+      this.pushOutOfStructures(body, c.radius, WILD_TEAM, 0);
+      p = body;
     }
     const moved = Math.hypot(p.x - c.x, p.y - c.y);
     c.vx = (p.x - c.x) / dt;
@@ -1739,7 +1811,7 @@ export class World {
     this.events.push({ type: 'hit', targetId: c.id, x, y, damage: amount, attackerId: source.pilotId });
     // It goes for whoever hurt it (if they're not too far from its den).
     const attacker = this.pilotById(source.pilotId);
-    if (attacker?.alive && c.hp > 0) {
+    if (attacker?.alive && c.hp > 0 && c.state !== 'raid') {
       const prey = this.creaturePrey(attacker.mechId ?? attacker.id);
       const den = this.denOf(c);
       if (prey && !this.nearAnyPad(prey.x, prey.y) && Math.hypot(prey.x - den.x, prey.y - den.y) < def.leash * 1.25) {
@@ -1755,8 +1827,591 @@ export class World {
     c.targetId = null;
     this.creaturePaths.delete(c.id);
     this.gainXp(source.pilotId, XP.creatureKilled);
+    this.giveCredits(source.pilotId, CREDITS.creatureKilled, c.species);
     this.events.push({ type: 'destroyed', targetId: c.id, x: c.x, y: c.y });
     this.events.push({ type: 'creatureKilled', creatureId: c.id, species: c.species, killerId: source.pilotId, x: c.x, y: c.y });
+  }
+
+  // ───────────────────────────── base defense ─────────────────────────────
+
+  /**
+   * Base Defense: a base core for each team, in front of its hangar (toward the middle of the
+   * map), with a ring of build spots around it and the core terminal between it and the hangar.
+   * The area is cleared of trees and rocks and dried out. Every pilot gets starting credits.
+   * Call before the map is drawn (it changes the ground and removes props).
+   */
+  addBases(bases: readonly { team: number; slot: number }[]): void {
+    const cx = mapPixelWidth(this.map) / 2;
+    const cy = mapPixelHeight(this.map) / 2;
+    const ts = this.map.tileSize;
+    const W = mapPixelWidth(this.map);
+    const H = mapPixelHeight(this.map);
+    for (const { team, slot } of bases) {
+      const s = this.spawnPoint(slot);
+      const a = Math.atan2(cy - s.y, cx - s.x);
+      const x = Math.max(BASE_LAYOUT.ring + 40, Math.min(W - BASE_LAYOUT.ring - 40, s.x + Math.cos(a) * BASE_LAYOUT.coreTiles * ts));
+      const y = Math.max(BASE_LAYOUT.ring + 40, Math.min(H - BASE_LAYOUT.ring - 40, s.y + Math.sin(a) * BASE_LAYOUT.coreTiles * ts));
+      this.clearBaseArea(x, y, BASE_LAYOUT.ring + 50);
+      const core = this.makeStructure('core', team, null, null, x, y, a);
+      const toHangar = Math.atan2(s.y - y, s.x - x);
+      const base: Base = {
+        team,
+        slot,
+        coreId: core.id,
+        terminalX: x + Math.cos(toHangar) * BASE_LAYOUT.terminal,
+        terminalY: y + Math.sin(toHangar) * BASE_LAYOUT.terminal,
+        spots: [],
+      };
+      for (let i = 0; i < BASE_LAYOUT.spots; i++) {
+        const sa = toHangar + Math.PI / BASE_LAYOUT.spots + (i / BASE_LAYOUT.spots) * Math.PI * 2;
+        const sx = x + Math.cos(sa) * BASE_LAYOUT.ring;
+        const sy = y + Math.sin(sa) * BASE_LAYOUT.ring;
+        if (sx < 30 || sy < 30 || sx > W - 30 || sy > H - 30 || this.nearAnyPad(sx, sy, 24)) continue;
+        base.spots.push({ id: this.nextId++, team, x: sx, y: sy, structureId: null });
+      }
+      this.bases.push(base);
+    }
+    for (const p of this.pilots) if (this.baseOf(p.team)) p.credits = CREDITS.start;
+  }
+
+  /** Open, dry ground around a base: no trees, rocks, bushes or water within radius. */
+  private clearBaseArea(x: number, y: number, radius: number): void {
+    const doomed: Prop[] = [];
+    this.map.propIndex.forEachIn(x - radius, y - radius, x + radius, y + radius, (p) => {
+      if (Math.hypot(p.x - x, p.y - y) < radius + p.radius) doomed.push(p);
+    });
+    for (const p of doomed) removeProp(this.map, p);
+    const ts = this.map.tileSize;
+    const clearing = BIOMES[this.map.environment].clearing;
+    const r = Math.ceil(radius / ts) + 1;
+    const ctx = Math.floor(x / ts);
+    const cty = Math.floor(y / ts);
+    for (let oy = -r; oy <= r; oy++) {
+      for (let ox = -r; ox <= r; ox++) {
+        const tx = ctx + ox;
+        const ty = cty + oy;
+        if (!inBounds(this.map, tx, ty) || Math.hypot(tileCenter(tx, ts) - x, tileCenter(ty, ts) - y) > radius + ts) continue;
+        const i = tileIndex(this.map, tx, ty);
+        const t = this.map.terrain[i];
+        if (t === Terrain.DeepWater || t === Terrain.ShallowWater || t === Terrain.Mud) this.map.terrain[i] = clearing;
+      }
+    }
+  }
+
+  private makeStructure(kind: StructureKind, team: number, ownerId: number | null, spotId: number | null, x: number, y: number, facing: number): Structure {
+    const def = STRUCTURES[kind];
+    const blocks: { x: number; y: number }[] = [];
+    if (kind === 'wall') {
+      // Across the line from the core: tangent to the ring of spots.
+      const t = facing + Math.PI / 2;
+      for (let i = 0; i < WALL.blocks; i++) {
+        const o = (i - (WALL.blocks - 1) / 2) * WALL.gap;
+        blocks.push({ x: x + Math.cos(t) * o, y: y + Math.sin(t) * o });
+      }
+    } else blocks.push({ x, y });
+    const st: Structure = {
+      id: this.nextId++,
+      kind,
+      team,
+      ownerId,
+      spotId,
+      x,
+      y,
+      level: 1,
+      hp: def.hp[0],
+      maxHp: def.hp[0],
+      alive: true,
+      radius: def.radius,
+      height: STRUCTURE_HEIGHT[kind],
+      aim: facing,
+      cooldown: 0.5,
+      targetId: null,
+      firedAgo: 99,
+      lastHitAgo: 99,
+      spent: def.cost,
+      timer: 0,
+      mineIds: [],
+      blocks,
+      armor: 0,
+      shieldLevel: 0,
+      shield: 0,
+      shieldMax: 0,
+    };
+    this.structures.push(st);
+    return st;
+  }
+
+  baseOf(team: number): Base | undefined {
+    return this.bases.find((b) => b.team === team);
+  }
+
+  structureById(id: number | null): Structure | undefined {
+    return id === null ? undefined : this.structures.find((s) => s.id === id);
+  }
+
+  /** A team's base core (alive or destroyed). */
+  coreOf(team: number): Structure | undefined {
+    const base = this.baseOf(team);
+    return base ? this.structureById(base.coreId) : undefined;
+  }
+
+  /**
+   * What a pilot (on foot or in a mech) can use with the number keys right now: a build spot of its
+   * team, or its core terminal (within reach). Null when there's nothing there, or when flying.
+   */
+  buildTargetFor(pilot: Pilot): { base: Base; spot: BuildSpot | null; terminal: boolean } | null {
+    if (!pilot.alive || pilot.boarding) return null;
+    const mech = this.mechById(pilot.mechId);
+    if ((mech ? mech.altitude : pilot.altitude) > 4) return null;
+    const base = this.baseOf(pilot.team);
+    if (!base) return null;
+    const core = this.structureById(base.coreId);
+    if (!core?.alive) return null;
+    const reach = BASE_LAYOUT.reach + (mech ? mech.def.radius : pilot.radius);
+    if (Math.hypot(base.terminalX - pilot.x, base.terminalY - pilot.y) < reach) return { base, spot: null, terminal: true };
+    let best: BuildSpot | null = null;
+    let bestD = reach;
+    for (const spot of base.spots) {
+      const d = Math.hypot(spot.x - pilot.x, spot.y - pilot.y);
+      if (d < bestD) {
+        bestD = d;
+        best = spot;
+      }
+    }
+    return best ? { base, spot: best, terminal: false } : null;
+  }
+
+  /** Number key: build, upgrade or sell at a spot, or buy a core upgrade at the terminal. */
+  private useBuildKey(pilot: Pilot, key: number): void {
+    const at = this.buildTargetFor(pilot);
+    if (!at) return;
+    const fail = (reason: string): void => {
+      this.events.push({ type: 'buildFailed', pilotId: pilot.id, reason });
+    };
+    const pay = (cost: number): boolean => {
+      if (pilot.credits < cost) {
+        fail(`Not enough credits (${Math.ceil(cost - pilot.credits)} more needed)`);
+        return false;
+      }
+      pilot.credits -= cost;
+      return true;
+    };
+    const core = this.structureById(at.base.coreId)!;
+    if (at.terminal) {
+      const upgrade = CORE_MENU[key - 1];
+      if (!upgrade) return;
+      const level = upgrade === 'armor' ? core.armor : core.shieldLevel;
+      if (level >= STRUCTURE_MAX_LEVEL) return fail(`${CORE_UPGRADES[upgrade].name} is at the top level`);
+      if (!pay(CORE_UPGRADES[upgrade].cost[level])) return;
+      if (upgrade === 'armor') core.armor++;
+      else {
+        core.shieldLevel++;
+        core.shieldMax = CORE_SHIELD.capacity[core.shieldLevel];
+        core.shield = core.shieldMax;
+      }
+      this.events.push({ type: 'coreUpgraded', team: core.team, upgrade, level: level + 1, pilotId: pilot.id });
+      return;
+    }
+    const spot = at.spot!;
+    const built = this.structureById(spot.structureId);
+    if (!built) {
+      const kind = BUILD_MENU[key - 1];
+      if (!kind) return;
+      if (!pay(STRUCTURES[kind].cost)) return;
+      const facing = Math.atan2(spot.y - core.y, spot.x - core.x);
+      const st = this.makeStructure(kind, pilot.team, pilot.id, spot.id, spot.x, spot.y, facing);
+      spot.structureId = st.id;
+      this.statsFor(pilot.id).built++;
+      if (kind === 'mines') this.layMines(st, MINE_FIELD.mines[0]);
+      this.events.push({ type: 'structureBuilt', structureId: st.id, kind, team: st.team, pilotId: pilot.id, x: st.x, y: st.y });
+      return;
+    }
+    if (key === 1) {
+      const cost = upgradeCost(built.kind as Exclude<StructureKind, 'core'>, built.level);
+      if (cost === null) return fail(`${STRUCTURES[built.kind].name} is at the top level`);
+      if (!pay(cost)) return;
+      built.level++;
+      built.spent += cost;
+      const hp = STRUCTURES[built.kind].hp[built.level - 1];
+      built.hp += hp - built.maxHp;
+      built.maxHp = hp;
+      if (built.kind === 'mines') built.timer = 0;
+      this.events.push({ type: 'structureUpgraded', structureId: built.id, level: built.level, pilotId: pilot.id, x: built.x, y: built.y });
+    } else if (key === 2) {
+      // Sell: a share back, less for a damaged one.
+      const health = built.maxHp > 0 ? built.hp / built.maxHp : 1;
+      const refund = Math.floor(built.spent * CREDITS.refund * health);
+      pilot.credits += refund;
+      this.removeStructure(built);
+      this.events.push({ type: 'structureSold', structureId: built.id, kind: built.kind, pilotId: pilot.id, refund, x: built.x, y: built.y });
+    }
+  }
+
+  /** Credits for a pilot (Base Defense only). A reason makes the client show it. */
+  private giveCredits(pilotId: number | null, amount: number, reason?: string): void {
+    if (this.bases.length === 0) return;
+    const pilot = this.pilotById(pilotId);
+    if (!pilot || amount <= 0) return;
+    pilot.credits += amount;
+    if (reason) this.events.push({ type: 'credits', pilotId: pilot.id, amount: Math.round(amount), reason });
+  }
+
+  private removeStructure(st: Structure): void {
+    st.alive = false;
+    for (const id of st.mineIds) {
+      const i = this.bullets.findIndex((b) => b.id === id);
+      if (i >= 0) this.bullets.splice(i, 1);
+    }
+    st.mineIds = [];
+    for (const base of this.bases) for (const spot of base.spots) if (spot.structureId === st.id) spot.structureId = null;
+    if (st.kind !== 'core') {
+      const i = this.structures.indexOf(st);
+      if (i >= 0) this.structures.splice(i, 1);
+    }
+  }
+
+  private damageStructure(st: Structure, amount: number, x: number, y: number, source: DamageSource): void {
+    if (st.maxHp <= 0) return;
+    let soaked = 0;
+    if (st.kind === 'core') {
+      amount *= (1 - st.armor * CORE_ARMOR_PER_LEVEL) * siegeScale(this.time);
+      soaked = Math.min(st.shield, amount);
+      st.shield -= soaked;
+      amount -= soaked;
+      this.events.push({ type: 'coreHit', team: st.team, x, y });
+    }
+    const dealt = Math.min(st.hp, amount);
+    st.hp = Math.max(0, st.hp - amount);
+    st.lastHitAgo = 0;
+    const attacker = this.pilotById(source.pilotId);
+    if (attacker && attacker.team !== st.team) {
+      const stats = this.statsFor(attacker.id);
+      if (st.kind === 'core') {
+        stats.coreDamage += dealt + soaked;
+        this.giveCredits(attacker.id, (dealt + soaked) * CREDITS.coreDamage);
+      } else stats.structureDamage += dealt;
+      this.gainXp(attacker.id, (dealt + soaked) * XP.perDamage * 0.5);
+    }
+    this.events.push({ type: 'hit', targetId: st.id, x, y, damage: dealt + soaked, attackerId: source.pilotId });
+    if (st.hp > 0) return;
+    const killer = attacker && attacker.team !== st.team ? attacker.id : null;
+    this.removeStructure(st);
+    if (killer !== null && st.kind !== 'core') {
+      this.gainXp(killer, STRUCTURE_XP);
+      this.giveCredits(killer, CREDITS.structureDestroyed, 'structure destroyed');
+    }
+    this.events.push({ type: 'destroyed', targetId: st.id, x: st.x, y: st.y });
+    this.events.push({ type: 'explosion', x: st.x, y: st.y, radius: st.kind === 'core' ? 90 : 40 });
+    this.events.push({ type: 'structureDestroyed', structureId: st.id, kind: st.kind, team: st.team, killerId: killer, x: st.x, y: st.y });
+  }
+
+  /** Speed factor for something of `team` standing at (x, y): enemy tar pits slow it down. */
+  tarSlow(x: number, y: number, team: number): number {
+    let f = 1;
+    for (const st of this.structures) {
+      if (st.kind !== 'tarPit' || !st.alive || this.sameTeam(team, st.team)) continue;
+      if (Math.hypot(st.x - x, st.y - y) < TAR_PIT.radius[st.level - 1]) f = Math.min(f, TAR_PIT.slow[st.level - 1]);
+    }
+    return f;
+  }
+
+  /** Solid structures push bodies out (own walls let their team through; anything flying above passes over). */
+  private pushOutOfStructures(body: { x: number; y: number }, radius: number, team: number, altitude: number): void {
+    for (const st of this.structures) {
+      if (!st.alive || !STRUCTURES[st.kind].solid || altitude > st.height) continue;
+      if (st.kind === 'wall' && this.sameTeam(team, st.team)) continue;
+      for (const k of st.blocks) {
+        const min = st.radius + radius;
+        const dx = body.x - k.x;
+        const dy = body.y - k.y;
+        if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
+        const d = Math.hypot(dx, dy);
+        if (d >= min) continue;
+        const nx = d > 1e-6 ? dx / d : 1;
+        const ny = d > 1e-6 ? dy / d : 0;
+        const p = moveCircle(this.map, body.x, body.y, radius, nx * (min - d), ny * (min - d));
+        body.x = p.x;
+        body.y = p.y;
+      }
+    }
+  }
+
+  private updateBases(dt: number): void {
+    for (const p of this.pilots) if (this.baseOf(p.team)) p.credits += CREDITS.perSecond * dt;
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      const st = this.structures[i];
+      if (!st.alive) continue;
+      st.lastHitAgo += dt;
+      st.firedAgo += dt;
+      const def = STRUCTURES[st.kind];
+      if (def.turret) this.updateTurret(st, def.turret, dt);
+      else if (st.kind === 'mines') this.updateMineField(st, dt);
+      else if (st.kind === 'empPlate') this.updateEmpPlate(st, dt);
+      else if (st.kind === 'core' && st.shieldMax > 0 && st.lastHitAgo > CORE_SHIELD.calmSeconds) st.shield = Math.min(st.shieldMax, st.shield + CORE_SHIELD.regen * dt);
+    }
+    if (this.raidSize > 0 && this.dens.length > 0) {
+      this.raidTimer -= dt;
+      if (this.raidTimer <= 0) {
+        this.raidTimer = RAIDS.every;
+        this.startRaid();
+      }
+    }
+  }
+
+  /** Something a turret can shoot at. */
+  private turretTargets(st: Structure, t: TurretDef): { id: number; x: number; y: number; vx: number; vy: number; altitude: number; height: number; radius: number; entity: Damageable }[] {
+    const out: ReturnType<World['turretTargets']> = [];
+    const air = t.targets === 'air';
+    const fits = (altitude: number) => (air ? altitude > AIR_ALTITUDE : altitude <= AIR_ALTITUDE);
+    for (const p of this.pilots) {
+      if (!p.alive || p.mechId !== null || p.boarding || this.sameTeam(st.team, p.team) || p.spawnShield > 0 || this.isSafeInHangar(p) || !fits(p.altitude)) continue;
+      out.push({ id: p.id, x: p.x, y: p.y, vx: 0, vy: 0, altitude: p.altitude, height: PILOT.height, radius: p.radius, entity: p });
+    }
+    for (const m of this.mechs) {
+      if (!m.alive || m.pilotId === null) continue;
+      const team = this.mechTeam(m);
+      if (team === NO_TEAM || this.sameTeam(st.team, team) || !fits(m.altitude)) continue;
+      out.push({ id: m.id, x: m.x, y: m.y, vx: m.vx, vy: m.vy, altitude: m.altitude, height: m.def.height, radius: m.def.radius, entity: m });
+    }
+    if (!air) {
+      for (const c of this.creatures) {
+        if (!c.alive || c.submerged) continue;
+        out.push({ id: c.id, x: c.x, y: c.y, vx: c.vx, vy: c.vy, altitude: 0, height: c.height, radius: c.radius, entity: c });
+      }
+    }
+    return out;
+  }
+
+  private updateTurret(st: Structure, t: TurretDef, dt: number): void {
+    st.cooldown = Math.max(0, st.cooldown - dt);
+    const range = t.range;
+    const targets = this.turretTargets(st, t);
+    const visible = (e: (typeof targets)[number]) => Math.hypot(e.x - st.x, e.y - st.y) < range + e.radius && !traceProps(this.map, st.x, st.y, e.x, e.y);
+    // Keep the current target while it's in range; otherwise the nearest one.
+    let target = targets.find((e) => e.id === st.targetId && visible(e));
+    if (!target) {
+      let bestD = Infinity;
+      for (const e of targets) {
+        const d = Math.hypot(e.x - st.x, e.y - st.y);
+        if (d < bestD && visible(e)) {
+          bestD = d;
+          target = e;
+        }
+      }
+    }
+    st.targetId = target?.id ?? null;
+    if (!target) return;
+    const dist = Math.hypot(target.x - st.x, target.y - st.y);
+    const lead = t.speed > 0 ? Math.min(1, dist / t.speed) : 0;
+    const ax = target.x + target.vx * lead;
+    const ay = target.y + target.vy * lead;
+    const want = Math.atan2(ay - st.y, ax - st.x);
+    const diff = angleDiff(want, st.aim);
+    st.aim += Math.max(-t.turn * dt, Math.min(t.turn * dt, diff));
+    if (Math.abs(angleDiff(want, st.aim)) > 0.15 || st.cooldown > 0) return;
+    st.cooldown = t.interval;
+    st.firedAgo = 0;
+    const damage = t.damage * levelScale(st.kind, st.level);
+    const name = STRUCTURES[st.kind].name;
+    if (t.projectile === 'tesla') {
+      this.fireTesla(st, t, target, targets, damage, name);
+      return;
+    }
+    // Shots leave the muzzle and fly at the middle of the target's body.
+    const bodyY = ay - target.altitude - target.height * 0.4;
+    const angle = Math.atan2(bodyY - st.y, ax - st.x) + this.rng.float(-t.spread, t.spread);
+    const mx = st.x + Math.cos(st.aim) * st.radius;
+    const my = st.y + Math.sin(st.aim) * st.radius;
+    const aimDistance = Math.hypot(ax - st.x, bodyY - st.y);
+    const kind = t.projectile === 'bullet' ? 'bullet' : t.projectile === 'rocket' ? 'rocket' : 'shell';
+    this.spawnBullet({
+      ownerId: st.ownerId ?? st.id,
+      ownerTeam: st.team,
+      weapon: name,
+      ownerMechId: null,
+      kind,
+      x: mx,
+      y: my,
+      angle,
+      speed: t.speed,
+      range: kind === 'rocket' ? Math.max(60, aimDistance + 10) : range * 1.15,
+      damage,
+      splash: t.splash,
+      treeMultiplier: 0.5,
+      mechMultiplier: t.mechScale,
+      startHeight: t.muzzle,
+      aimDistance,
+    });
+    this.events.push({ type: 'shot', ownerId: st.id, x: mx, y: my, angle, kind, height: t.muzzle });
+  }
+
+  /** Lightning: hits the target, then jumps to the next nearest enemies; knocks out mechs briefly. */
+  private fireTesla(st: Structure, t: TurretDef, first: ReturnType<World['turretTargets']>[number], all: ReturnType<World['turretTargets']>, damage: number, name: string): void {
+    const hit = [first];
+    let last = first;
+    for (let i = 0; i < (t.chain ?? 0); i++) {
+      let next: typeof first | undefined;
+      let bestD = t.chainRange ?? 0;
+      for (const e of all) {
+        if (hit.includes(e)) continue;
+        const d = Math.hypot(e.x - last.x, e.y - last.y);
+        if (d < bestD && !traceProps(this.map, last.x, last.y, e.x, e.y)) {
+          bestD = d;
+          next = e;
+        }
+      }
+      if (!next) break;
+      hit.push(next);
+      last = next;
+    }
+    const source = { pilotId: this.pilotById(st.ownerId) ? st.ownerId : null, weapon: name };
+    this.events.push({ type: 'tesla', structureId: st.id, points: hit.map((e) => ({ x: e.x, y: e.y - e.altitude - e.height * 0.5 })) });
+    hit.forEach((e, i) => {
+      const isMech = 'def' in e.entity;
+      this.damage(e.entity, damage * Math.pow(0.75, i) * (isMech ? t.mechScale : 1), e.x, e.y, source);
+      if (isMech && t.emp && e.entity.alive) {
+        const m = e.entity as Mech;
+        m.empTimer = Math.max(m.empTimer, t.emp);
+        m.salvos = [];
+        this.events.push({ type: 'emp', mechId: m.id, seconds: t.emp });
+      }
+    });
+  }
+
+  /** Lays up to `count` mines around a mine field's spot. */
+  private layMines(st: Structure, count: number): void {
+    for (let n = 0; n < count; n++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const a = this.rng.float(0, Math.PI * 2);
+        const d = this.rng.float(8, MINE_FIELD.spread);
+        const x = st.x + Math.cos(a) * d;
+        const y = st.y + Math.sin(a) * d;
+        if (circleHitsSolid(this.map, x, y, 4) || this.bullets.some((b) => st.mineIds.includes(b.id) && Math.hypot(b.x - x, b.y - y) < 14)) continue;
+        this.spawnBullet({
+          ownerId: st.ownerId ?? st.id,
+          ownerTeam: st.team,
+          weapon: STRUCTURES.mines.name,
+          ownerMechId: null,
+          kind: 'mine',
+          x,
+          y,
+          angle: 0,
+          speed: 0,
+          range: 0,
+          life: Infinity,
+          damage: MINE_FIELD.damage * levelScale('mines', st.level),
+          splash: MINE_FIELD.splash,
+          treeMultiplier: 0,
+          mechMultiplier: 1,
+          startHeight: 0,
+          aimDistance: 1,
+          fuse: MINE.armSeconds,
+        });
+        st.mineIds.push(this.bullets[this.bullets.length - 1].id);
+        break;
+      }
+    }
+  }
+
+  /** Mines that went off are re-laid one at a time. */
+  private updateMineField(st: Structure, dt: number): void {
+    st.mineIds = st.mineIds.filter((id) => this.bullets.some((b) => b.id === id));
+    const want = MINE_FIELD.mines[st.level - 1];
+    if (st.mineIds.length >= want) {
+      st.timer = MINE_FIELD.relaySeconds;
+      return;
+    }
+    st.timer -= dt;
+    if (st.timer > 0) return;
+    st.timer = MINE_FIELD.relaySeconds;
+    this.layMines(st, 1);
+  }
+
+  /** An enemy mech stepping on a charged plate is knocked out; then it recharges. */
+  private updateEmpPlate(st: Structure, dt: number): void {
+    st.timer = Math.max(0, st.timer - dt);
+    if (st.timer > 0) return;
+    const victims = this.mechs.filter((m) => m.alive && m.pilotId !== null && m.altitude < 4 && !this.sameTeam(st.team, this.mechTeam(m)) && Math.hypot(m.x - st.x, m.y - st.y) < EMP_PLATE.radius + m.def.radius);
+    if (victims.length === 0) return;
+    const seconds = EMP_PLATE.seconds[st.level - 1];
+    st.timer = EMP_PLATE.rearm[st.level - 1];
+    st.firedAgo = 0;
+    for (const m of victims) {
+      m.empTimer = Math.max(m.empTimer, seconds);
+      m.salvos = [];
+      this.events.push({ type: 'emp', mechId: m.id, seconds });
+    }
+  }
+
+  /** Some creatures leave their dens to attack a base (the bases take turns). */
+  private startRaid(): void {
+    const base = this.bases[this.raids++ % this.bases.length];
+    const core = this.structureById(base.coreId);
+    if (!core?.alive) return;
+    const idle = this.creatures.filter((c) => c.alive && c.state === 'idle');
+    idle.sort((a, b) => Math.hypot(a.x - core.x, a.y - core.y) - Math.hypot(b.x - core.x, b.y - core.y));
+    const raiders = idle.slice(0, this.raidSize);
+    if (raiders.length === 0) return;
+    for (const c of raiders) {
+      c.state = 'raid';
+      c.raidTeam = base.team;
+      c.targetId = null;
+      this.creaturePaths.delete(c.id);
+    }
+    this.events.push({ type: 'raid', team: base.team, count: raiders.length, species: raiders[0].species });
+  }
+
+  /** A raider marches on the core, attacking pilots and mechs of that team that get close, and anything built in its way. */
+  private updateRaider(c: Creature, def: CreatureDef, dt: number): void {
+    const core = this.coreOf(c.raidTeam);
+    if (!core?.alive) {
+      c.state = 'return';
+      return;
+    }
+    // Defenders close by come first.
+    let prey: { x: number; y: number; radius: number; entity: Damageable } | null = null;
+    let bestD = 110;
+    for (const p of this.pilots) {
+      if (p.team !== c.raidTeam) continue;
+      const pr = this.creaturePrey(p.mechId ?? p.id);
+      if (!pr || pr.altitude > WILDLIFE.maxAltitude) continue;
+      const d = Math.hypot(pr.x - c.x, pr.y - c.y) - pr.radius;
+      if (d < bestD) {
+        bestD = d;
+        prey = pr;
+      }
+    }
+    // Otherwise whatever structure of theirs is closest (walls in the way included), or the core.
+    if (!prey) {
+      let best = Math.hypot(core.x - c.x, core.y - c.y) - core.radius;
+      prey = { x: core.x, y: core.y, radius: core.radius, entity: core };
+      for (const st of this.structures) {
+        if (!st.alive || st.maxHp <= 0 || st.team !== c.raidTeam) continue;
+        for (const k of st.blocks) {
+          const d = Math.hypot(k.x - c.x, k.y - c.y) - st.radius;
+          if (d < Math.min(best, 40)) {
+            best = d;
+            prey = { x: k.x, y: k.y, radius: st.radius, entity: st };
+          }
+        }
+      }
+    }
+    const target = prey!;
+    const d = Math.hypot(target.x - c.x, target.y - c.y);
+    const gap = d - target.radius - c.radius;
+    c.targetId = target.entity.id;
+    if (gap <= def.reach + 2) {
+      c.facing = Math.atan2(target.y - c.y, target.x - c.x);
+      if (c.attackCooldown <= 0) {
+        if ('blocks' in target.entity) {
+          c.attackCooldown = def.interval;
+          c.attacking = 0.35;
+          this.events.push({ type: 'creatureAttack', creatureId: c.id, species: c.species, targetId: target.entity.id, x: target.x, y: target.y });
+          this.damage(target.entity, def.damage * def.mechScale * 1.5, target.x, target.y, { pilotId: null, weapon: def.name });
+        } else this.creatureAttack(c, def, target.entity as Pilot | Mech, target.x, target.y);
+      }
+    } else this.creatureMove(c, def, target.x, target.y, 1, dt, d);
+    c.submerged = false;
   }
 
   // ───────────────────────────── damage ─────────────────────────────
@@ -1790,6 +2445,10 @@ export class World {
     if (!entity.alive || amount <= 0) return;
     if ('species' in entity) {
       this.damageCreature(entity, amount, x, y, source);
+      return;
+    }
+    if ('blocks' in entity) {
+      this.damageStructure(entity, amount, x, y, source);
       return;
     }
     const isMech = 'def' in entity;
@@ -1835,6 +2494,7 @@ export class World {
     if (killer !== null) {
       this.statsFor(killer).kills++;
       this.gainXp(killer, XP.pilotKilled);
+      this.giveCredits(killer, CREDITS.pilotKilled, 'kill');
     }
     this.events.push({ type: 'destroyed', targetId: pilot.id, x: pilot.x, y: pilot.y });
     this.events.push({ type: 'killed', victimId: pilot.id, killerId: killer, weapon: source.weapon, x: pilot.x, y: pilot.y });
@@ -1856,6 +2516,7 @@ export class World {
     if (killer !== null) {
       this.statsFor(killer).mechsDestroyed++;
       this.gainXp(killer, XP.mechDestroyed);
+      this.giveCredits(killer, CREDITS.mechDestroyed, 'mech destroyed');
     }
     mech.pilotId = null;
     mech.reservedBy = null;
@@ -1955,6 +2616,10 @@ function creatureMover(def: CreatureDef): Mover {
     CREATURE_MOVERS.set(def.species, mover);
   }
   return mover;
+}
+
+function emptyStats(): PilotStats {
+  return { kills: 0, deaths: 0, mechsDestroyed: 0, damageDealt: 0, captures: 0, flagReturns: 0, coreDamage: 0, structureDamage: 0, built: 0 };
 }
 
 /** Signed smallest difference between two angles (a - b), in -PI..PI. */

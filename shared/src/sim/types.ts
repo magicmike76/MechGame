@@ -1,5 +1,6 @@
 import type { MechClassId, MechDef, ProjectileKind, WeaponDef } from '../mechs/defs.ts';
 import type { Species } from '../wildlife/defs.ts';
+import type { CoreUpgrade, StructureKind } from '../base/defs.ts';
 import type { PerkId, PickupItem, PickupKind, SpecialWeaponId, UpgradeId } from '../pickups/defs.ts';
 
 /** What a player wants to do this tick. Produced by keyboard/mouse (or gamepad, or AI). */
@@ -24,9 +25,15 @@ export interface PlayerInput {
   throw: boolean;
   /** Pick perk 1..3 from the oldest pending offer (0 = none). */
   perk: number;
+  /**
+   * Base Defense, at a build spot or the core terminal (0 = none). At an empty spot: build
+   * item 1..8 of the build menu. At a built spot: 1 upgrade, 2 sell. At the terminal: 1 armour,
+   * 2 shield. True only on the tick the key was pressed.
+   */
+  build: number;
 }
 
-export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false, home: false, throw: false, perk: 0 };
+export const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, aimAngle: 0, aimDistance: 0, fire: false, fire2: false, jet: false, interact: false, home: false, throw: false, perk: 0, build: 0 };
 
 export interface Pilot {
   id: number;
@@ -75,6 +82,8 @@ export interface Pilot {
   /** Wildlife: seconds left poisoned (slowed) by a scorpion, and held in an alligator's jaws. */
   poisoned: number;
   held: number;
+  /** Base Defense: credits to spend on turrets, traps, walls and core upgrades. */
+  credits: number;
 }
 
 export interface Mech {
@@ -205,8 +214,13 @@ export interface Creature {
   maxHp: number;
   alive: boolean;
   respawnTimer: number;
-  /** idle: wandering near the den; hunt: going for targetId (a pilot or mech id); return: going home. */
-  state: 'idle' | 'hunt' | 'return';
+  /**
+   * idle: wandering near the den; hunt: going for targetId (a pilot or mech id); return: going
+   * home; raid (Base Defense): marching on a team's base core, attacking what's in the way.
+   */
+  state: 'idle' | 'hunt' | 'return' | 'raid';
+  /** The team whose base a raiding creature is going for. */
+  raidTeam: number;
   targetId: number | null;
   facing: number;
   moving: boolean;
@@ -225,6 +239,71 @@ export interface Creature {
   wanderX: number;
   wanderY: number;
   wanderTimer: number;
+}
+
+/**
+ * Base Defense: a team's base core, or something built at a build spot (turret, trap or wall).
+ * Traps (mines, tar pits, EMP plates) can't be damaged; everything else can.
+ */
+export interface Structure {
+  id: number;
+  kind: StructureKind;
+  team: number;
+  /** The pilot who built it (credited for its kills); null for the core. */
+  ownerId: number | null;
+  /** The build spot it stands on (null for the core). */
+  spotId: number | null;
+  x: number;
+  y: number;
+  /** 1..3. */
+  level: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  radius: number;
+  /** Drawn height (bullets hit anywhere up to it). */
+  height: number;
+  /** Turret head direction, current target and the wait before the next shot. */
+  aim: number;
+  cooldown: number;
+  targetId: number | null;
+  /** Seconds since it last fired (for the muzzle flash) and since it was last hit. */
+  firedAgo: number;
+  lastHitAgo: number;
+  /** Credits spent on it so far (selling refunds a share). */
+  spent: number;
+  /** Mine field: seconds until missing mines are re-laid. EMP plate: seconds until it can fire again. */
+  timer: number;
+  /** Mine field: ids of its mines (bullets of kind 'mine'). */
+  mineIds: number[];
+  /** Wall: the blocks it is made of (each a circle of `radius`). Other structures: just (x, y). */
+  blocks: { x: number; y: number }[];
+  /** Core only: upgrade levels, and the shield's charge and capacity. */
+  armor: number;
+  shieldLevel: number;
+  shield: number;
+  shieldMax: number;
+}
+
+/** A place near a base core where its team can build. */
+export interface BuildSpot {
+  id: number;
+  team: number;
+  x: number;
+  y: number;
+  structureId: number | null;
+}
+
+/** Base Defense: one per team. */
+export interface Base {
+  team: number;
+  /** The hangar slot it belongs to. */
+  slot: number;
+  coreId: number;
+  /** The core terminal (sells core upgrades). */
+  terminalX: number;
+  terminalY: number;
+  spots: BuildSpot[];
 }
 
 /** Practice dummy near the hangar so shooting can be tried before there are enemies. */
@@ -276,6 +355,19 @@ export type GameEvent =
   | { type: 'creatureAttack'; creatureId: number; species: Species; targetId: number; x: number; y: number }
   | { type: 'creatureKilled'; creatureId: number; species: Species; killerId: number | null; x: number; y: number }
   | { type: 'creatureSpawned'; creatureId: number }
+  /** Base Defense. */
+  | { type: 'structureBuilt'; structureId: number; kind: StructureKind; team: number; pilotId: number; x: number; y: number }
+  | { type: 'structureUpgraded'; structureId: number; level: number; pilotId: number; x: number; y: number }
+  | { type: 'structureSold'; structureId: number; kind: StructureKind; pilotId: number; refund: number; x: number; y: number }
+  | { type: 'structureDestroyed'; structureId: number; kind: StructureKind; team: number; killerId: number | null; x: number; y: number }
+  | { type: 'coreUpgraded'; team: number; upgrade: CoreUpgrade; level: number; pilotId: number }
+  | { type: 'coreHit'; team: number; x: number; y: number }
+  /** A tesla coil fired: the arc goes from the coil through each point in turn. */
+  | { type: 'tesla'; structureId: number; points: { x: number; y: number }[] }
+  | { type: 'buildFailed'; pilotId: number; reason: string }
+  | { type: 'credits'; pilotId: number; amount: number; reason: string }
+  /** Wildlife set off to attack a team's core. */
+  | { type: 'raid'; team: number; count: number; species: Species }
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {
@@ -286,6 +378,10 @@ export interface PilotStats {
   /** Capture the Flag: enemy flags brought home, own flags returned. */
   captures: number;
   flagReturns: number;
+  /** Base Defense: damage done to enemy structures (the core counted separately), and things built. */
+  coreDamage: number;
+  structureDamage: number;
+  built: number;
 }
 
 /**

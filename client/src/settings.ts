@@ -1,4 +1,19 @@
-import { BOT_DIFFICULTIES, type BotDifficulty, CAPTURE_LIMITS, ENVIRONMENTS, type Environment, MATCH_MINUTES, MATCH_MODES, type MatchMode, TEAM_SETUPS, type TeamSetupId, teamSetupsFor, WILDLIFE_LEVELS, type WildlifeLevel } from '@mech/shared';
+import {
+  BOT_DIFFICULTIES,
+  type BotDifficulty,
+  CAPTURE_LIMITS,
+  ENVIRONMENTS,
+  type Environment,
+  MATCH_MINUTES,
+  MATCH_MODES,
+  type MatchMode,
+  TEAM_SETUPS,
+  type TeamSetupId,
+  WILDLIFE_LEVELS,
+  type WildlifeLevel,
+  hasBases,
+  teamSetupsFor,
+} from '@mech/shared';
 
 /** What the lobby sets up. Remembered in the browser between visits. */
 export interface GameSettings {
@@ -47,14 +62,14 @@ export function saveSettings(s: GameSettings): void {
 export const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp' };
 export const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 export const WILDLIFE_NAMES: Record<WildlifeLevel, string> = { off: 'Off', few: 'A few dens', many: 'Lots of dens' };
-export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', practice: 'Practice (no timer)' };
+export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', base: 'Base Defense', practice: 'Practice (no timer)' };
 
-/** Capture the Flag has its own two-team layouts: switch to a matching one when the mode changes. */
+/** Capture the Flag and Base Defense have their own two-team layouts: switch to a matching one when the mode changes. */
 export function fitTeamsToMode(s: GameSettings): void {
   const allowed = teamSetupsFor(s.mode);
   if (allowed.includes(s.teams)) return;
-  const twin = (s.mode === 'ctf' ? `ctf${s.teams}` : s.teams.replace(/^ctf/, '')) as TeamSetupId;
-  s.teams = allowed.includes(twin) ? twin : s.mode === 'ctf' ? 'ctf2v2' : 'ffa';
+  const twin = (hasBases(s.mode) ? `ctf${s.teams}` : s.teams.replace(/^ctf/, '')) as TeamSetupId;
+  s.teams = allowed.includes(twin) ? twin : hasBases(s.mode) ? 'ctf2v2' : 'ffa';
 }
 export const TEAM_NAMES = ['Blue', 'Red', 'Yellow', 'Green'];
 export { TEAM_COLORS } from './render/sprites.ts';

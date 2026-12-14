@@ -48,6 +48,23 @@ import {
   randomSeed,
   terrainAtPoint,
   tileCenter,
+  type Structure,
+  type Base,
+  type BuildSpot,
+  BUILD_MENU,
+  CORE_MENU,
+  CORE_SHIELD,
+  CORE_UPGRADES,
+  CORE_ARMOR_PER_LEVEL,
+  CREDITS,
+  EMP_PLATE,
+  SIEGE,
+  STRUCTURES,
+  STRUCTURE_MAX_LEVEL,
+  TAR_PIT,
+  levelScale,
+  siegeScale,
+  upgradeCost,
 } from '@mech/shared';
 import { KeyboardMouseInput } from '../input/actions.ts';
 import { propPrefix } from '../render/biomeArt.ts';
@@ -59,6 +76,7 @@ import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
 import { CREATURE_ART_RES, CREATURE_FRAMES, DEN_ART } from '../render/creatureArt.ts';
+import { STRUCT_ART_RES } from '../render/structureArt.ts';
 import { type Column, Panel, type Section, type TableRow } from '../render/panel.ts';
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
@@ -141,6 +159,14 @@ interface BayView {
   mech: Mech;
 }
 
+/** Sprites of a core, turret, trap or wall. */
+interface StructureView {
+  parts: Phaser.GameObjects.Image[];
+  /** Turret head (rotates to aim). */
+  head: Phaser.GameObjects.Image | null;
+  level: number;
+}
+
 interface DamageNumber {
   text: Phaser.GameObjects.Text;
   total: number;
@@ -212,6 +238,16 @@ export class GameScene extends Phaser.Scene {
   private flagSprites = new Map<number, Phaser.GameObjects.Image>();
   private creatureViews = new Map<number, { body: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Image }>();
   private lastWildWarning = 0;
+  private structureViews = new Map<number, StructureView>();
+  /** Spot pads lit up while the player stands on one. */
+  private spotPads = new Map<number, Phaser.GameObjects.Image>();
+  private pendingBuild = 0;
+  private buildPanel!: Panel;
+  /** Tesla arcs being drawn: points along the arc and when it fades. */
+  private arcs: { points: { x: number; y: number }[]; until: number }[] = [];
+  /** When each team's core was last hit (ms), for warnings. */
+  private coreHitAt = new Map<number, number>();
+  private lastCoreWarning = 0;
   private flagLabels = new Map<number, Phaser.GameObjects.Text>();
   private perkText!: Phaser.GameObjects.Text;
   private gearText!: Phaser.GameObjects.Text;
@@ -258,8 +294,9 @@ export class GameScene extends Phaser.Scene {
     }
     this.match = new Match(this.world, { mode: this.settings.mode, minutes: this.settings.minutes, captureLimit: this.settings.captures });
     for (let slot = 0; slot < slots; slot++) this.world.addHangarRoster(slot);
-    if (this.settings.mode === 'ctf') {
-      this.world.addFlags(flagBases(this.teams));
+    if (this.settings.mode === 'base') this.world.addBases(flagBases(this.teams));
+    if (this.settings.mode === 'ctf' || this.settings.mode === 'base') {
+      if (this.settings.mode === 'ctf') this.world.addFlags(flagBases(this.teams));
       // Roles: on your team the first bot guards the flag (you're expected to attack);
       // on the other team the first bot attacks. After that they alternate.
       const count = new Map<number, number>();
@@ -282,6 +319,12 @@ export class GameScene extends Phaser.Scene {
     this.pendingHome = false;
     this.pendingThrow = false;
     this.pendingPerk = 0;
+    this.pendingBuild = 0;
+    this.structureViews.clear();
+    this.spotPads.clear();
+    this.arcs = [];
+    this.coreHitAt.clear();
+    this.lastCoreWarning = 0;
     this.pickupSprites.clear();
     this.pickupLabels.clear();
     this.flagSprites.clear();
@@ -334,6 +377,15 @@ export class GameScene extends Phaser.Scene {
       this.pickupSprites.set(pk.id, sprite);
       this.pickupLabels.set(pk.id, label);
       worldObjects.push(sprite, label);
+    }
+    for (const base of this.world.bases) {
+      for (const spot of base.spots) {
+        const pad = this.add.image(spot.x, spot.y, `spot${base.team % TEAM_COLORS.length}`).setScale(1 / STRUCT_ART_RES).setDepth(DEPTH_SCORCH + 2);
+        this.spotPads.set(spot.id, pad);
+        worldObjects.push(pad);
+      }
+      const key = `terminal${base.team % TEAM_COLORS.length}`;
+      worldObjects.push(placeUpright(this.add.image(base.terminalX, base.terminalY, key), key).setScale(1 / STRUCT_ART_RES).setDepth(depthFor(base.terminalY)));
     }
     for (const den of this.world.dens) {
       const spot = this.denDecalSpot(den.x, den.y, den.species === 'alligator');
@@ -396,6 +448,7 @@ export class GameScene extends Phaser.Scene {
     this.popupText = this.add.text(0, 66, '', { ...textStyle, fontSize: '18px', fontStyle: 'bold', color: '#f5c542', align: 'center' }).setOrigin(0.5, 0).setShadow(1, 1, '#000', 3).setLineSpacing(2);
     this.countdownText = this.add.text(0, 0, '', { ...textStyle, fontSize: '96px', fontStyle: 'bold', color: '#f5c542' }).setOrigin(0.5).setShadow(3, 3, '#000', 6);
     this.overlayPanel = new Panel(this, { font: FONT, size: 16, rowHeight: 30, padding: 26, backgroundAlpha: 0.95 });
+    this.buildPanel = new Panel(this, { font: FONT, size: 13, rowHeight: 22, padding: 12, backgroundAlpha: 0.88 }).setOrigin(0.5, 1);
     this.perkText = this.add
       .text(0, 0, '', { ...textStyle, fontFamily: 'Consolas, Menlo, monospace', fontSize: '14px', align: 'left', backgroundColor: 'rgba(20,16,4,0.82)', padding: { x: 14, y: 10 } })
       .setOrigin(1, 1)
@@ -421,6 +474,7 @@ export class GameScene extends Phaser.Scene {
       this.popupText,
       this.countdownText,
       this.overlayPanel.container,
+      this.buildPanel.container,
     ];
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
     cam.ignore(hudObjects);
@@ -476,11 +530,15 @@ export class GameScene extends Phaser.Scene {
       this.botsEnabled = !this.botsEnabled;
       this.showBanner(this.botsEnabled ? 'Enemy bots ON' : 'Enemy bots OFF (they stay where they are)', '#e8eedd');
     }
-    // 1 / 2 / 3 pick a perk while one is waiting; otherwise (in practice) they set the bots' difficulty.
-    if (actions.difficulty && this.player.perkOffers.length > 0) {
-      this.pendingPerk = actions.difficulty === 'easy' ? 1 : actions.difficulty === 'normal' ? 2 : 3;
-    } else if (practice && actions.difficulty && actions.difficulty !== this.difficulty) {
-      this.difficulty = actions.difficulty;
+    // Number keys: build at a build spot (Base Defense); otherwise 1 / 2 / 3 pick a perk while one
+    // is waiting, or (in practice) set the bots' difficulty.
+    const difficulty = actions.number >= 1 && actions.number <= 3 ? BOT_DIFFICULTIES[actions.number - 1] : null;
+    if (actions.number && this.world.buildTargetFor(this.player)) {
+      this.pendingBuild = actions.number;
+    } else if (difficulty && this.player.perkOffers.length > 0) {
+      this.pendingPerk = actions.number;
+    } else if (practice && difficulty && difficulty !== this.difficulty) {
+      this.difficulty = difficulty;
       for (const bot of this.bots) bot.setDifficulty(this.difficulty);
       writeMapToUrl(this.map.seed, this.map.environment, this.difficulty);
       this.showBanner(`Bots: ${DIFFICULTY_NAMES[this.difficulty]}`, '#e8eedd', 1500);
@@ -504,10 +562,11 @@ export class GameScene extends Phaser.Scene {
     while (live && this.accumulator >= SIM_DT) {
       // A key press counts once, on the first simulation tick after it happened.
       const inputs = new Map<number, PlayerInput>([
-        [this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome, throw: this.pendingThrow, perk: this.pendingPerk }],
+        [this.player.id, { ...actions.input, interact: this.pendingInteract, home: this.pendingHome, throw: this.pendingThrow, perk: this.pendingPerk, build: this.pendingBuild }],
       ]);
       this.pendingThrow = false;
       this.pendingPerk = 0;
+      this.pendingBuild = 0;
       this.pendingInteract = false;
       this.pendingHome = false;
       for (const bot of this.bots) inputs.set(bot.pilotId, this.botsEnabled ? bot.think(this.world, SIM_DT) : NO_INPUT);
@@ -525,6 +584,7 @@ export class GameScene extends Phaser.Scene {
     this.syncPods();
     this.syncPickups();
     this.syncFlags();
+    this.syncStructures();
     this.updateWrecks();
     const focus = this.world.mechById(this.player.mechId) ?? this.player;
     this.fadeCanopiesNear(focus.x, focus.y, this.player.alive);
@@ -726,9 +786,90 @@ export class GameScene extends Phaser.Scene {
       case 'perkChosen':
         if (event.pilotId === this.player.id) this.showBanner(`Perk: ${PERKS[event.perk].name}\n${PERKS[event.perk].blurb}`, '#f5c542', 2500);
         break;
+      case 'structureBuilt': {
+        this.fx.flash(event.x, event.y, hexToNumber(teamColor(event.team)), 14);
+        this.floatLabel(event.x, event.y - 34, `${STRUCTURES[event.kind].name.toUpperCase()} BUILT`, '#9ad1ff', event.pilotId === this.player.id);
+        if (event.pilotId !== this.player.id && event.team === this.player.team) this.pushFeed(`${this.pilotName(event.pilotId)} built a ${STRUCTURES[event.kind].name.toLowerCase()}`, false);
+        break;
+      }
+      case 'structureUpgraded': {
+        this.fx.flash(event.x, event.y, 0xf5c542, 12);
+        this.floatLabel(event.x, event.y - 34, `LEVEL ${event.level}`, '#f5c542', event.pilotId === this.player.id);
+        break;
+      }
+      case 'structureSold':
+        this.fx.flash(event.x, event.y, 0xc9d6b8, 10);
+        this.floatLabel(event.x, event.y - 30, `SOLD  +${event.refund} CREDITS`, '#c9f27a', event.pilotId === this.player.id);
+        break;
+      case 'structureDestroyed':
+        this.onStructureDestroyed(event);
+        break;
+      case 'coreUpgraded': {
+        const core = this.world.coreOf(event.team);
+        const what = `${CORE_UPGRADES[event.upgrade].name} level ${event.level}`;
+        if (core) this.fx.flash(core.x, core.y - 30, hexToNumber(teamColor(event.team)), 22);
+        if (event.pilotId === this.player.id) this.showBanner(`${what}!`, '#9ad1ff', 2000);
+        else if (event.team === this.player.team) this.pushFeed(`${this.pilotName(event.pilotId)} bought ${what.toLowerCase()}`, false);
+        break;
+      }
+      case 'coreHit': {
+        this.coreHitAt.set(event.team, now);
+        if (event.team === this.player.team && now - this.lastCoreWarning > 10000) {
+          this.lastCoreWarning = now;
+          this.showBanner('YOUR CORE IS UNDER ATTACK!', '#ff6b5e', 2200);
+        }
+        break;
+      }
+      case 'tesla':
+        this.arcs.push({ points: [this.teslaTop(event.structureId), ...event.points], until: now + 160 });
+        for (const pt of event.points) this.fx.emp(pt.x, pt.y);
+        break;
+      case 'buildFailed':
+        if (event.pilotId === this.player.id) this.showBanner(event.reason, '#ff9a7a', 1600);
+        break;
+      case 'credits':
+        if (event.pilotId === this.player.id) this.scorePopups.push({ text: `+${event.amount} credits  ${event.reason}`, at: now });
+        break;
+      case 'raid': {
+        const name = `${CREATURES[event.species].name.toLowerCase()}s`;
+        if (event.team === this.player.team) this.showBanner(`${event.count} ${name.toLowerCase()} are raiding your base!`, '#ff9a7a', 3000);
+        else this.pushFeed(`${capitalize(name)} are raiding the ${TEAM_NAMES[event.team]} base`, false);
+        break;
+      }
       default:
         break;
     }
+  }
+
+  /** Small bold text over something in the world that floats up and fades. */
+  private floatLabel(x: number, y: number, label: string, color: string, mine: boolean): void {
+    const text = this.addWorld(
+      this.add
+        .text(x, y, label, { fontFamily: FONT, fontSize: mine ? '10px' : '8px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 2 })
+        .setOrigin(0.5)
+        .setResolution(4)
+        .setDepth(DEPTH_OVERLAY + 2),
+    );
+    this.floatAway(text);
+  }
+
+  private onStructureDestroyed(event: Extract<GameEvent, { type: 'structureDestroyed' }>): void {
+    const name = event.kind === 'core' ? 'core' : STRUCTURES[event.kind].name.toLowerCase();
+    const ours = event.team === this.player.team;
+    const whose = ours ? 'your' : `the ${TEAM_NAMES[event.team]}`;
+    const killer = event.killerId === this.player.id ? 'You' : event.killerId !== null ? this.pilotName(event.killerId) : null;
+    this.pushFeed(killer ? `${killer} destroyed ${whose} ${name}` : `${capitalize(whose)} ${name} was destroyed`, ours || event.killerId === this.player.id);
+    if (event.kind === 'core') {
+      this.cameras.main.shake(600, 0.02);
+      for (let i = 0; i < 5; i++) this.time.delayedCall(i * 140, () => this.fx.explosion(event.x + (Math.random() - 0.5) * 50, event.y - Math.random() * 40, 40));
+    } else if (event.killerId === this.player.id) this.showBanner(`You destroyed ${whose} ${name}!`, '#ffd166', 1600);
+    else if (ours) this.showBanner(`Your ${name} was destroyed!`, '#ff9a7a', 1600);
+  }
+
+  /** Where a tesla coil's arc starts: the ball on top. */
+  private teslaTop(id: number): { x: number; y: number } {
+    const st = this.world.structureById(id);
+    return st ? { x: st.x, y: st.y - st.height } : { x: 0, y: 0 };
   }
 
   private pilotName(id: number | null): string {
@@ -837,13 +978,17 @@ export class GameScene extends Phaser.Scene {
   private handleMatchEvent(event: MatchEvent): void {
     if (event.type === 'scored') {
       const pilot = this.world.pilotById(event.pilotId);
-      if (!pilot) return;
+      // Base Defense scores core damage bit by bit: the credits pop-ups say enough.
+      if (!pilot || this.settings.mode === 'base') return;
       const what = this.settings.mode === 'ctf' ? 'capture' : event.points >= 100 ? 'mech destroyed' : 'pilot down';
       if (pilot.id === this.player.id) this.scorePopups.push({ text: `+${event.points}  ${what}`, at: this.time.now });
       else if (pilot.team === this.player.team) this.scorePopups.push({ text: `+${event.points}  ${pilot.name}`, at: this.time.now });
       return;
     }
-    if (event.phase === 'playing') this.showBanner(this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : 'FIGHT!', '#f5c542', 1500);
+    if (event.phase === 'playing') {
+      const start = this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : this.settings.mode === 'base' ? 'Destroy the enemy core!\nBuild defences at the pads around yours' : 'FIGHT!';
+      this.showBanner(start, '#f5c542', this.settings.mode === 'base' ? 3500 : 1500);
+    }
     else if (event.phase === 'suddenDeath') this.showBanner("SUDDEN DEATH\nTied at the buzzer: the next point wins", '#ff6b5e', 4000);
     else if (event.phase === 'over') {
       this.showScoreboard = false;
@@ -1369,6 +1514,137 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Sprites for each core, turret, trap and wall; turret heads follow their aim. */
+  private syncStructures(): void {
+    if (this.world.bases.length === 0) return;
+    const g = this.worldOverlay;
+    const now = this.time.now;
+    const seen = new Set<number>();
+    for (const st of this.world.structures) {
+      seen.add(st.id);
+      let view = this.structureViews.get(st.id);
+      if (!view || view.level !== st.level) {
+        if (view) for (const part of [...view.parts, view.head]) part?.destroy();
+        view = this.buildStructureView(st);
+        this.structureViews.set(st.id, view);
+      }
+      if (st.kind === 'core' && !st.alive && view.parts[0].texture.key !== 'core_ruin') view.parts[0].setTexture('core_ruin');
+      if (!st.alive) continue;
+      const flash = st.lastHitAgo < 0.07;
+      for (const part of view.parts) {
+        if (flash) part.setTintFill(0xffffff);
+        else part.clearTint();
+      }
+      if (view.head) {
+        const t = STRUCTURES[st.kind].turret!;
+        // Recoil: the head kicks back a little when it fires.
+        const kick = st.firedAgo < 0.08 ? 1.5 : 0;
+        view.head
+          .setPosition(st.x - Math.cos(st.aim) * kick, st.y - t.muzzle + 2 - Math.sin(st.aim) * kick * 0.6)
+          .setRotation(st.aim)
+          .setScale((1 / STRUCT_ART_RES) * (0.65 + 0.35 * Math.abs(Math.cos(st.aim))), 1 / STRUCT_ART_RES);
+        if (flash) view.head.setTintFill(0xffffff);
+        else view.head.clearTint();
+      }
+      if (st.kind === 'empPlate') {
+        const key = `emp${st.team % TEAM_COLORS.length}_${st.timer > 0 ? 'off' : 'on'}`;
+        if (view.parts[0].texture.key !== key) view.parts[0].setTexture(key);
+      }
+      // Health bar when damaged (the core's is on the HUD as well).
+      if (st.maxHp > 0 && (st.hp < st.maxHp || st.kind === 'core')) {
+        const w = st.kind === 'core' ? 46 : st.kind === 'wall' ? 30 : 20;
+        const top = st.y - st.height - (st.kind === 'core' ? 14 : 8);
+        g.fillStyle(0x000000, 0.6).fillRect(st.x - w / 2 - 1, top, w + 2, 4);
+        g.fillStyle(hexToNumber(teamColor(st.team)), 1).fillRect(st.x - w / 2, top + 1, (w * st.hp) / st.maxHp, 2);
+        if (st.shieldMax > 0) {
+          g.fillStyle(0x000000, 0.6).fillRect(st.x - w / 2 - 1, top - 4, w + 2, 3);
+          g.fillStyle(0x9ad1ff, 1).fillRect(st.x - w / 2, top - 3, (w * st.shield) / st.shieldMax, 1.5);
+        }
+      }
+      // Core shield: a faint bubble while charged, brighter when it's soaking hits.
+      if (st.kind === 'core' && st.shield > 1) {
+        const hit = now - (this.coreHitAt.get(st.team) ?? -1e9) < 150;
+        g.lineStyle(hit ? 2 : 1, 0x9ad1ff, (hit ? 0.8 : 0.25) * (0.5 + (0.5 * st.shield) / st.shieldMax));
+        g.strokeEllipse(st.x, st.y - 22, 70, 72);
+      }
+      // Tar slows enemies; EMP plates glow while charged.
+      if (st.kind === 'tarPit') g.lineStyle(1, 0x000000, 0.25).strokeEllipse(st.x, st.y, TAR_PIT.radius[st.level - 1] * 2, TAR_PIT.radius[st.level - 1] * 1.1);
+      if (st.kind === 'empPlate' && st.timer <= 0) g.lineStyle(1, 0x6fb7ff, 0.25 + 0.15 * Math.sin(now * 0.006)).strokeEllipse(st.x, st.y, EMP_PLATE.radius * 2.4, EMP_PLATE.radius * 1.2);
+    }
+    for (const [id, view] of this.structureViews) {
+      if (seen.has(id)) continue;
+      for (const part of [...view.parts, view.head]) part?.destroy();
+      this.structureViews.delete(id);
+    }
+    // Build spot you're standing at: light it up and show the turret's reach.
+    const at = this.world.buildTargetFor(this.player);
+    for (const [id, pad] of this.spotPads) pad.setAlpha(at?.spot?.id === id ? 0.6 + 0.4 * Math.sin(now * 0.01) : 1);
+    if (at?.spot) {
+      const st = this.world.structureById(at.spot.structureId);
+      const range = st ? STRUCTURES[st.kind].turret?.range : undefined;
+      if (range) g.lineStyle(1, 0xffffff, 0.3).strokeEllipse(at.spot.x, at.spot.y, range * 2, range * 2);
+    }
+    // Tesla arcs: jagged lightning, re-rolled each frame.
+    this.arcs = this.arcs.filter((a) => a.until > now);
+    for (const arc of this.arcs) {
+      for (const [width, color, alpha] of [[3, 0x6fb7ff, 0.5], [1.2, 0xffffff, 1]] as const) {
+        g.lineStyle(width, color, alpha);
+        g.beginPath();
+        g.moveTo(arc.points[0].x, arc.points[0].y);
+        for (let i = 1; i < arc.points.length; i++) {
+          const a = arc.points[i - 1];
+          const b = arc.points[i];
+          for (let k = 1; k <= 5; k++) {
+            const f = k / 5;
+            const jag = k === 5 ? 0 : (Math.random() - 0.5) * 10;
+            g.lineTo(a.x + (b.x - a.x) * f + jag, a.y + (b.y - a.y) * f + jag * 0.6);
+          }
+        }
+        g.strokePath();
+      }
+    }
+  }
+
+  private buildStructureView(st: Structure): StructureView {
+    const team = st.team % TEAM_COLORS.length;
+    const scale = 1 / STRUCT_ART_RES;
+    const upright = (key: string, x: number, y: number) => this.addWorld(placeUpright(this.add.image(x, y, key), key).setScale(scale).setDepth(depthFor(y)));
+    const flat = (key: string, depth = DEPTH_SCORCH + 3) => this.addWorld(this.add.image(st.x, st.y, key).setScale(scale).setDepth(depth));
+    const parts: Phaser.GameObjects.Image[] = [];
+    let head: Phaser.GameObjects.Image | null = null;
+    switch (st.kind) {
+      case 'core':
+        parts.push(upright(st.alive ? `core${team}` : 'core_ruin', st.x, st.y));
+        break;
+      case 'wall':
+        for (const b of st.blocks) parts.push(upright(`wall${team}_${st.level}`, b.x, b.y));
+        break;
+      case 'tesla':
+        parts.push(upright(`tesla${team}`, st.x, st.y));
+        break;
+      case 'tarPit': {
+        const pit = flat('tarpit');
+        // The art's pool is about 35 px across its middle (at 1/3 scale).
+        pit.setScale((TAR_PIT.radius[st.level - 1] / 35) * scale);
+        parts.push(pit);
+        break;
+      }
+      case 'empPlate':
+        parts.push(flat(`emp${team}_on`));
+        break;
+      case 'mines':
+        parts.push(upright(`minesign${team}`, st.x + 10, st.y - 6));
+        break;
+      default: {
+        parts.push(upright(`pedestal${team}`, st.x, st.y));
+        const key = `head_${st.kind}${team}`;
+        const o = SPRITE_ORIGINS.get(key)!;
+        head = this.addWorld(this.add.image(st.x, st.y, key).setOrigin(o.x, o.y).setScale(scale).setDepth(depthFor(st.y) + 0.001));
+      }
+    }
+    return { parts, head, level: st.level };
+  }
+
   private syncTargets(): void {
     const g = this.worldOverlay;
     for (const t of this.world.targets) {
@@ -1526,7 +1802,8 @@ export class GameScene extends Phaser.Scene {
     this.deathText.setPosition(width / 2, height * 0.42);
     this.scoreboardPanel.setPosition(width / 2, height / 2, height - 40);
     this.matchText.setX(width / 2);
-    this.popupText.setPosition(width / 2, this.settings.mode === 'ctf' ? 90 : 66);
+    this.popupText.setPosition(width / 2, this.settings.mode === 'ctf' || this.settings.mode === 'base' ? 92 : 66);
+    this.buildPanel.setPosition(width / 2, height - 104, height - 260);
     this.countdownText.setPosition(width / 2, height * 0.38);
     this.overlayPanel.setPosition(width / 2, height / 2, height - 40);
   }
@@ -1545,7 +1822,16 @@ export class GameScene extends Phaser.Scene {
     const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
     const teamGame = this.world.pilots.some((o) => o.id !== p.id && o.team === p.team);
     const scoreLine = teamGame ? `Score ${myScore}  (team ${teamScore})` : `Score ${myScore}`;
-    if (this.settings.mode === 'ctf') {
+    if (this.settings.mode === 'base') {
+      const siege = siegeScale(this.world.time);
+      const clock = formatClock(this.world.time);
+      this.matchText.setText(siege > 1 ? `${clock}   SIEGE ×${siege.toFixed(2)}` : clock).setColor(siege > 1 ? '#ff6b5e' : '#e8eedd').setVisible(true);
+      const own = this.world.coreOf(p.team);
+      const theirBase = this.world.bases.find((b) => b.team !== p.team);
+      const theirs = theirBase ? this.world.coreOf(theirBase.team) : undefined;
+      const label = (c: Structure | undefined, who: string) => (c ? `${who} ${Math.ceil(c.hp)}${c.shield > 1 ? ` +${Math.ceil(c.shield)}` : ''}` : '');
+      this.scoreText.setText(`${label(own, 'YOUR CORE')}${' '.repeat(18)}${label(theirs, 'ENEMY CORE')}`);
+    } else if (this.settings.mode === 'ctf') {
       const standings = [...match.standings()].sort((a, b) => a.team - b.team);
       const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
       const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
@@ -1592,6 +1878,7 @@ export class GameScene extends Phaser.Scene {
     };
     const hpColor = (f: number) => (f > 0.5 ? 0x5bbf5a : f > 0.25 ? 0xf5a524 : 0xe5484d);
     bar(16, height - 62, 220, 14, p.hp / p.maxHp, hpColor(p.hp / p.maxHp));
+    if (this.settings.mode === 'base') this.drawCoreBars(bar);
 
     if (mech) {
       // Mech panel: armour, weapons with reload bars (and ammo), jetpack / thruster fuel.
@@ -1636,7 +1923,8 @@ export class GameScene extends Phaser.Scene {
     if (p.medkits > 0) gear.push(`Med kit ×${p.medkits}`);
     if (p.stickies > 0) gear.push(`Sticky bomb ×${p.stickies} (G)`);
     const gearY = mech ? height - 214 : height - 96;
-    this.gearText.setText(`Level ${p.level}${p.level >= MAX_LEVEL ? ' (max)' : ''}${gear.length ? `   ·   ${gear.join('  ·  ')}` : ''}`).setY(gearY);
+    const credits = this.world.bases.length > 0 ? `◆ ${Math.floor(p.credits)} credits   ·   ` : '';
+    this.gearText.setText(`${credits}Level ${p.level}${p.level >= MAX_LEVEL ? ' (max)' : ''}${gear.length ? `   ·   ${gear.join('  ·  ')}` : ''}`).setY(gearY);
     const lo = LEVEL_XP[p.level - 1];
     const hi = p.level < MAX_LEVEL ? LEVEL_XP[p.level] : lo + 1;
     bar(16, gearY + 20, 160, 4, p.level >= MAX_LEVEL ? 1 : (p.xp - lo) / (hi - lo), 0xf5c542);
@@ -1651,6 +1939,16 @@ export class GameScene extends Phaser.Scene {
         const x = mineFlag && carrying ? flag.homeX : flag.x;
         const y = mineFlag && carrying ? flag.homeY : flag.y;
         this.edgeArrow(x, y - 20, hexToNumber(teamColor(flag.team)));
+      }
+    }
+
+    // Arrows to the enemy core, and to ours while it's being hit.
+    if (this.world.bases.length > 0 && match.phase !== 'over') {
+      for (const base of this.world.bases) {
+        const core = this.world.coreOf(base.team);
+        if (!core?.alive) continue;
+        const underAttack = now - (this.coreHitAt.get(base.team) ?? -1e9) < 3000;
+        if (base.team !== p.team || underAttack) this.edgeArrow(core.x, core.y - 30, base.team === p.team ? 0xff3b30 : hexToNumber(teamColor(base.team)));
       }
     }
 
@@ -1672,7 +1970,14 @@ export class GameScene extends Phaser.Scene {
     const home = this.world.spawnPoint(p.slot);
     const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
     const carryingFlag = this.world.flagCarriedBy(p.mechId);
-    if (p.alive && !mech && p.held > 0) this.promptText.setText('An alligator has you!  Shoot it to break free').setVisible(true);
+    const buildAt = match.phase !== 'over' && !this.paused ? this.world.buildTargetFor(p) : null;
+    if (buildAt) {
+      this.buildPanel.show(this.buildSections(buildAt));
+      this.promptText.setVisible(false);
+    } else this.buildPanel.setVisible(false);
+    if (buildAt) {
+      // The build menu says it all.
+    } else if (p.alive && !mech && p.held > 0) this.promptText.setText('An alligator has you!  Shoot it to break free').setVisible(true);
     else if (p.boarding) this.promptText.setText('Climbing in…').setVisible(true);
     else if (carryingFlag && match.phase !== 'over') {
       const own = this.world.flagOf(p.team);
@@ -1750,13 +2055,13 @@ export class GameScene extends Phaser.Scene {
         { type: 'gap', height: 12 },
         keyTable([
           ['Esc', 'Resume'],
-          ['Q', match.timed ? 'End the match now (see results)' : 'End practice (see results)'],
+          ['Q', match.competitive ? 'End the match now (see results)' : 'End practice (see results)'],
           ['L', 'Leave to the lobby'],
         ]),
       ]);
     } else this.overlayPanel.setVisible(false);
 
-    if (this.showHelp && !this.scoreboardPanel.visible && !this.overlayPanel.visible) {
+    if (this.showHelp && !this.scoreboardPanel.visible && !this.overlayPanel.visible && !this.buildPanel.visible) {
       this.helpPanel.show(this.helpSections());
     } else this.helpPanel.setVisible(false);
 
@@ -1777,7 +2082,90 @@ export class GameScene extends Phaser.Scene {
         ...this.world.pickups.filter((pk) => pk.active).map((pk) => ({ x: pk.x, y: pk.y, color: hexToNumber(PICKUP_COLORS[pk.item]) })),
       ],
       this.world.flags.map((f) => ({ x: f.x, y: f.y, color: hexToNumber(teamColor(f.team)) })),
+      this.world.structures.filter((st) => st.alive && st.maxHp > 0).map((st) => ({ x: st.x, y: st.y, color: hexToNumber(teamColor(st.team)), core: st.kind === 'core' })),
     );
+  }
+
+  /** Base Defense: both cores' health (and shields) under the clock. */
+  private drawCoreBars(bar: (x: number, y: number, w: number, h: number, f: number, color: number) => void): void {
+    const { width } = this.scale;
+    const own = this.world.coreOf(this.player.team);
+    const theirBase = this.world.bases.find((b) => b.team !== this.player.team);
+    const theirs = theirBase ? this.world.coreOf(theirBase.team) : undefined;
+    const w = Math.min(220, width * 0.18);
+    const draw = (c: Structure | undefined, x: number) => {
+      if (!c) return;
+      bar(x, 66, w, 9, c.hp / c.maxHp, hexToNumber(teamColor(c.team)));
+      if (c.shieldMax > 0) {
+        const g = this.hud;
+        g.fillStyle(0x9ad1ff, 1).fillRect(x, 77, w * (c.shield / c.shieldMax), 3);
+      }
+    };
+    draw(own, width / 2 - w - 30);
+    draw(theirs, width / 2 + 30);
+  }
+
+  /** The build menu for the spot (or terminal) the player is at. */
+  private buildSections(at: { base: Base; spot: BuildSpot | null; terminal: boolean }): Section[] {
+    const p = this.player;
+    const credits = Math.floor(p.credits);
+    const out: Section[] = [];
+    const cost = (n: number) => `◆ ${n}`;
+    if (at.terminal) {
+      const core = this.world.structureById(at.base.coreId)!;
+      out.push({ type: 'title', text: `CORE TERMINAL   ·   ◆ ${credits} credits`, size: 15 });
+      const rows: TableRow[] = CORE_MENU.map((up, i) => {
+        const level = up === 'armor' ? core.armor : core.shieldLevel;
+        const maxed = level >= STRUCTURE_MAX_LEVEL;
+        const price = maxed ? 0 : CORE_UPGRADES[up].cost[level];
+        const now = up === 'armor' ? `${Math.round(level * CORE_ARMOR_PER_LEVEL * 100)}% less damage` : `${CORE_SHIELD.capacity[level]} shield`;
+        const next = maxed ? 'top level' : up === 'armor' ? `→ ${Math.round((level + 1) * CORE_ARMOR_PER_LEVEL * 100)}%` : `→ ${CORE_SHIELD.capacity[level + 1]}`;
+        return { cells: [String(i + 1), `${CORE_UPGRADES[up].name}  ${'▮'.repeat(level)}${'▯'.repeat(STRUCTURE_MAX_LEVEL - level)}`, maxed ? '—' : cost(price), `${now} ${next}`], dim: maxed || price > credits };
+      });
+      out.push({ type: 'table', columns: [{ label: 'Key', align: 'center', color: '#f5c542', bold: true }, { label: 'Upgrade' }, { label: 'Cost', align: 'right' }, { label: 'Effect', color: '#b9c7b3' }], rows });
+      return out;
+    }
+    const spot = at.spot!;
+    const built = this.world.structureById(spot.structureId);
+    if (!built) {
+      out.push({ type: 'title', text: `BUILD SPOT   ·   ◆ ${credits} credits`, size: 15 });
+      const rows: TableRow[] = BUILD_MENU.map((kind, i) => ({
+        cells: [String(i + 1), STRUCTURES[kind].name, cost(STRUCTURES[kind].cost), STRUCTURES[kind].blurb],
+        dim: STRUCTURES[kind].cost > credits,
+      }));
+      out.push({ type: 'table', columns: [{ label: 'Key', align: 'center', color: '#f5c542', bold: true }, { label: 'Build' }, { label: 'Cost', align: 'right' }, { label: '', color: '#b9c7b3' }], rows });
+      return out;
+    }
+    const def = STRUCTURES[built.kind];
+    const next = built.kind === 'core' ? null : upgradeCost(built.kind, built.level);
+    const hp = built.maxHp > 0 ? `   ·   ${Math.ceil(built.hp)}/${built.maxHp} HP` : '';
+    out.push({ type: 'title', text: `${def.name.toUpperCase()}  ${'▮'.repeat(built.level)}${'▯'.repeat(STRUCTURE_MAX_LEVEL - built.level)}${hp}   ·   ◆ ${credits}`, size: 15 });
+    const better = next === null ? 'top level' : this.upgradeBlurb(built);
+    const refund = Math.floor(built.spent * CREDITS.refund * (built.maxHp > 0 ? built.hp / built.maxHp : 1));
+    out.push({
+      type: 'table',
+      columns: [{ label: 'Key', align: 'center', color: '#f5c542', bold: true }, { label: 'Action' }, { label: 'Credits', align: 'right' }, { label: '', color: '#b9c7b3' }],
+      rows: [
+        { cells: ['1', next === null ? 'Upgrade' : `Upgrade to level ${built.level + 1}`, next === null ? '—' : cost(next), better], dim: next === null || next > credits },
+        { cells: ['2', 'Sell', `+${refund}`, 'Frees the spot'] },
+      ],
+    });
+    return out;
+  }
+
+  private upgradeBlurb(st: Structure): string {
+    const def = STRUCTURES[st.kind];
+    const hp = def.hp[st.level] > def.hp[st.level - 1] ? `HP ${def.hp[st.level - 1]} → ${def.hp[st.level]}` : '';
+    const dmg = def.perLevel > 0 ? `damage +${Math.round((levelScale(st.kind, st.level + 1) / levelScale(st.kind, st.level) - 1) * 100)}%` : '';
+    const extra =
+      st.kind === 'tarPit'
+        ? `wider and stickier`
+        : st.kind === 'empPlate'
+          ? `longer knock-out, faster recharge`
+          : st.kind === 'mines'
+            ? `more mines`
+            : '';
+    return [hp, dmg, extra].filter(Boolean).join(', ');
   }
 
   /** "Your flag: at home · Their flag: carried by Red Bot" */
@@ -1825,14 +2213,16 @@ export class GameScene extends Phaser.Scene {
   /** The scoreboard / results table: pilots grouped by team, best first. */
   private scoreTable(withDoing: boolean): Section {
     const ctf = this.settings.mode === 'ctf';
+    const base = this.settings.mode === 'base';
     const standings = this.match.standings();
     const teamGame = standings.some((t) => t.pilots.length > 1);
     const columns: Column[] = [
       ...(teamGame ? [] : [{ label: '#', align: 'center' as const, color: '#f5c542', bold: true }]),
       { label: 'Pilot' },
       { label: 'Lvl', align: 'center' },
-      { label: ctf ? 'Caps' : 'Score', align: 'right', bold: true },
+      { label: ctf ? 'Caps' : base ? 'Core dmg' : 'Score', align: 'right', bold: true },
       ...(ctf ? [{ label: 'Returns', align: 'right' as const }] : []),
+      ...(base ? [{ label: 'Built', align: 'right' as const }] : []),
       { label: 'Kills', align: 'right' },
       { label: 'Mechs', align: 'right' },
       { label: 'Deaths', align: 'right' },
@@ -1842,7 +2232,9 @@ export class GameScene extends Phaser.Scene {
     const rows: TableRow[] = [];
     for (const t of standings) {
       const place = this.match.placeOf(t.team);
-      if (teamGame) rows.push({ band: true, cells: [ordinal(place), `${this.teamLabel(t.team).toUpperCase()}`, `·   ${t.score}`], color: teamColor(t.team) });
+      const core = base ? this.world.coreOf(t.team) : undefined;
+      const bandScore = core ? `·   core ${core.alive ? `${Math.round((core.hp / core.maxHp) * 100)}%` : 'DESTROYED'}` : `·   ${t.score}`;
+      if (teamGame) rows.push({ band: true, cells: [ordinal(place), `${this.teamLabel(t.team).toUpperCase()}`, bandScore], color: teamColor(t.team) });
       for (const id of t.pilots) {
         const pl = this.world.pilotById(id)!;
         const s = this.world.statsFor(id);
@@ -1858,6 +2250,7 @@ export class GameScene extends Phaser.Scene {
             String(pl.level),
             String(this.match.scoreOf(id)),
             ...(ctf ? [String(s.flagReturns)] : []),
+            ...(base ? [String(s.built)] : []),
             String(s.kills),
             String(s.mechsDestroyed),
             String(s.deaths),
@@ -1886,6 +2279,7 @@ export class GameScene extends Phaser.Scene {
       row('Right click', 'Mech secondary weapon'),
       row('G', 'Throw a sticky bomb (if you have one)'),
       row('1 / 2 / 3', 'Choose a perk when you level up'),
+      ...(this.settings.mode === 'base' ? [row('1 – 8', 'At a build spot or your core terminal: build, upgrade, sell')] : []),
       group('MECHS'),
       row('E', 'Climb into / out of a mech'),
       row('Space (hold)', 'Jetpack (Scout, Striker), thrusters (others)'),
@@ -1897,7 +2291,14 @@ export class GameScene extends Phaser.Scene {
     if (this.settings.mode === 'practice')
       rows.push(group('PRACTICE'), row('B', 'Enemy bots on / off'), row('1 / 2 / 3', 'Bots easy / normal / hard'), row('N', 'New map, random environment'), row('M', 'New map, next environment'));
     const rules =
-      this.settings.mode === 'ctf'
+      this.settings.mode === 'base'
+        ? [
+            'Base Defense: destroy the enemy core to win. Earn credits',
+            'over time and for kills; spend them at the pads around',
+            'your core (turrets, traps, walls) and at its terminal.',
+            `From ${SIEGE.after / 60} minutes on, cores take more and more damage.`,
+          ]
+        : this.settings.mode === 'ctf'
         ? [
             'Capture the Flag: drive a mech onto their flag and bring it',
             'to your own flag stand while yours is at home. No jetpack',
@@ -1907,6 +2308,7 @@ export class GameScene extends Phaser.Scene {
     if (this.world.creatures.length > 0) {
       const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water' }[this.map.environment];
       rules.push(`${beast} and attack anyone near their dens.`, `Kill one for +${XP.creatureKilled} XP. They never enter a hangar.`);
+      if (this.settings.mode === 'base') rules.push('Now and then a pack raids one of the bases.');
     }
     return [
       { type: 'title', text: 'CONTROLS', size: 17 },
@@ -1932,7 +2334,7 @@ export class GameScene extends Phaser.Scene {
     const mine = this.player.team;
     let title: string;
     let color = '#f5c542';
-    if (!m.timed) title = 'PRACTICE OVER';
+    if (!m.competitive) title = 'PRACTICE OVER';
     else if (winner === null) title = 'DRAW';
     else if (winner === mine) (title = 'VICTORY!'), (color = '#5be37d');
     else (title = 'DEFEAT'), (color = '#ff6b5e');
@@ -1941,11 +2343,13 @@ export class GameScene extends Phaser.Scene {
         ? 'won in sudden death'
         : m.endReason === 'captures'
           ? `first to ${m.captureLimit} captures`
+          : m.endReason === 'core'
+            ? 'core destroyed'
           : m.endReason === 'time'
             ? "time's up"
             : 'match ended early';
-    const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.timed ? `No winner  ·  ${why}` : '';
-    const played = m.timed ? formatClock(m.duration - m.timeLeft) : '';
+    const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.competitive ? `No winner  ·  ${why}` : '';
+    const played = m.timed ? formatClock(m.duration - m.timeLeft) : m.competitive ? formatClock(this.world.time) : '';
     return [
       { type: 'title', text: title, color, size: 34 },
       ...(sub ? [{ type: 'text' as const, text: sub }] : []),
@@ -1976,6 +2380,10 @@ function keyTable(rows: [string, string][]): Section {
   };
 }
 
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** "a" or "an" for a word. */
 function article(word: string, capital = false): string {
   const a = /^[aeiou]/i.test(word) ? 'an' : 'a';
@@ -2003,7 +2411,7 @@ function settingsFromUrl(): GameSettings {
   const params = new URLSearchParams(window.location.search);
   s.difficulty = difficultyFromUrl() ?? s.difficulty;
   const mode = params.get('mode');
-  if (mode === 'deathmatch' || mode === 'ctf' || mode === 'practice') s.mode = mode;
+  if (mode === 'deathmatch' || mode === 'ctf' || mode === 'base' || mode === 'practice') s.mode = mode;
   const teams = params.get('teams');
   if (teams && teams in TEAM_SETUPS) s.teams = teams as GameSettings['teams'];
   fitTeamsToMode(s);
@@ -2043,6 +2451,9 @@ const BOT_STATE_NAMES: Record<BotState, string> = {
   attackFlag: 'going for the flag',
   escort: 'escorting the carrier',
   defendFlag: 'guarding the flag',
+  build: 'building',
+  attackBase: 'attacking their base',
+  defendBase: 'guarding our core',
 };
 
 function environmentFromUrl(): Environment | undefined {

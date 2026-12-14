@@ -4,7 +4,8 @@ import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
 import { SPECIAL_WEAPONS } from '../pickups/defs.ts';
-import { type PlayerInput, NO_INPUT, type Mech, type Pickup, type Pilot } from '../sim/types.ts';
+import { BUILD_MENU, type BuildKind, CORE_MENU, CORE_UPGRADES, SIEGE, STRUCTURE_MAX_LEVEL, STRUCTURES, upgradeCost } from '../base/defs.ts';
+import { type PlayerInput, NO_INPUT, type BuildSpot, type Mech, type Pickup, type Pilot, type Structure } from '../sim/types.ts';
 import { NO_TEAM, type World } from '../sim/world.ts';
 import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav.ts';
 
@@ -27,6 +28,9 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
  *           chaseCarrier → hunt down whoever has our flag
  *           attackFlag / escort → go for the enemy flag, or guard the teammate carrying it
  *           defendFlag → stay near our flag and fight off attackers
+ * Base Defense (in a mech): attackBase → push on the enemy core, shooting turrets and walls on the way
+ *           defendBase → stay near our core, fight attackers and raiding wildlife
+ *           (on foot) build → spend credits at our build spots and core terminal
  * Bots are given a role (attack or defend) by the game.
  *
  * Routes come from the navigation grid (A*), so bots walk around groves, outcrops and lakes
@@ -51,7 +55,10 @@ export type BotState =
   | 'chaseCarrier'
   | 'attackFlag'
   | 'escort'
-  | 'defendFlag';
+  | 'defendFlag'
+  | 'build'
+  | 'attackBase'
+  | 'defendBase';
 
 export interface BotOptions {
   /** Aim wobble in radians (bigger = worse shot). */
@@ -104,7 +111,7 @@ export class BotBrain {
   private opts: BotOptions;
   private preferred: MechClassId;
   private _state: BotState = 'getMech';
-  /** Capture the Flag role. */
+  /** Capture the Flag / Base Defense role. */
   ctfRole: 'attack' | 'defend' = 'attack';
   private strafe = 1;
   private strafeTimer = 0;
@@ -208,6 +215,19 @@ export class BotBrain {
     }
     const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 500) : undefined;
     const gear = !enemy ? this.nearestPickup(world, me, null, me.x, me.y, 320) : undefined;
+    const job = !enemy && !pod ? this.buildJob(world, me) : null;
+    if (job) {
+      this._state = 'build';
+      this.go(world, input, me.x, me.y, job.x, job.y, PILOT_MOVER, dt, 6);
+      const at = world.buildTargetFor(me);
+      const here = job.terminal ? at?.terminal : at?.spot?.id === job.spotId;
+      if (here && this.interactWait <= 0) {
+        input.build = job.key;
+        this.interactWait = 0.4;
+      }
+      this.hopOverSlowGround(world, me, input);
+      return input;
+    }
     if (pod) {
       this._state = 'heal';
       this.go(world, input, me.x, me.y, pod.x, pod.y, PILOT_MOVER, dt, 0);
@@ -278,6 +298,8 @@ export class BotBrain {
     const hunted = enemy ? null : this.nearestEnemy(world, me, mech.x, mech.y, this.opts.huntRange, true);
 
     if (world.flags.length > 0 && this.playCtf(world, me, mech, mover, input, enemy, dist, hp, dt)) return input;
+    if (world.bases.length > 0 && !(enemy && dist < 450) && this.buildFromMech(world, me, mech, mover, input, dt)) return input;
+    if (world.bases.length > 0 && this.playBase(world, me, mech, mover, input, enemy, dist, hp, dt)) return input;
 
     // ── choose a behaviour ──
     if (this._state === 'repair' && onPad && hp < 0.92 && !(enemy && dist < 260)) {
@@ -430,6 +452,141 @@ export class BotBrain {
     }
     this.go(world, input, mech.x, mech.y, own.homeX, own.homeY, mover, dt, 110);
     shootOnTheWay();
+    return true;
+  }
+
+  /**
+   * Base Defense: something to buy with the credits it has (near home). The first spots
+   * get turrets, later ones a mix; then upgrades, then core upgrades. Null when it can't afford
+   * anything worth walking over for.
+   */
+  private buildJob(world: World, me: Pilot): { x: number; y: number; key: number; spotId: number | null; terminal: boolean } | null {
+    const base = world.baseOf(me.team);
+    const core = base ? world.structureById(base.coreId) : undefined;
+    if (!base || !core?.alive || me.credits < 100) return null;
+    if (Math.hypot(core.x - me.x, core.y - me.y) > 700) return null;
+    const plan: BuildKind[] = ['mgTurret', 'rocketTurret', 'tesla', 'mgTurret', 'flakTurret', 'mines', 'wall', 'empPlate'];
+    // Nearest empty spot first (start from the side facing the enemy).
+    const empty = base.spots.filter((s) => s.structureId === null);
+    if (empty.length > 0) {
+      const enemyCore = world.bases.find((b) => b.team !== me.team);
+      const ref = enemyCore ? world.structureById(enemyCore.coreId) ?? core : core;
+      empty.sort((a, b) => Math.hypot(a.x - ref.x, a.y - ref.y) - Math.hypot(b.x - ref.x, b.y - ref.y));
+      const spot = empty[0];
+      const kind = plan[base.spots.indexOf(spot) % plan.length];
+      if (me.credits >= STRUCTURES[kind].cost) return { x: spot.x, y: spot.y, key: BUILD_MENU.indexOf(kind) + 1, spotId: spot.id, terminal: false };
+      return null;
+    }
+    // Everything built: upgrade the weakest turret, then the core.
+    let best: { spot: BuildSpot; st: Structure; cost: number } | null = null;
+    for (const spot of base.spots) {
+      const st = world.structureById(spot.structureId);
+      if (!st || st.kind === 'core') continue;
+      const cost = upgradeCost(st.kind, st.level);
+      if (cost === null || me.credits < cost) continue;
+      if (!best || st.level < best.st.level || (st.level === best.st.level && STRUCTURES[st.kind].turret && !STRUCTURES[best.st.kind].turret)) best = { spot, st, cost };
+    }
+    if (best) return { x: best.spot.x, y: best.spot.y, key: 1, spotId: best.spot.id, terminal: false };
+    for (const [i, up] of CORE_MENU.entries()) {
+      const level = up === 'armor' ? core.armor : core.shieldLevel;
+      if (level < STRUCTURE_MAX_LEVEL && me.credits >= CORE_UPGRADES[up].cost[level]) return { x: base.terminalX, y: base.terminalY, key: i + 1, spotId: null, terminal: true };
+    }
+    return null;
+  }
+
+  /** Base Defense: nobody around and credits to spend: stop by a build spot on the way. */
+  private buildFromMech(world: World, me: Pilot, mech: Mech, mover: Mover, input: PlayerInput, dt: number): boolean {
+    if (me.credits < 150) return false;
+    const job = this.buildJob(world, me);
+    if (!job) return false;
+    this._state = 'build';
+    this.go(world, input, mech.x, mech.y, job.x, job.y, mover, dt, mech.def.radius + 10);
+    this.lookAhead(input, mech);
+    const at = world.buildTargetFor(me);
+    const here = job.terminal ? at?.terminal : at?.spot?.id === job.spotId;
+    if (here && this.interactWait <= 0) {
+      input.build = job.key;
+      this.interactWait = 0.4;
+    }
+    return true;
+  }
+
+  /** Base Defense decisions in a mech. Returns false to fall back to the normal behaviours (e.g. when badly hurt). */
+  private playBase(world: World, me: Pilot, mech: Mech, mover: Mover, input: PlayerInput, enemy: Enemy | null, dist: number, hp: number, dt: number): boolean {
+    const def = mech.def;
+    const ownBase = world.baseOf(me.team);
+    const theirBase = world.bases.find((b) => b.team !== me.team);
+    const own = ownBase ? world.structureById(ownBase.coreId) : undefined;
+    const theirs = theirBase ? world.structureById(theirBase.coreId) : undefined;
+    if (!own?.alive || !theirs?.alive) return false;
+    if (hp < this.opts.retreatAt) return false;
+    const asTarget = (st: Structure, x = st.x, y = st.y): Enemy => ({ id: st.id, x, y, vx: 0, vy: 0, altitude: 0, height: st.height, isMech: true });
+    const thrust = (reserve: number) => {
+      if (def.thrusters) input.jet = mech.fuel > def.thrusters.fuel * reserve;
+    };
+
+    // Once the siege is on, everyone goes for the enemy core (unless ours is under attack right now).
+    const ownUnderAttack = !!enemy && Math.hypot(enemy.x - own.x, enemy.y - own.y) < 500;
+    if (this.ctfRole === 'defend' && (world.time < SIEGE.after || ownUnderAttack)) {
+      this._state = 'defendBase';
+      // Raiding wildlife at our base.
+      let raider: Enemy | null = null;
+      let rd = 650;
+      for (const c of world.creatures) {
+        if (!c.alive || c.state !== 'raid' || c.raidTeam !== me.team) continue;
+        const d = Math.hypot(c.x - mech.x, c.y - mech.y);
+        if (d < rd) {
+          rd = d;
+          raider = { id: c.id, x: c.x, y: c.y, vx: c.vx, vy: c.vy, altitude: 0, height: c.height, isMech: false };
+        }
+      }
+      if (enemy && Math.hypot(enemy.x - own.x, enemy.y - own.y) < 800) {
+        this.fight(world, input, mech, mover, enemy, dist, dt);
+        return true;
+      }
+      if (raider) {
+        this.fight(world, input, mech, mover, raider, rd, dt);
+        return true;
+      }
+      // Stand guard between our core and theirs.
+      const a = Math.atan2(theirs.y - own.y, theirs.x - own.x);
+      this.go(world, input, mech.x, mech.y, own.x + Math.cos(a) * 200, own.y + Math.sin(a) * 200, mover, dt, 60);
+      this.lookAhead(input, mech);
+      return true;
+    }
+
+    // Attacker: fight mechs that get in the way, otherwise knock down their defences on the way to the core.
+    this._state = 'attackBase';
+    const nearTheirBase = Math.hypot(theirs.x - mech.x, theirs.y - mech.y) < 700;
+    if (enemy && dist < (nearTheirBase ? 160 : 260)) {
+      this.fight(world, input, mech, mover, enemy, dist, dt);
+      return true;
+    }
+    const range = def.primary.range * 0.85;
+    let target: Enemy | null = null;
+    let td = Infinity;
+    for (const st of world.structures) {
+      if (!st.alive || st.team === me.team || st.maxHp <= 0) continue;
+      for (const k of st.blocks) {
+        const d = Math.hypot(k.x - mech.x, k.y - mech.y);
+        // The core when it's in range, then turrets; walls only when right in front of us.
+        const score = d * (st.kind === 'wall' ? 1.8 : st.kind === 'core' ? 0.6 : 1);
+        if (d < range && score < td && !this.rockInTheWay(world, mech.x, mech.y, k.x, k.y)) {
+          td = score;
+          target = asTarget(st, k.x, k.y);
+        }
+      }
+    }
+    if (target) {
+      const d = Math.hypot(target.x - mech.x, target.y - mech.y);
+      this.fight(world, input, mech, mover, target, d, dt);
+      return true;
+    }
+    const far = Math.hypot(theirs.x - mech.x, theirs.y - mech.y);
+    this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, range * 0.7);
+    thrust(far > 600 ? 0.5 : 0.25);
+    if (enemy && dist < def.primary.range * 0.9) this.shoot(world, input, mech, enemy, dist);
+    else this.lookAhead(input, mech);
     return true;
   }
 
