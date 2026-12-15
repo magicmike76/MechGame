@@ -2689,8 +2689,8 @@ export class World {
     if (isMech) entity.lastHitAgo = 0;
     if (isPilot) entity.lastHitAgo = 0;
     const attacker = source.pilotId;
-    // Damage to empty mechs earns nothing (no farming parked mechs).
-    if (attacker !== null && (isPilot || (isMech && entity.pilotId !== null))) {
+    // Only damage to piloted mechs earns anything: not empty mechs (no farming parked ones), not pilots on foot.
+    if (attacker !== null && isMech && entity.pilotId !== null) {
       this.statsFor(attacker).damageDealt += dealt;
       if (attacker !== entity.id && !(isMech && entity.pilotId === attacker)) this.gainXp(attacker, dealt * XP.perDamage);
     }
@@ -2717,12 +2717,8 @@ export class World {
     pilot.altitude = 0;
     const res = this.mechs.find((m) => m.reservedBy === pilot.id);
     if (res) res.reservedBy = null;
-    // Only mechs count for kills and deaths: taking down a pilot on foot scores nothing.
+    // Only mechs count: taking down a pilot on foot gives no kill, points, XP or credits.
     const killer = source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
-    if (killer !== null) {
-      this.gainXp(killer, XP.pilotKilled);
-      this.giveCredits(killer, CREDITS.pilotKilled, 'kill');
-    }
     this.events.push({ type: 'destroyed', targetId: pilot.id, x: pilot.x, y: pilot.y });
     this.events.push({ type: 'killed', victimId: pilot.id, killerId: killer, weapon: source.weapon, x: pilot.x, y: pilot.y });
   }

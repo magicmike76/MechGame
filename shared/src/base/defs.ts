@@ -212,7 +212,6 @@ export const CORE_SHIELD = { capacity: [0, 400, 800, 1200], regen: 20, calmSecon
 export const CREDITS = {
   start: 300,
   perSecond: 2,
-  pilotKilled: 40,
   mechDestroyed: 100,
   creatureKilled: 20,
   structureDestroyed: 60,

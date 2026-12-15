@@ -115,10 +115,9 @@ export function pickupName(item: PickupItem): string {
 // ───────────────────────────── XP & perks ─────────────────────────────
 
 export const XP = {
-  /** Per point of damage dealt to pilots and mechs. */
+  /** Per point of damage dealt to piloted mechs. */
   perDamage: 0.04,
   mechDestroyed: 50,
-  pilotKilled: 25,
   pickup: 10,
   flagCaptured: 150,
   flagReturned: 30,

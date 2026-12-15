@@ -161,9 +161,9 @@ describe('base defense', () => {
     let shots = 0;
     run(world, new Map(), 4, (ev) => (shots += ev.filter((e) => e.type === 'shot' && e.ownerId === turret.id).length));
     expect(shots).toBeGreaterThan(3);
-    // Pilots on foot aren't kills, but the builder still gets the credits.
+    // Pilots on foot are worth nothing to the builder.
     expect(world.statsFor(a.id).kills).toBe(0);
-    expect(a.credits).toBeGreaterThan(1000 - STRUCTURES.mgTurret.cost + CREDITS.pilotKilled - 1);
+    expect(a.credits).toBeLessThan(1000 - STRUCTURES.mgTurret.cost + 20);
   });
 
   it('flak goes for things in the air, and shoots at the ground for less damage when nothing flies', () => {
