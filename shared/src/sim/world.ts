@@ -2717,10 +2717,9 @@ export class World {
     pilot.altitude = 0;
     const res = this.mechs.find((m) => m.reservedBy === pilot.id);
     if (res) res.reservedBy = null;
-    this.statsFor(pilot.id).deaths++;
+    // Only mechs count for kills and deaths: taking down a pilot on foot scores nothing.
     const killer = source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
     if (killer !== null) {
-      this.statsFor(killer).kills++;
       this.gainXp(killer, XP.pilotKilled);
       this.giveCredits(killer, CREDITS.pilotKilled, 'kill');
     }
@@ -2741,7 +2740,10 @@ export class World {
     for (const p of this.pilots) if (p.boarding?.mechId === mech.id) p.boarding = null;
     // Only a mech with someone inside counts (no farming points off empty mechs).
     const killer = pilot && source.pilotId !== null && source.pilotId !== pilot.id ? source.pilotId : null;
+    // A kill for whoever destroyed it, a death for whoever was inside (however it was destroyed).
+    if (pilot) this.statsFor(pilot.id).deaths++;
     if (killer !== null) {
+      this.statsFor(killer).kills++;
       this.statsFor(killer).mechsDestroyed++;
       this.gainXp(killer, XP.mechDestroyed);
       this.giveCredits(killer, CREDITS.mechDestroyed, 'mech destroyed');

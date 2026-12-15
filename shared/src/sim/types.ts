@@ -384,8 +384,11 @@ export type GameEvent =
 
 /** Score for one pilot in the current match. */
 export interface PilotStats {
+  /** Piloted mechs this pilot destroyed (pilots taken down on foot don't count). */
   kills: number;
+  /** Times this pilot's mech was destroyed with them inside. */
   deaths: number;
+  /** Same as kills (kept for saved stats). */
   mechsDestroyed: number;
   damageDealt: number;
   /** Capture the Flag: enemy flags brought home, own flags returned. */

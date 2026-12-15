@@ -17,7 +17,7 @@ export const MATCH_MODES: readonly MatchMode[] = ['deathmatch', 'ctf', 'base', '
 export const CAPTURE_LIMITS = [1, 3, 5] as const;
 export type MatchPhase = 'countdown' | 'playing' | 'suddenDeath' | 'over';
 
-export const SCORE = { mechDestroyed: 100, pilotKilled: 25 } as const;
+export const SCORE = { mechDestroyed: 100 } as const;
 export const MATCH_MINUTES = [5, 10, 15, 20] as const;
 export const COUNTDOWN_SECONDS = 3;
 /** Sudden death lasts at most this long; still tied after that, the match is a draw. */
@@ -126,7 +126,7 @@ export class Match {
     const s = this.world.statsFor(pilotId);
     if (this.mode === 'ctf') return s.captures;
     if (this.mode === 'base') return Math.round(s.coreDamage);
-    return s.mechsDestroyed * SCORE.mechDestroyed + s.kills * SCORE.pilotKilled;
+    return s.kills * SCORE.mechDestroyed;
   }
 
   /** Teams, best first (ties broken by fewer deaths, then by slot). */

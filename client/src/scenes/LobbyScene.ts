@@ -90,7 +90,7 @@ export class LobbyScene extends Phaser.Scene {
     ];
     music.set('menu');
 
-    this.add.text(0, 0, 'MECH ARENA', { fontFamily: FONT, fontSize: '54px', color: '#e8eedd', fontStyle: 'bold' }).setOrigin(0.5).setName('title');
+    this.add.text(0, 0, "MIKE'S MECH MADNESS", { fontFamily: FONT, fontSize: '54px', color: '#e8eedd', fontStyle: 'bold' }).setOrigin(0.5).setName('title');
     this.add.text(0, 0, 'Set up a match', { fontFamily: FONT, fontSize: '16px', color: '#9fb39a' }).setOrigin(0.5).setName('subtitle');
 
     // The five mechs standing in a row behind the menu.

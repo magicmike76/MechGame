@@ -1,4 +1,4 @@
-# Mech Arena — Development Roadmap
+# Mike's Mech Madness — Development Roadmap
 
 Each phase ends with something playable in the browser. Phases are built in order, and each one is a checkpoint for review and feedback.
 

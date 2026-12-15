@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The server runs its TypeScript directly, which needs Node 22.6 or newer.
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 6)) {
-  console.error(`\n  Mech Arena needs Node.js 22 or newer; this is Node ${process.versions.node}.`);
+  console.error(`\n  Mike's Mech Madness needs Node.js 22 or newer; this is Node ${process.versions.node}.`);
   console.error('  Install the current "LTS" version from https://nodejs.org, open a new terminal, and run npm run dev again.\n');
   process.exit(1);
 }

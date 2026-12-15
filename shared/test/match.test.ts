@@ -31,26 +31,24 @@ describe('deathmatch', () => {
     expect(match.winner()).toBe(2);
   });
 
-  it('scores 100 for a mech and 25 for a pilot', () => {
+  it('scores 100 for each kill (a destroyed piloted mech)', () => {
     const { match, world, pilots } = setup();
-    const s = world.statsFor(pilots[0].id);
-    s.mechsDestroyed = 2;
-    s.kills = 3;
-    expect(match.scoreOf(pilots[0].id)).toBe(2 * SCORE.mechDestroyed + 3 * SCORE.pilotKilled);
+    world.statsFor(pilots[0].id).kills = 3;
+    expect(match.scoreOf(pilots[0].id)).toBe(3 * SCORE.mechDestroyed);
   });
 
   it('adds up team scores and ranks teams', () => {
     const { match, world, pilots } = setup([0, 0, 1, 1]);
-    world.statsFor(pilots[0].id).kills = 1; // 25
-    world.statsFor(pilots[1].id).kills = 2; // 50
-    world.statsFor(pilots[2].id).mechsDestroyed = 1; // 100
+    world.statsFor(pilots[0].id).kills = 1; // 100
+    world.statsFor(pilots[1].id).kills = 2; // 200
+    world.statsFor(pilots[2].id).kills = 2; // 200
     const s = match.standings();
     expect(s.map((t) => [t.team, t.score])).toEqual([
-      [1, 100],
-      [0, 75],
+      [0, 300],
+      [1, 200],
     ]);
-    expect(match.placeOf(0)).toBe(2);
-    expect(s[1].pilots[0]).toBe(pilots[1].id); // best scorer listed first
+    expect(match.placeOf(0)).toBe(1);
+    expect(s[0].pilots[0]).toBe(pilots[1].id); // best scorer listed first
   });
 
   it('a tie at the end goes to sudden death, and the next point wins', () => {
@@ -92,7 +90,7 @@ describe('deathmatch', () => {
     const { match, world, pilots } = setup();
     tick(match, COUNTDOWN_SECONDS + 1);
     match.drainEvents();
-    world.statsFor(pilots[1].id).mechsDestroyed = 1;
+    world.statsFor(pilots[1].id).kills = 1;
     match.update(0.1);
     expect(match.drainEvents()).toContainEqual({ type: 'scored', pilotId: pilots[1].id, points: 100 });
   });

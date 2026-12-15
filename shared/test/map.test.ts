@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { type Environment, ENVIRONMENTS, PropKind, Terrain, blockedTiles, generateMap, propGap, reachableFrom, terrainAtPoint, tileCenter, tileIndex } from '../src/index.ts';
+import { ALL_ENVIRONMENTS, type Environment, PropKind, Terrain, blockedTiles, generateMap, propGap, reachableFrom, terrainAtPoint, tileCenter, tileIndex } from '../src/index.ts';
 
-describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Environment) => {
+describe.each(ALL_ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Environment) => {
   const generateJungle = (seed: number) => generateMap(env, seed);
 
   it('produces the same map for the same seed', () => {

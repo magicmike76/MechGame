@@ -349,14 +349,16 @@ describe('combat', () => {
     expect(b.hp).toBe(b.maxHp);
   });
 
-  it('kills and destroyed mechs are credited to the shooter', () => {
+  it('a destroyed piloted mech is a kill for the shooter and a death for its pilot; pilots on foot do not count', () => {
     const { world, a, b } = arena();
     const titan = putInMech(world, a, 'titan', 800, 800);
     const scout = putInMech(world, b, 'scout', 1000, 800);
     const firing = new Map([[a.id, input({ aimAngle: 0, aimDistance: 200, fire: true, fire2: true })]]);
     for (let t = 0; t < 20 && scout.alive; t += SIM_DT) world.step(SIM_DT, firing);
     expect(scout.alive).toBe(false);
+    expect(world.statsFor(a.id).kills).toBe(1);
     expect(world.statsFor(a.id).mechsDestroyed).toBe(1);
+    expect(world.statsFor(b.id).deaths).toBe(1);
     const destroyed = world.drainEvents().find((e) => e.type === 'mechDestroyed');
     expect(destroyed && destroyed.type === 'mechDestroyed' && destroyed.killerId).toBe(a.id);
     // keep shooting the ejected pilot

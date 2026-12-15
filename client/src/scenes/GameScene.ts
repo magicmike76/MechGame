@@ -1135,7 +1135,6 @@ export class GameScene extends Phaser.Scene {
     const killer = event.killerId === this.player.id ? 'You' : event.killerId !== null ? this.pilotName(event.killerId) : null;
     this.pushFeed(killer ? `${killer} destroyed ${whose} ${name}` : `${capitalize(whose)} ${name} was destroyed`, ours || event.killerId === this.player.id);
     if (event.kind === 'core') {
-      if (prefs.screenShake) this.cameras.main.shake(600, 0.02);
       for (let i = 0; i < 9; i++) this.time.delayedCall(i * 120, () => this.fx.explosion(event.x + (Math.random() - 0.5) * HANGAR_ART.width, event.y - Math.random() * 40, 40));
     } else if (event.killerId === this.player.id) this.showBanner(`You destroyed ${whose} ${name}!`, '#ffd166', 1600);
     else if (ours) this.showBanner(`Your ${name} was destroyed!`, '#ff9a7a', 1600);
@@ -1244,22 +1243,16 @@ export class GameScene extends Phaser.Scene {
         const y = event.y + Math.sin(back) * 10 - event.height;
         this.fx.casing(x, y, Math.cos(event.angle) < 0 ? 1 : -1, kind === 'shell' ? 1.8 : 1);
       }
-      if (kind === 'shell' && m.pilotId === this.player.id) this.cameras.main.shake(90, 0.0025);
       return;
     }
   }
 
-  /** A foot coming down: a puff of dust, and a heavy mech close to you shakes the screen a little. */
+  /** A foot coming down: a puff of dust. */
   private footfall(m: Mech, view: ArtView, dir: number, step: number, weight: number): void {
     if (terrainAtPoint(this.map, m.x, m.y) === Terrain.DeepWater) return;
     const r = m.def.radius;
     const footX = view === 'side' ? m.x + dir * (step % 2 ? r * 0.3 : -r * 0.2) : m.x + (step % 2 ? r * 0.45 : -r * 0.45);
     this.fx.footDust(footX, m.y + 1, weight, this.map.environment);
-    if (weight >= 1.1) {
-      const focus = this.cameraTarget;
-      const d = Math.hypot(m.x - focus.x, m.y - focus.y);
-      if (d < 260) this.cameras.main.shake(70, 0.0012 * weight * (1 - d / 260));
-    }
   }
 
   private onMechDestroyed(event: Extract<GameEvent, { type: 'mechDestroyed' }>): void {
@@ -1286,7 +1279,8 @@ export class GameScene extends Phaser.Scene {
         this.sounds.event({ type: 'explosion', x, y, radius: r * 0.5 });
       });
     }
-    if (prefs.screenShake) this.cameras.main.shake(250, mech.pilotId === this.player.id || event.pilotId === this.player.id ? 0.012 : 0.004);
+    // The screen shakes only when it's your own mech.
+    if (prefs.screenShake && event.pilotId === this.player.id) this.cameras.main.shake(250, 0.012);
     // The pilot is thrown out of the cockpit.
     if (event.pilotId !== null) {
       const pv = this.pilotViews.get(event.pilotId);
@@ -1330,7 +1324,7 @@ export class GameScene extends Phaser.Scene {
       const pilot = this.world.pilotById(event.pilotId);
       // Base Defense scores core damage bit by bit: the credits pop-ups say enough.
       if (!pilot || this.settings.mode === 'base') return;
-      const what = this.settings.mode === 'ctf' ? 'capture' : event.points >= 100 ? 'mech destroyed' : 'pilot down';
+      const what = this.settings.mode === 'ctf' ? 'capture' : 'mech destroyed';
       if (pilot.id === this.player.id) this.scorePopups.push({ text: `+${event.points}  ${what}`, at: this.time.now });
       else if (pilot.team === this.player.team) this.scorePopups.push({ text: `+${event.points}  ${pilot.name}`, at: this.time.now });
       return;
@@ -2257,10 +2251,6 @@ export class GameScene extends Phaser.Scene {
     this.addWorld(placeUpright(this.add.image(prop.x, front, key), key).setDepth(DEPTH_SCORCH + 1));
     this.fx.collapse(prop.x, prop.y, hw, hd, prop.height);
     this.time.delayedCall(350, () => this.fx.collapse(prop.x, prop.y, hw * 0.8, hd * 0.8, prop.height * 0.5));
-    const view = this.cameras.main.worldView;
-    if (Phaser.Geom.Rectangle.Overlaps(view, new Phaser.Geom.Rectangle(prop.x - hw, prop.y - hd - prop.height, hw * 2, hd * 2 + prop.height))) {
-      this.cameras.main.shake(700, 0.006);
-    }
     this.minimapDirty = true;
     // It sinks straight down into its own footprint, shuddering, then fades into the dust.
     this.tweens.add({ targets: sprite, scaleY: 0.12, duration: 1300, ease: 'Quad.easeIn' });
@@ -2362,8 +2352,8 @@ export class GameScene extends Phaser.Scene {
 
     if (this.online && this.net) {
       const ping = this.net.connected ? `ping ${Math.round(this.net.rtt)} ms` : 'reconnecting…';
-      this.infoText.setText(`MECH ARENA  ·  ONLINE  ·  room ${this.net.room?.code ?? '—'}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${ping}`);
-    } else this.infoText.setText(`MECH ARENA  ·  ${ENV_NAMES[this.map.environment]}${prefs.showInfo ? `  ·  seed ${this.map.seed}` : ''}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
+      this.infoText.setText(`MIKE'S MECH MADNESS  ·  ONLINE  ·  room ${this.net.room?.code ?? '—'}  ·  ${ENV_NAMES[this.map.environment]}  ·  ${ping}`);
+    } else this.infoText.setText(`MIKE'S MECH MADNESS  ·  ${ENV_NAMES[this.map.environment]}${prefs.showInfo ? `  ·  seed ${this.map.seed}` : ''}  ·  ${this.botsEnabled ? `bots: ${DIFFICULTY_NAMES[this.difficulty]}` : 'bots off'}`);
     const match = this.match;
     const myScore = match.scoreOf(p.id);
     const teamScore = match.standings().find((t) => t.team === p.team)?.score ?? 0;
@@ -2391,10 +2381,10 @@ export class GameScene extends Phaser.Scene {
       const clock = match.phase === 'suddenDeath' ? `SUDDEN DEATH ${formatClock(match.timeLeft)}` : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
       const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
       this.matchText.setText(clock).setColor(low ? '#ff6b5e' : '#e8eedd').setVisible(true);
-      this.scoreText.setText(`${scoreLine}   ·   ${ordinal(place)} of ${of}   ·   Kills ${stats.kills}   ·   Mechs ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
+      this.scoreText.setText(`${scoreLine}   ·   ${ordinal(place)} of ${of}   ·   Kills ${stats.kills}   ·   Deaths ${stats.deaths}`);
     } else {
       this.matchText.setText('PRACTICE').setColor('#9fb39a').setVisible(true);
-      this.scoreText.setText(`${scoreLine}   ·   Kills ${stats.kills}   ·   Mechs destroyed ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
+      this.scoreText.setText(`${scoreLine}   ·   Kills ${stats.kills}   ·   Deaths ${stats.deaths}`);
     }
     this.scorePopups = this.scorePopups.filter((pop) => now - pop.at < 2200);
     this.popupText.setText(this.scorePopups.map((pop) => pop.text).join('\n'));
@@ -2805,7 +2795,6 @@ export class GameScene extends Phaser.Scene {
       ...(ctf ? [{ label: 'Returns', align: 'right' as const }] : []),
       ...(base ? [{ label: 'Built', align: 'right' as const }] : []),
       { label: 'Kills', align: 'right' },
-      { label: 'Mechs', align: 'right' },
       { label: 'Deaths', align: 'right' },
       { label: 'Damage', align: 'right' },
       ...(withDoing ? [{ label: 'Doing', color: '#b9c7b3' }] : []),
@@ -2833,7 +2822,6 @@ export class GameScene extends Phaser.Scene {
             ...(ctf ? [String(s.flagReturns)] : []),
             ...(base ? [String(s.built)] : []),
             String(s.kills),
-            String(s.mechsDestroyed),
             String(s.deaths),
             String(Math.round(s.damageDealt)),
             ...(withDoing ? [doing] : []),
@@ -2899,7 +2887,7 @@ export class GameScene extends Phaser.Scene {
             'to your own flag stand while yours is at home. No jetpack',
             'while carrying. Touch your dropped flag to send it home.',
           ]
-        : ['Destroy a mech with a pilot inside: +100.  Take down a pilot: +25.', 'Empty mechs score nothing.'];
+        : ['Destroy a mech with a pilot inside: a kill, +100.  Lose your mech: a death.', 'Pilots on foot and empty mechs score nothing.'];
     if (this.world.creatures.length > 0) {
       const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water', snow: 'Wolves hunt in packs of three', city: 'Rats swarm out of the alleys' }[this.map.environment];
       rules.push(`${beast} and attack anyone near their dens.`, `Kill one for +${XP.creatureKilled} XP. They never enter a hangar.`);

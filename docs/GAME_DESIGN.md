@@ -1,6 +1,6 @@
-# Mech Arena — Game Design Document (Draft v0.2)
+# Mike's Mech Madness — Game Design Document (Draft v0.2)
 
-Working title: **Mech Arena**. It's a top-down, web-based battle game. Small pilots run around a large map, climb into mechs, and fight in three modes for up to four players, human or AI.
+Title: **Mike's Mech Madness**. It's a top-down, web-based battle game. Small pilots run around a large map, climb into mechs, and fight in three modes for up to four players, human or AI.
 
 Items marked **[DECIDE]** are still open. Decisions made by the project owner are listed in Section 10.
 
@@ -104,9 +104,9 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 
 ### 5.1 Deathmatch (timed)
 - Any team setup across the 4 slots: free-for-all (1v1v1v1), 2v2, 3v1, 2v1v1, etc. The host assigns teams in the lobby.
-- Destroy a mech **with a pilot inside**: +100 points (empty parked mechs score nothing). Kill a pilot: +25. Death: no penalty. Team score is the sum of its members' scores.
+- Destroy a mech **with a pilot inside**: a kill and +100 points (empty parked mechs score nothing). Your mech destroyed with you inside: a death (no point penalty). Pilots taken down on foot don't count as kills or deaths and score nothing (they still give XP and credits). Team score is the sum of its members' scores.
 - Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death (the next point scored wins; after 3 minutes still tied, it's a draw).
-- **Match flow (built, single player):** lobby (mode, environment or random, time limit, team setup, bot difficulty; remembered between visits) → 3-2-1 countdown → match with clock, score, place and "+100" pop-ups → results screen (victory/defeat/draw, team standings, per-pilot score, kills, mechs, deaths, damage) → play again on a new map or back to the lobby. Esc pauses, with options to end the match early (results shown) or leave.
+- **Match flow (built, single player):** lobby (mode, environment or random, time limit, team setup, bot difficulty; remembered between visits) → 3-2-1 countdown → match with clock, score, place and "+100" pop-ups → results screen (victory/defeat/draw, team standings, per-pilot score, kills, deaths, damage) → play again on a new map or back to the lobby. Esc pauses, with options to end the match early (results shown) or leave.
 - Team setups offered for now (you are always slot 1): free-for-all, 2v2, 1v3, 3v1, 2v1v1. Bots are named after their team colour.
 - **Practice** mode: no clock and no winner; N/M/B and 1/2/3 work for testing maps and bots.
 
@@ -185,7 +185,7 @@ All environments share the same structure: a tile-based **ground layer** (affect
 **Jungle** ✅: tree groves (incl. palms), mossy rock outcrops, bush thickets, rivers, lakes and mud. Plenty of cover without being a maze.
 **Desert** ✅: mostly open, sun-baked cracked earth with long dunes of soft sand (slow), big red sandstone outcrops, saguaro cacti, dead trees and dry scrub, and a few small oases with palms, reeds and a green ring. Long sight lines favour rockets. (Ruins later.)
 **Snow** ✅: open snowfields, drifts of deep snow (slow, like sand), wind-scoured frozen ground, stands of snow-laden pines, snow-capped rocks and frosted shrubs. Lakes and rivers are **frozen solid**: you can walk and drive across them, but ice is **slippery**: pilots and mechs keep sliding, and turn and stop slowly. Light snow falls (never thick enough to hide anything). Wolf packs.
-**City** ✅: a street grid. Five-tile avenues (asphalt with centre lines, zebra crossings and kerbs) cut the map into blocks; each block is buildings (split into lots by alleys), a park (lawn, trees, hedges, sometimes a pond), a car park or a plaza with a fountain and planters. Cars are parked along the kerbs, concrete barriers sit in the roads, rats live in the alleys. No hills or warped edges: everything is square.
+**City** (built but hidden from the lobby and random picks until it plays well): a street grid. Five-tile avenues (asphalt with centre lines, zebra crossings and kerbs) cut the map into blocks; each block is buildings (split into lots by alleys), a park (lawn, trees, hedges, sometimes a pond), a car park or a plaza with a fountain and planters. Cars are parked along the kerbs, concrete barriers sit in the roads, rats live in the alleys. No hills or warped edges: everything is square.
 - **Buildings** are solid boxes, 2 to 6 storeys tall (brick walk-ups with shops, concrete offices, sandstone apartments, glass towers). They block movement and bullets. Bullets barely chip them (20%); blasts hit them harder (150%). As they weaken they show cracks and smashed windows, then shell holes, soot and a broken roofline; at zero they **collapse** into a cloud of dust and leave a heap of rubble you can walk over (opening a new route). Standing behind one makes it see-through.
 - **Cars** (90 HP) block movement and bullets and **explode when destroyed** (55 damage, 64 px), hurting anyone nearby and setting off the cars next to them; the kill goes to whoever destroyed the car. A mech can also crush them by walking into them. They leave a burnt-out wreck.
 - Paths between the hangars are always open (blocking props are moved if needed). Bots fight about a third less than in the jungle because buildings give so much cover.
@@ -256,7 +256,8 @@ Map creation options:
 - **Guns**: every shot has a muzzle flash (hot core, flame cone, sparks). Bullets and cannon shells leave glowing tracers. Rockets trail exhaust flame and a smoke plume. Ricochets throw sparks.
 - **Mechs** flash white when hit (at most every 0.2 s, so steady fire doesn't strobe), then glow red briefly. Weapons kick back when fired: the arm in side view, the whole body in front and back views. Walk cycles have 8 frames.
 - **Mech look**: every plate is painted with bevels, seams and rivets, stencils, a metal sheen, shading low on each part, grime streaks and fine scratches, then lit from the upper left with a dark edge lower right. Mechs show their damage: below 70% health the paint is chipped at the edges and scratched; below 35% they are dented, scorched and rusty, with cracked glass. The worn looks are painted in the background after the match starts (the clean look shows until they are ready).
-- **Mech movement**: mechs stomp: each footfall drops the body with a jolt and kicks up dust (snow, sand or grit by biome); heavier classes jolt more, and the titan and breaker shake the screen slightly near the camera. The body rolls from side to side as it walks and leans into the direction of travel. Vents puff steam now and then, more after firing, and constantly below 35% health. Guns and cannons eject spent casings, and the player's cannon shots shake the screen.
+- **Mech movement**: mechs stomp: each footfall drops the body with a jolt and kicks up dust (snow, sand or grit by biome); heavier classes jolt more. The body rolls from side to side as it walks and leans into the direction of travel. Vents puff steam now and then, more after firing, and constantly below 35% health. Guns and cannons eject spent casings.
+- **Screen shake** happens only when your own mech is destroyed (and can be turned off in Settings).
 - **A destroyed mech** blows up, then has 2–3 more blasts as its ammo cooks off. The wreck burns for a few seconds and smokes until it fades.
 - **Screen**: each biome has a light colour grade (warm desert, muted swamp, lush jungle, cold snow, slightly muted city) and a soft vignette. Damage shows as soft red edges, brightest toward where the hit came from.
 

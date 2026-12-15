@@ -8,7 +8,7 @@ import { type Conn, Lobby } from './rooms.ts';
 import { StatsStore } from './stats.ts';
 
 /**
- * The Mech Arena multiplayer server: WebSocket rooms on /ws, the Top 10 at /api/leaderboard,
+ * The Mike's Mech Madness multiplayer server: WebSocket rooms on /ws, the Top 10 at /api/leaderboard,
  * and (when the client has been built) the game itself, so one process can serve everything.
  *   PORT        port to listen on (default 2567)
  *   STATS_FILE  where saved stats are kept (default server/data/stats.json)
@@ -63,7 +63,7 @@ const http = createServer((req, res) => {
   const body = staticFile(file);
   if (!body) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Mech Arena server. Build the client (npm run build) to play from here.');
+    res.end("Mike's Mech Madness server. Build the client (npm run build) to play from here.");
     return;
   }
   const headers: Record<string, string> = {
@@ -140,7 +140,7 @@ wss.on('connection', (ws) => {
   });
 });
 
-http.listen(PORT, () => console.log(`Mech Arena server on http://localhost:${PORT}  (WebSocket /ws)`));
+http.listen(PORT, () => console.log(`Mike's Mech Madness server on http://localhost:${PORT}  (WebSocket /ws)`));
 
 // Hosts stop the server with SIGTERM when they redeploy it: close connections so browsers start
 // reconnecting straight away. (Saved stats are written as soon as each match ends.)
