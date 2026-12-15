@@ -40,7 +40,7 @@ const CONTROLS: ([string] | [string, string, string])[] = [
   ['FIGHTING'],
   ['Shoot', 'Left click', 'RT'],
   ['Secondary weapon (mech)', 'Right click', 'LT'],
-  ['Throw a sticky bomb', 'G', 'B'],
+  ['Force field / smoke screen (in a mech)', 'G', 'B'],
   ['Choose a perk', '1 / 2 / 3', 'D-pad ↑ ↓, then Y'],
   ['Build / upgrade / sell (Base Defense)', '1 – 7', 'D-pad ↑ ↓, then Y'],
   ['MECHS'],

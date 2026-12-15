@@ -59,7 +59,7 @@ export class GameAudio {
             this.bulletsByOwner.set(e.ownerId, b);
             return;
           }
-          if (pilot) return void audio.play('rifle', at(e.x, e.y, pilot.rifle ? 1.1 : 0.8));
+          if (pilot) return void audio.play('rifle', at(e.x, e.y, 0.8));
           const st = w.structureById(e.ownerId);
           if (st) return void audio.play(st.kind === 'flakTurret' ? 'flak' : 'turretMg', at(e.x, e.y));
           return void audio.play('mgHeavy', at(e.x, e.y));
@@ -72,7 +72,6 @@ export class GameAudio {
           plasma: 'plasma',
           emp: 'empShot',
           mine: 'mineDrop',
-          sticky: 'throw',
           venom: 'venom',
           flame: 'flame',
         };
@@ -133,14 +132,20 @@ export class GameAudio {
       case 'pickupTaken':
         audio.play('pickup', e.takerId === this.me().id ? {} : at(e.x, e.y, 0.5));
         return;
-      case 'medkitUsed':
-        if (this.isMe(e.pilotId)) audio.play('heal');
+      case 'repairKitUsed':
+        if (this.isMe(e.mechId)) audio.play('heal');
         return;
-      case 'stuck': {
+      case 'forceField': {
         const m = w.mechById(e.mechId);
-        if (m) audio.play('sticky', at(m.x, m.y, this.isMe(e.mechId) ? 1.4 : 1));
+        if (m && e.up) audio.play('forceField', at(m.x, m.y, this.isMe(e.mechId) ? 1.2 : 0.9));
         return;
       }
+      case 'shieldHit':
+        audio.play('shieldHit', at(e.x, e.y));
+        return;
+      case 'smoke':
+        audio.play('smokePop', at(e.x, e.y));
+        return;
       case 'emp': {
         const m = w.mechById(e.mechId);
         if (m) audio.play('empHit', at(m.x, m.y));

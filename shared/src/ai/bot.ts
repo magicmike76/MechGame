@@ -129,6 +129,8 @@ export class BotBrain {
   private sighting = 0;
   private burstTimer = 0;
   private firing = true;
+  /** Use the mech's defence (G) this tick. */
+  private pendingThrow = false;
   private dt = 1 / 60;
   // Route following.
   private path: Point[] | null = null;
@@ -173,7 +175,10 @@ export class BotBrain {
     }
 
     const mech = world.mechById(me.mechId);
-    return mech ? this.inMech(world, me, mech, dt) : this.onFoot(world, me, dt);
+    const input = mech ? this.inMech(world, me, mech, dt) : this.onFoot(world, me, dt);
+    if (this.pendingThrow) input.throw = true;
+    this.pendingThrow = false;
+    return input;
   }
 
   // ───────────────────────────── on foot ─────────────────────────────
@@ -186,16 +191,6 @@ export class BotBrain {
     if (enemy) {
       this.aimAt(input, me.x, me.y, enemy, 560);
       input.fire = this.firing;
-    }
-    // Sticky bombs for enemy mechs that come close.
-    if (me.stickies > 0) {
-      const big = this.nearestEnemy(world, me, me.x, me.y, 190, true);
-      if (big?.isMech && this.rng.chance(0.08)) {
-        input.aimAngle = Math.atan2(big.y - me.y, big.x - me.x);
-        input.aimDistance = Math.hypot(big.x - me.x, big.y - me.y);
-        input.aimHeight = undefined;
-        input.throw = true;
-      }
     }
 
     // Far from home with nothing to drive nearby: jump home.
@@ -220,7 +215,6 @@ export class BotBrain {
       return input;
     }
     const pod = me.hp < me.maxHp * 0.5 ? this.nearestPod(world, me.x, me.y, 500) : undefined;
-    const gear = !enemy ? this.nearestPickup(world, me, null, me.x, me.y, 320) : undefined;
     const job = !enemy && !pod ? this.buildJob(world, me) : null;
     if (job) {
       this._state = 'build';
@@ -237,9 +231,6 @@ export class BotBrain {
     if (pod) {
       this._state = 'heal';
       this.go(world, input, me.x, me.y, pod.x, pod.y, PILOT_MOVER, dt, 0);
-    } else if (gear) {
-      this._state = 'pickup';
-      this.go(world, input, me.x, me.y, gear.x, gear.y, PILOT_MOVER, dt, 0);
     } else if (want) {
       this._state = 'getMech';
       this.go(world, input, me.x, me.y, want.x, want.y, PILOT_MOVER, dt, want.def.radius + 4);
@@ -305,6 +296,7 @@ export class BotBrain {
     const home = world.spawnPoint(me.slot);
     const onPad = world.onHangarPad(me.slot, mech.x, mech.y);
     const hunted = enemy ? null : this.nearestEnemy(world, me, mech.x, mech.y, this.opts.huntRange, true);
+    this.useDefense(world, mech, enemy, dist, hp);
 
     if (world.flags.length > 0 && this.playCtf(world, me, mech, mover, input, enemy, dist, hp, dt)) return input;
     if (world.bases.length > 0 && !(enemy && dist < 450) && this.buildFromMech(world, me, mech, mover, input, dt)) return input;
@@ -737,7 +729,7 @@ export class BotBrain {
     let best: Enemy | null = null;
     let bestD = range;
     for (const p of world.pilots) {
-      if (!p.alive || p.mechId !== null || p.team === me.team || p.spawnShield > 0 || world.isSafeInHangar(p)) continue;
+      if (!p.alive || p.mechId !== null || p.team === me.team || p.spawnShield > 0 || world.isSafeInHangar(p) || world.inSmoke(p.x, p.y)) continue;
       const d = Math.hypot(p.x - x, p.y - y);
       // Pilots on foot are worth nothing: only shoot one that's in the way or about to climb into a mech.
       if (d < bestD && (d < PILOT_IN_THE_WAY || this.aboutToBoard(world, p))) {
@@ -749,7 +741,7 @@ export class BotBrain {
       for (const m of world.mechs) {
         if (!m.alive || m.pilotId === null) continue;
         const team = world.mechTeam(m);
-        if (team === NO_TEAM || team === me.team) continue;
+        if (team === NO_TEAM || team === me.team || world.inSmoke(m.x, m.y)) continue;
         // Mechs are the bigger threat: prefer them a little.
         const d = Math.hypot(m.x - x, m.y - y) * 0.85;
         if (d < bestD) {
@@ -769,6 +761,17 @@ export class BotBrain {
       }
     }
     return best;
+  }
+
+  /** G: a force field when taking heavy fire close up; smoke to cover a retreat or a flag run. */
+  private useDefense(world: World, mech: Mech, enemy: Enemy | null, dist: number, hp: number): void {
+    if (!mech.defense || mech.defenseCharges <= 0 || mech.defenseCooldown > 0 || mech.lastHitAgo > 0.3 || !this.rng.chance(0.15)) return;
+    if (mech.defense === 'shield') {
+      if (mech.shieldTime <= 0 && enemy && dist < 450 && hp < 0.65) this.pendingThrow = true;
+    } else {
+      const carrying = world.flags.some((f) => f.carrierId === mech.id);
+      if (this._state === 'retreat' || hp < 0.35 || carrying) this.pendingThrow = true;
+    }
   }
 
   /** A pilot on foot who is climbing into a mech, or standing right by an empty one out in the field. */
@@ -808,11 +811,11 @@ export class BotBrain {
   }
 
   /** The nearest pickup within range that this bot can use (gear on foot, crates and cores in a mech). */
-  private nearestPickup(world: World, me: Pilot, mech: Mech | null, x: number, y: number, range: number): Pickup | undefined {
+  private nearestPickup(world: World, me: Pilot, mech: Mech, x: number, y: number, range: number): Pickup | undefined {
     let best: Pickup | undefined;
     let bestD = range;
     for (const p of world.pickups) {
-      if (!p.active || (p.kind === 'gear') !== !mech) continue;
+      if (!p.active) continue;
       const d = Math.hypot(p.x - x, p.y - y);
       if (d < bestD && world.canTake(p, mech, me)) {
         bestD = d;

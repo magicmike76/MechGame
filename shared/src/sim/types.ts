@@ -1,7 +1,7 @@
 import type { MechClassId, MechDef, ProjectileKind, WeaponDef } from '../mechs/defs.ts';
 import type { Species } from '../wildlife/defs.ts';
 import type { CoreUpgrade, StructureKind } from '../base/defs.ts';
-import type { PerkId, PickupItem, PickupKind, SpecialWeaponId, UpgradeId } from '../pickups/defs.ts';
+import type { DefenseId, PerkId, PickupItem, PickupKind, SpecialWeaponId, UpgradeId } from '../pickups/defs.ts';
 
 /** What a player wants to do this tick. Produced by keyboard/mouse (or gamepad, or AI). */
 export interface PlayerInput {
@@ -27,7 +27,7 @@ export interface PlayerInput {
   interact: boolean;
   /** Return to the home hangar at once (the client sends it on a double-tap of R or Home). True only on that tick. */
   home: boolean;
-  /** Throw a sticky bomb (on foot). True only on the tick the key was pressed. */
+  /** Use the mech's defence (force field or smoke screen), G. True only on the tick the key was pressed. */
   throw: boolean;
   /** Pick perk 1..3 from the oldest pending offer (0 = none). */
   perk: number;
@@ -77,11 +77,6 @@ export interface Pilot {
   lastHitAgo: number;
   /** Climbing into a mech: which one and how long is left. */
   boarding: { mechId: number; remaining: number } | null;
-  /** Gear picked up on foot. The rifle and bombs are lost on death; med kits too. */
-  rifle: boolean;
-  medkits: number;
-  stickies: number;
-  throwCooldown: number;
   /** Progression for this match. */
   xp: number;
   level: number;
@@ -143,6 +138,28 @@ export interface Mech {
   upgrades: Record<UpgradeId, number>;
   /** Seconds left knocked out by an EMP (no weapons or thrusters, slow). */
   empTimer: number;
+  /** Mech gear (lost when the mech is destroyed): overdrive core, repair kits, defence charges. */
+  overdrive: boolean;
+  repairKits: number;
+  defense: DefenseId | null;
+  defenseCharges: number;
+  defenseCooldown: number;
+  /** Force field: seconds left and damage it can still soak up. */
+  shieldTime: number;
+  shieldHp: number;
+  /** Extra max health from its pilot's Heavy frame perk (0 if none), taken off when they leave. */
+  frameBonus: number;
+}
+
+/** A smoke screen cloud: nothing inside it can be targeted (by bots, turrets or homing missiles). */
+export interface Smoke {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  /** Seconds left, out of `duration`. */
+  life: number;
+  duration: number;
 }
 
 export interface Bullet {
@@ -175,10 +192,8 @@ export interface Bullet {
   homing: boolean;
   /** EMP seconds applied to mechs in the blast. */
   emp: number;
-  /** Mines and sticky bombs: seconds until armed (mine) or until it blows (sticky). */
+  /** Mines: seconds until armed. */
   fuse: number;
-  /** Sticky bomb stuck to this mech (null = flying or on the ground). */
-  stuckTo: number | null;
 }
 
 /** A pickup lying on the map. It reappears somewhere else (with a new random item) after being taken. */
@@ -353,8 +368,10 @@ export type GameEvent =
   /** takerId: the pilot who took it (for a mech pickup, the mech's pilot). */
   | { type: 'pickupTaken'; pickupId: number; kind: PickupKind; item: PickupItem; x: number; y: number; takerId: number; mechId: number | null }
   | { type: 'pickupSpawned'; pickupId: number }
-  | { type: 'medkitUsed'; pilotId: number; amount: number }
-  | { type: 'stuck'; bulletId: number; mechId: number }
+  | { type: 'repairKitUsed'; mechId: number; pilotId: number | null; amount: number }
+  | { type: 'forceField'; mechId: number; up: boolean }
+  | { type: 'shieldHit'; mechId: number; x: number; y: number }
+  | { type: 'smoke'; smokeId: number; mechId: number; x: number; y: number }
   | { type: 'emp'; mechId: number; seconds: number }
   | { type: 'specialEmpty'; mechId: number }
   | { type: 'levelUp'; pilotId: number; level: number }

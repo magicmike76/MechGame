@@ -41,6 +41,7 @@ import {
   LEVEL_XP,
   MAX_LEVEL,
   GEAR,
+  type GearId,
   PERKS,
   SPECIAL_WEAPONS,
   UPGRADES,
@@ -275,6 +276,10 @@ export class GameScene extends Phaser.Scene {
   private bays: BayView[] = [];
   private groundMarks!: Phaser.GameObjects.Graphics;
   private worldOverlay!: Phaser.GameObjects.Graphics;
+  /** Force field bubbles and smoke screen clouds, drawn over everything in the world. */
+  private defenseGfx!: Phaser.GameObjects.Graphics;
+  /** When each mech's force field was last hit (it flares). */
+  private readonly shieldHitAt = new Map<number, number>();
   private waterFx!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Graphics;
   /** Dashed outline of the player's home base (where repairs happen); brightens while healing. */
@@ -467,6 +472,8 @@ export class GameScene extends Phaser.Scene {
     for (const m of this.world.mechs) worldObjects.push(...this.buildMechView(m));
     for (const p of this.world.pilots) worldObjects.push(...this.buildPilotView(p));
     this.worldOverlay = this.add.graphics().setDepth(DEPTH_OVERLAY - 1);
+    this.defenseGfx = this.add.graphics().setDepth(DEPTH_OVERLAY - 3);
+    worldObjects.push(this.defenseGfx);
     this.reticle = this.add.graphics().setDepth(DEPTH_OVERLAY + 5);
     this.fx = new Fx(this);
     this.fx.setEnvironment(this.map.environment);
@@ -756,6 +763,7 @@ export class GameScene extends Phaser.Scene {
   /** Brings every sprite and the HUD up to date with the world. */
   private render(dt: number): void {
     this.syncMechs(dt);
+    this.drawDefenses();
     this.syncPilots();
     this.syncTargets();
     this.syncCreatures();
@@ -810,8 +818,10 @@ export class GameScene extends Phaser.Scene {
     const candidates: { x: number; y: number }[] = [];
     // The aim point sits on the middle of a body as drawn (the shot then goes for that body).
     const body = (x: number, y: number, alt: number, height: number) => ({ x, y: y - alt - height * 0.5 + AIM_HEIGHT });
-    for (const p of this.world.pilots) if (p.alive && p.mechId === null && p.team !== team) candidates.push(body(p.x, p.y, p.altitude, PILOT.height));
-    for (const m of this.world.mechs) if (m.alive && m.pilotId !== null && this.world.mechTeam(m) !== team) candidates.push(body(m.x, m.y, m.altitude, m.def.height));
+    // Nothing inside a smoke screen can be locked onto.
+    const hidden = (x: number, y: number) => this.world.inSmoke(x, y);
+    for (const p of this.world.pilots) if (p.alive && p.mechId === null && p.team !== team && !hidden(p.x, p.y)) candidates.push(body(p.x, p.y, p.altitude, PILOT.height));
+    for (const m of this.world.mechs) if (m.alive && m.pilotId !== null && this.world.mechTeam(m) !== team && !hidden(m.x, m.y)) candidates.push(body(m.x, m.y, m.altitude, m.def.height));
     for (const c of this.world.creatures) if (c.alive) candidates.push(c);
     for (const t of this.world.targets) if (t.alive) candidates.push(t);
     for (const st of this.world.structures) if (st.alive && st.maxHp > 0 && st.team !== team) candidates.push(st);
@@ -829,6 +839,51 @@ export class GameScene extends Phaser.Scene {
     if (!best) return;
     input.aimAngle += Phaser.Math.Angle.Wrap(best.angle - input.aimAngle) * strength.pull;
     input.aimDistance = best.dist;
+  }
+
+  /** The key (or controller button) for the mech's defence. */
+  private defenseKey(): string {
+    return this.usingPad ? 'B' : 'G';
+  }
+
+  /** Force field bubbles round mechs, and smoke screen clouds thick enough to hide a mech. */
+  private drawDefenses(): void {
+    const g = this.defenseGfx.clear();
+    const now = this.time.now;
+    const t = now / 1000;
+    for (const m of this.world.mechs) {
+      if (!m.alive || m.shieldTime <= 0) continue;
+      // Blinks as it runs out; flares when hit.
+      if (m.shieldTime < 1 && Math.floor(t * 10) % 2 === 0) continue;
+      const flare = Math.max(0, 1 - (now - (this.shieldHitAt.get(m.id) ?? -1e9)) / 250);
+      const cy = m.y - m.altitude - m.def.height * 0.45;
+      const rx = m.def.radius * 1.35 + 4;
+      const ry = m.def.height * 0.62 + 6;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 6 + m.id);
+      g.fillStyle(0x6fd8ff, 0.12 + 0.05 * pulse + 0.25 * flare).fillEllipse(m.x, cy, rx * 2, ry * 2);
+      g.lineStyle(1.6, 0xbff2ff, 0.55 + 0.25 * pulse + 0.4 * flare).strokeEllipse(m.x, cy, rx * 2, ry * 2);
+      g.lineStyle(1, 0xffffff, 0.35 + 0.4 * flare).strokeEllipse(m.x - rx * 0.25, cy - ry * 0.3, rx * 0.8, ry * 0.5);
+    }
+    for (const s of this.world.smokes) {
+      const age = s.duration - s.life;
+      const fade = Math.min(1, age / 0.4) * Math.min(1, s.life / 1.5);
+      const spread = 0.55 + 0.45 * Math.min(1, age / 0.8);
+      // A clump of puffs, each drifting slowly round the middle and gently swelling: a shadowed
+      // underside, the body, then a lit top, back to front so the cloud looks rounded.
+      const puffs: { x: number; y: number; r: number; a: number }[] = [];
+      for (let i = 0; i < 16; i++) {
+        const a = i * 2.4 + s.id + t * (0.15 + (i % 3) * 0.05);
+        const d = s.radius * spread * (i < 5 ? 0.25 : i < 11 ? 0.55 : 0.8);
+        const r = s.radius * spread * (i < 5 ? 0.55 : 0.45) * (1 + 0.06 * Math.sin(t * 1.3 + i));
+        puffs.push({ x: s.x + Math.cos(a) * d, y: s.y - 20 + Math.sin(a) * d * 0.7, r, a: (i < 5 ? 0.92 : 0.75) * fade });
+      }
+      puffs.sort((p, q) => p.y - q.y);
+      for (const p of puffs) {
+        g.fillStyle(0x8e959b, p.a).fillCircle(p.x + p.r * 0.08, p.y + p.r * 0.12, p.r);
+        g.fillStyle(0xc4c9cd, p.a).fillCircle(p.x, p.y, p.r * 0.92);
+        g.fillStyle(0xe6e9eb, p.a * 0.8).fillCircle(p.x - p.r * 0.22, p.y - p.r * 0.25, p.r * 0.55);
+      }
+    }
   }
 
   /** Controller rumble: getting hit, big blasts nearby, losing your mech. */
@@ -954,20 +1009,30 @@ export class GameScene extends Phaser.Scene {
         );
         this.floatAway(text);
         if (mine && event.kind === 'weapon') this.showBanner(`${pickupName(event.item)}  (right click)\n${SPECIAL_WEAPONS[event.item as keyof typeof SPECIAL_WEAPONS].blurb}`, color, 3000);
-        if (mine && event.item === 'sticky') this.showBanner('Sticky bombs: press G to throw', color, 2500);
+        if (mine && event.kind === 'gear') {
+          const item = event.item as GearId;
+          const key = item === 'shield' || item === 'smoke' ? `  (${this.defenseKey()})` : '';
+          this.showBanner(`${GEAR[item].name}${key}\n${GEAR[item].blurb}`, color, 2600);
+        }
         break;
       }
-      case 'medkitUsed': {
-        const pilot = this.world.pilotById(event.pilotId);
-        if (pilot) this.fx.flash(pilot.x, pilot.y, 0xff6b6b, 8);
-        if (event.pilotId === this.player.id) this.showBanner(`Med kit used  +${Math.round(event.amount)}`, '#ff8a8a', 1500);
-        break;
-      }
-      case 'stuck': {
+      case 'repairKitUsed': {
         const mech = this.world.mechById(event.mechId);
-        if (mech && mech.pilotId === this.player.id) this.showBanner('STICKY BOMB ON YOUR MECH!', '#ff6b5e', 1800);
+        if (mech) this.fx.flash(mech.x, mech.y - mech.def.height * 0.5, 0xffd23f, mech.def.radius);
+        if (mech && mech.pilotId === this.player.id) this.showBanner(`Repair kit used  +${Math.round(event.amount)}`, '#ffd866', 1500);
         break;
       }
+      case 'forceField': {
+        const mech = this.world.mechById(event.mechId);
+        if (mech && event.up) this.fx.flash(mech.x, mech.y - mech.def.height * 0.5, 0x6fd8ff, mech.def.radius * 1.4);
+        break;
+      }
+      case 'shieldHit':
+        this.shieldHitAt.set(event.mechId, this.time.now);
+        break;
+      case 'smoke':
+        this.fx.smokeBurst(event.x, event.y);
+        break;
       case 'emp': {
         const mech = this.world.mechById(event.mechId);
         if (mech) this.fx.flash(mech.x, mech.y - mech.def.height * 0.5, 0x6f9bff, mech.def.radius);
@@ -1902,7 +1967,7 @@ export class GameScene extends Phaser.Scene {
       this.groundMarks.lineStyle(1.2, color, 0.3 + pulse * 0.4).strokeEllipse(pk.x, pk.y, 20 + pulse * 4, 7 + pulse * 1.5);
       const near = pk === nearest;
       label.setVisible(near);
-      if (near) label.setText(`${pickupName(pk.item)} (${pk.kind === 'gear' ? 'on foot' : 'mechs'})`).setPosition(pk.x, pk.y - 20).setColor(PICKUP_COLORS[pk.item]);
+      if (near) label.setText(pickupName(pk.item)).setPosition(pk.x, pk.y - 20).setColor(PICKUP_COLORS[pk.item]);
     }
   }
 
@@ -2462,9 +2527,10 @@ export class GameScene extends Phaser.Scene {
 
     // Level, XP and gear (above the mech panel when driving).
     const gear: string[] = [];
-    if (p.rifle) gear.push(GEAR.rifle.name);
-    if (p.medkits > 0) gear.push(`Med kit ×${p.medkits}`);
-    if (p.stickies > 0) gear.push(`Sticky bomb ×${p.stickies} (G)`);
+    if (mech?.overdrive) gear.push(GEAR.overdrive.name);
+    if (mech && mech.repairKits > 0) gear.push(`Repair kit ×${mech.repairKits}`);
+    if (mech?.defense) gear.push(`${GEAR[mech.defense].name} ×${mech.defenseCharges} (${this.defenseKey()})`);
+    if (mech && mech.shieldTime > 0) gear.push(`Field up ${mech.shieldTime.toFixed(1)} s`);
     const gearY = mech ? height - 214 : height - 96;
     const credits = this.world.bases.length > 0 ? `◆ ${Math.floor(p.credits)} credits   ·   ` : '';
     this.gearText.setText(`${credits}Level ${p.level}${p.level >= MAX_LEVEL ? ' (max)' : ''}${gear.length ? `   ·   ${gear.join('  ·  ')}` : ''}`).setY(gearY);
@@ -2846,7 +2912,7 @@ export class GameScene extends Phaser.Scene {
       group('FIGHTING'),
       row('Left click', 'Shoot (main weapon)'),
       row('Right click', 'Mech secondary weapon'),
-      row('G', 'Throw a sticky bomb (if you have one)'),
+      row('G', 'Use your mech\'s force field or smoke screen (if it has one)'),
       row('1 / 2 / 3', 'Choose a perk when you level up'),
       ...(this.settings.mode === 'base' ? [row('1 – 8', 'At a build spot or your hangar terminal: build, upgrade, sell')] : []),
       group('MECHS'),
@@ -2865,7 +2931,7 @@ export class GameScene extends Phaser.Scene {
         row('RT / LT', 'Shoot / secondary weapon'),
         row('A (hold)', 'Jetpack or thrusters'),
         row('X', 'Climb into / out of a mech'),
-        row('B', 'Throw a sticky bomb'),
+        row('B', 'Force field / smoke screen'),
         row('LB LB (double tap)', 'Back to your hangar'),
         row('D-pad ↑ ↓, Y', 'Choose and pick in the build / perk menu'),
         row('D-pad ← →', 'Zoom'),

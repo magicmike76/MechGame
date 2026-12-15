@@ -285,7 +285,13 @@ export const SOUNDS = {
   // Pickups and progress
   pickup: { volume: 0.4, voices: 3, make: () => melody([[76, 1], [81, 0.9], [88, 0.8]], 0.06, 0.15) },
   heal: { volume: 0.35, voices: 2, make: () => melody([[72, 0.8], [79, 0.9], [84, 1]], 0.09, 0.3) },
-  sticky: { volume: 0.4, voices: 3, make: () => declick(mix(0.3, [tone(0.07, 95, 'square', 5000), 0.6], [tone(0.07, 95, 'square', 5000), 0.6, 0.15])) },
+  forceField: {
+    volume: 0.45,
+    voices: 2,
+    make: (r) => declick(normalize(mix(0.6, [shape(osc(0.6, 'sine', (t) => 220 * 2 ** (t * 2.5)), swell(0.02, 0.15, 0.6)), 0.7], [shape(filter(noise(0.6, r), 'bandpass', (t) => 2500 + t * 3000, 6), swell(0.02, 0.2, 0.6)), 0.35]))),
+  },
+  shieldHit: { volume: 0.3, variants: 2, voices: 4, pitch: 0.1, make: (r) => electric(r, 0.14, 160) },
+  smokePop: { volume: 0.5, variants: 2, voices: 2, make: (r) => whoosh(r, 0.9, 900, 300, 0.8) },
   empHit: { volume: 0.6, variants: 2, voices: 3, make: (r) => electric(r, 0.8, 55) },
   empty: { volume: 0.35, voices: 2, make: (r) => declick(normalize(mix(0.12, [metal(0.12, 2200, 0.01, r), 1], [shape(noise(0.12, r), hit(0.0005, 0.004)), 0.5]))) },
   levelUp: { volume: 0.5, voices: 1, make: () => melody([[72, 0.8], [76, 0.85], [79, 0.9], [84, 1]], 0.09, 0.4) },

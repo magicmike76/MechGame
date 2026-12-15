@@ -5,7 +5,7 @@
  *   Left stick  move              Right stick  aim
  *   RT          fire              LT           secondary weapon
  *   A           jetpack/thrusters X            climb in/out of a mech
- *   B           throw sticky bomb LB twice     back to your hangar
+ *   B           mech defence      LB twice     back to your hangar
  *   D-pad ↑ ↓   choose in the build/perk menu, Y picks it
  *   D-pad ← →   zoom              View (hold)  scoreboard
  *   Menu        pause menu

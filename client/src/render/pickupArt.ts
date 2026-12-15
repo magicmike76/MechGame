@@ -17,9 +17,10 @@ export const PICKUP_COLORS: Record<PickupItem, string> = {
   speed: '#4ff0d8',
   damage: '#ff5a4a',
   fuel: '#ffb13b',
-  rifle: '#cfe6a0',
-  medkit: '#ff4d4d',
-  sticky: '#ffd23f',
+  overdrive: '#ff7a2e',
+  repair: '#ffd23f',
+  shield: '#6fd8ff',
+  smoke: '#c9ced3',
 };
 
 function canvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
@@ -246,72 +247,133 @@ function paintCore(id: UpgradeId): SpriteArt {
   return { canvas: c, originX: cx / W, originY: 20 / H };
 }
 
-/** Pilot gear: smaller items lying on the ground. */
+/** Mech gear: a heavy-duty item on a small skid, sized to be scooped up by a mech. */
 function paintGear(id: GearId): SpriteArt {
-  const W = 18;
-  const H = 16;
+  const W = 20;
+  const H = 18;
   const [c, ctx] = canvas(W, H);
-  const cx = 9;
+  const cx = 10;
+  const glow = PICKUP_COLORS[id];
   ctx.fillStyle = 'rgba(10,20,8,0.35)';
   ctx.beginPath();
-  ctx.ellipse(cx, 13, 7, 2, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, 15, 8, 2.2, 0, 0, Math.PI * 2);
   ctx.fill();
-  if (id === 'medkit') {
-    ctx.fillStyle = '#f1efe8';
+  // Skid.
+  ctx.fillStyle = '#3d4246';
+  ctx.fillRect(cx - 7, 13, 14, 2);
+  ctx.fillStyle = '#5a6066';
+  ctx.fillRect(cx - 7, 13, 14, 0.7);
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 0.5;
+  if (id === 'overdrive') {
+    // A finned power cell with a hot orange core.
+    const body = ctx.createLinearGradient(cx - 4, 0, cx + 4, 0);
+    body.addColorStop(0, '#4a4f55');
+    body.addColorStop(0.5, '#8b929a');
+    body.addColorStop(1, '#3a3e43');
+    ctx.fillStyle = body;
+    ctx.fillRect(cx - 4, 4, 8, 9);
+    ctx.fillStyle = shade(glow, 0.2);
+    ctx.fillRect(cx - 2.2, 5, 4.4, 7);
+    ctx.fillStyle = '#fff1c8';
+    ctx.fillRect(cx - 0.8, 5.5, 1.6, 6);
+    ctx.fillStyle = '#2c3034';
+    for (const y of [4, 7.5, 11]) ctx.fillRect(cx - 5, y, 10, 1.1);
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.roundRect(cx - 5.5, 5, 11, 8, 1.4);
+    ctx.moveTo(cx + 0.6, 1.2);
+    ctx.lineTo(cx - 1.6, 3.4);
+    ctx.lineTo(cx - 0.2, 3.4);
+    ctx.lineTo(cx - 0.8, 5);
+    ctx.lineTo(cx + 1.6, 2.6);
+    ctx.lineTo(cx + 0.2, 2.6);
+    ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#d8d4ca';
-    ctx.fillRect(cx - 5.5, 11, 11, 2);
-    ctx.fillStyle = '#3c3a35';
-    ctx.fillRect(cx - 2, 3.6, 4, 1.6);
-    ctx.fillStyle = '#e23b3b';
-    ctx.fillRect(cx - 0.9, 6, 1.8, 5);
-    ctx.fillRect(cx - 2.5, 7.6, 5, 1.8);
+    ctx.strokeRect(cx - 4, 4, 8, 9);
+  } else if (id === 'repair') {
+    // A yellow toolbox with a wrench on the lid.
+    ctx.fillStyle = '#e0b12a';
+    ctx.beginPath();
+    ctx.roundRect(cx - 6.5, 6, 13, 7, 1);
+    ctx.fill();
+    ctx.fillStyle = '#b68a16';
+    ctx.fillRect(cx - 6.5, 11, 13, 2);
+    ctx.fillStyle = '#f5d55e';
+    ctx.fillRect(cx - 6.5, 6, 13, 1.2);
+    ctx.strokeStyle = '#3b3a35';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 2.5, 6);
+    ctx.lineTo(cx - 2.5, 4);
+    ctx.lineTo(cx + 2.5, 4);
+    ctx.lineTo(cx + 2.5, 6);
+    ctx.stroke();
+    ctx.strokeStyle = '#2e2e2a';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 3.5, 10.5);
+    ctx.lineTo(cx + 2.5, 7.8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 3.2, 7.5, 1.2, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.strokeStyle = 'rgba(0,0,0,0.5)';
     ctx.lineWidth = 0.5;
     ctx.beginPath();
-    ctx.roundRect(cx - 5.5, 5, 11, 8, 1.4);
+    ctx.roundRect(cx - 6.5, 6, 13, 7, 1);
     ctx.stroke();
-  } else if (id === 'sticky') {
-    for (const [dx, dy] of [
-      [-2.6, 0.6],
-      [2.4, 0],
+  } else if (id === 'shield') {
+    // A field emitter: a squat base under a glowing blue dome.
+    ctx.fillStyle = '#4a5058';
+    ctx.fillRect(cx - 5, 10, 10, 3);
+    ctx.fillStyle = '#6b737c';
+    ctx.fillRect(cx - 5, 10, 10, 0.9);
+    const dome = ctx.createRadialGradient(cx - 1.5, 6, 0.5, cx, 9, 6);
+    dome.addColorStop(0, 'rgba(230,250,255,0.95)');
+    dome.addColorStop(0.5, 'rgba(111,216,255,0.75)');
+    dome.addColorStop(1, 'rgba(40,120,200,0.55)');
+    ctx.fillStyle = dome;
+    ctx.beginPath();
+    ctx.arc(cx, 10, 5.5, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,245,255,0.9)';
+    ctx.lineWidth = 0.4;
+    for (const r of [2.2, 4]) {
+      ctx.beginPath();
+      ctx.arc(cx, 10, r, Math.PI, 0);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 0.5;
+    ctx.strokeRect(cx - 5, 10, 10, 3);
+  } else {
+    // Smoke canisters with a wisp coming off them.
+    for (const dx of [-3, 3]) {
+      const body = ctx.createLinearGradient(cx + dx - 2.2, 0, cx + dx + 2.2, 0);
+      body.addColorStop(0, '#5a6a4a');
+      body.addColorStop(0.5, '#8a9a74');
+      body.addColorStop(1, '#4a5a3c');
+      ctx.fillStyle = body;
+      ctx.fillRect(cx + dx - 2.2, 6, 4.4, 7);
+      ctx.fillStyle = '#e8e8e2';
+      ctx.fillRect(cx + dx - 2.2, 8.5, 4.4, 1.3);
+      ctx.fillStyle = '#33382e';
+      ctx.fillRect(cx + dx - 1.4, 5, 2.8, 1.2);
+      ctx.strokeRect(cx + dx - 2.2, 6, 4.4, 7);
+    }
+    ctx.fillStyle = 'rgba(225,228,232,0.85)';
+    for (const [x, y, r] of [
+      [cx - 2.5, 3.4, 1.8],
+      [cx - 0.5, 2, 2.2],
+      [cx + 2, 2.8, 1.7],
     ]) {
-      const bx = cx + dx;
-      const by = 9 + dy;
-      ctx.fillStyle = '#2a2a26';
       ctx.beginPath();
-      ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#e7b52c';
-      ctx.fillRect(bx - 3.2, by - 0.8, 6.4, 1.6);
-      ctx.fillStyle = '#ff3b30';
-      ctx.beginPath();
-      ctx.arc(bx + 0.8, by - 1.8, 0.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.beginPath();
-      ctx.arc(bx - 1.2, by - 1.4, 0.9, 0, Math.PI * 2);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else {
-    // Rifle on a tan case.
-    ctx.fillStyle = '#8a7a55';
-    ctx.beginPath();
-    ctx.roundRect(cx - 7, 8, 14, 5, 1);
-    ctx.fill();
-    ctx.fillStyle = '#6e6144';
-    ctx.fillRect(cx - 7, 11.5, 14, 1.5);
-    ctx.fillStyle = '#2c2f2a';
-    ctx.fillRect(cx - 7.5, 5.6, 12, 1.8); // barrel + body
-    ctx.fillRect(cx + 3.6, 5.2, 4, 2.8); // stock
-    ctx.fillRect(cx - 1.5, 7.2, 1.6, 2.2); // grip
-    ctx.fillRect(cx - 4.5, 7.2, 1.4, 2); // magazine
-    ctx.fillStyle = '#9ec46b';
-    ctx.fillRect(cx - 2.5, 4.6, 3.5, 1); // scope rail glow
   }
-  return { canvas: c, originX: cx / W, originY: 13 / H };
+  return { canvas: c, originX: cx / W, originY: 15 / H };
 }
 
 /** All pickup textures, keyed `pickup_<item>`. */
@@ -319,6 +381,6 @@ export function pickupTextures(): [string, SpriteArt][] {
   const out: [string, SpriteArt][] = [];
   for (const id of ['railgun', 'plasma', 'homing', 'mines', 'emp'] as SpecialWeaponId[]) out.push([`pickup_${id}`, paintCrate(id)]);
   for (const id of ['armor', 'speed', 'damage', 'fuel'] as UpgradeId[]) out.push([`pickup_${id}`, paintCore(id)]);
-  for (const id of ['rifle', 'medkit', 'sticky'] as GearId[]) out.push([`pickup_${id}`, paintGear(id)]);
+  for (const id of ['overdrive', 'repair', 'shield', 'smoke'] as GearId[]) out.push([`pickup_${id}`, paintGear(id)]);
   return out;
 }

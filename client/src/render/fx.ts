@@ -86,7 +86,7 @@ export class Fx {
       case 'shot': {
         const y = event.y - event.height;
         if (event.kind === 'flame') break;
-        if (event.kind === 'mine' || event.kind === 'sticky') break;
+        if (event.kind === 'mine') break;
         if (event.kind === 'venom') {
           this.burst(event.x, y, 0xa6e22e, 5, 35, 0.3, 1.4, { angle: event.angle, spread: 0.7 });
           break;
@@ -268,6 +268,11 @@ export class Fx {
     this.burst(x, y - 1, color, n, 34 * weight, 0.55, 1.4 + weight, { spread: Math.PI, rise: 3, grow: 2.2, drag: 0.88 });
   }
 
+  /** A smoke screen going off: canisters pop and grey smoke billows out. */
+  smokeBurst(x: number, y: number): void {
+    this.burst(x, y - 12, 0xd5d9dc, 14, 90, 1.4, 5, { spread: Math.PI, rise: 10, grow: 3, drag: 0.9, color2: 0xa9afb4 });
+  }
+
   /** A puff of steam from a vent, drifting up and back (dir = -1 left, 1 right, 0 straight up). */
   steam(x: number, y: number, dir: number, size: number): void {
     const angle = dir === 0 ? -Math.PI / 2 : dir > 0 ? -0.5 : Math.PI + 0.5;
@@ -352,15 +357,6 @@ export class Fx {
           g.fillStyle(0x59604a, 1).fillEllipse(x, b.y - 1, 5, 2.2);
           const blink = armed ? (Math.floor(b.life * 3) % 2 === 0 ? 1 : 0.25) : 0.15;
           glow.fillStyle(armed ? 0xff3b30 : 0x7dff7a, blink).fillCircle(x, b.y - 1.4, 0.9);
-          break;
-        }
-        case 'sticky': {
-          if (b.stuckTo === null) g.fillStyle(0x000000, 0.25).fillEllipse(x, b.y, 4, 2);
-          g.fillStyle(0x2a2a26, 1).fillCircle(x, y, 2.2);
-          g.fillStyle(0xe7b52c, 1).fillRect(x - 2.2, y - 0.5, 4.4, 1);
-          const fast = b.fuse < 0.8;
-          const on = Math.floor(b.fuse * (fast ? 10 : 4)) % 2 === 0;
-          glow.fillStyle(0xff3b30, on ? 1 : 0.2).fillCircle(x + 0.6, y - 1.4, on ? 1.4 : 0.8);
           break;
         }
         case 'venom': {

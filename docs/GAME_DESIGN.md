@@ -85,8 +85,10 @@ Pickups lie around the map (about 14 on a full-size map, away from the hangars).
 
 - **Upgrade cores** (mechs only; floating crystals): Armour +15%, Speed +7%, Damage +12%, Fuel +30% (tank and refuel) per level, up to level 3 each.
 - **Repair**: the health pods (Phase 4) heal pilots and repair mechs.
-- **Pilot gear** (on foot only): **Burst rifle** (better sidearm, kept until you die), **Med kit** (carry up to 2; heals 60 automatically when you drop to 35 health), **Sticky bombs** (+2, carry up to 3; press **G** to throw: it sticks to the first enemy mech it touches and explodes 2 s after the throw for 170 damage, so pilots on foot can fight back).
-- Bots detour for pickups they can use, fire crate weapons, lay mines when chased and throw sticky bombs at mechs that come close.
+- **Mech gear** (mechs only; pilots on foot pick nothing up; lost with the mech): **Overdrive core** (weapons fire 20% faster), **Repair kit** (carry up to 2; repairs 35% of max health automatically at 30% or less), and one of two defences used with **G** (controller B), 2 charges a pickup (a pickup of the other kind replaces them, 1 s between uses):
+  - **Force field**: a bubble that soaks up damage worth 40% of the mech's max health for 4 s, then gives out.
+  - **Smoke screen**: a thick cloud (radius 95) where the mech stands, for 8 s. Nothing inside can be targeted: bots, turrets and homing missiles lose track, and controller aim assist can't lock on. Human players see only grey smoke.
+- Bots detour for pickups they can use, fire crate weapons, lay mines when chased, raise force fields under heavy fire close up and drop smoke to cover a retreat or a flag run.
 
 **Decided: both systems.**
 - **Mech upgrades** (from pickups) stay on that mech until it is destroyed, then they are lost.
@@ -95,8 +97,8 @@ Pickups lie around the map (about 14 on a full-size map, away from the hangars).
 **Built (Phase 7):**
 - XP: 0.04 per point of damage to piloted mechs, +50 for destroying a piloted mech (pilots on foot give nothing), +10 per pickup. Levels at 150 / 350 / 600 / 900 / 1300 / 1800 / 2400 XP (max level 8). Roughly level 3–4 after 5 minutes, 5–6 after 10.
 - Each level up offers 3 random perks you don't have yet; press **1 / 2 / 3** to pick (offers wait if you're busy). Bots pick straight away.
-- Perks: Quick entry (board 2× faster), Reinforced plating (mech takes 12% less damage), Jet tuning (refuel 60% faster), Marksman (+35% sidearm/rifle damage), Tough (+30 pilot health), Quick respawn (2.5 s), Gunner (+10% mech weapon damage), Sprinter (+12% on foot), Scavenger (+50% crate shots, +1 sticky bomb), Mechanic (hangar repairs 2× faster), Quick return (destroyed mechs back 5 s sooner).
-- Gear is lost when the pilot dies; crate weapons and cores are lost when the mech is destroyed; XP and perks last the whole match.
+- Perks: Quick entry (board 2× faster), Reinforced plating (mech takes 12% less damage), Jet tuning (refuel 60% faster), Rapid cycling (mech weapons reload and cool down 15% faster), Heavy frame (+10% max health on any mech you drive), Quick respawn (2.5 s), Gunner (+10% mech weapon damage), Servo tuning (mechs 8% faster), Scavenger (+50% crate shots, +1 defence charge), Mechanic (hangar repairs 2× faster), Quick return (destroyed mechs back 5 s sooner).
+- Crate weapons, cores and gear are lost when the mech is destroyed; XP and perks last the whole match.
 
 ## 5. Game Modes
 
@@ -231,7 +233,7 @@ Map creation options:
 ## 7b. Sound & Music
 
 - **Built:** all sound is made in the browser with the Web Audio API (`client/src/audio/`): no audio files to download or license. Each effect is a small synthesizer recipe (noise, oscillators, filters, envelopes), built once in the background after the first click (all ~65 in about half a second, usually while still in the lobby). Frequent sounds come in 2–4 variants plus a little random pitch, so repeats don't sound mechanical.
-- **Effects:** gunfire by weapon (pilot rifle, light and heavy machine guns, shotgun, cannon, rockets, grenades, railgun, plasma, EMP, mines, sticky bombs, turrets, flak), explosions by size, impacts by surface (metal, rock ricochet, wood, dirt, water), mech footsteps by weight, pilot footsteps, jetpack and thruster loops, boarding, power-up, recall, pickups, healing, level-up, hit and kill confirmations, CTF horns, creature growls and attacks, building, selling, tesla, hangar alarm, raid horn, countdown, victory and defeat.
+- **Effects:** gunfire by weapon (pilot rifle, light and heavy machine guns, shotgun, cannon, rockets, grenades, railgun, plasma, EMP, mines, turrets, flak), force field hum and hits, smoke screen hiss, explosions by size, impacts by surface (metal, rock ricochet, wood, dirt, water), mech footsteps by weight, pilot footsteps, jetpack and thruster loops, boarding, power-up, recall, pickups, healing, level-up, hit and kill confirmations, CTF horns, creature growls and attacks, building, selling, tesla, hangar alarm, raid horn, countdown, victory and defeat.
 - **On the map:** sounds get quieter with distance from the middle of the screen and pan left/right; your own sounds play at full volume. Limits per sound and overall (48 at once) keep big fights clean, and a compressor keeps them loud without clipping.
 - **Ambience** per environment (jungle insects and birds, desert wind, swamp frogs, cold snow wind, city traffic with a far-off siren); a deep rumble when a building collapses; rat squeaks.
 - **Music,** composed as it plays: a calm theme in the menus, a driving one (108 BPM, D minor) in matches with drums, bass, pads, arpeggio and a lead line; the arrangement changes every 8 bars. It stops at the final whistle for the victory/defeat fanfare.
@@ -239,7 +241,7 @@ Map creation options:
 
 ## 7c. Controller
 
-- **Built:** Xbox-style controllers through the browser's standard Gamepad API (`client/src/input/gamepad.ts`), no setup: left stick moves (analog speed), right stick aims (a full push reaches near the edge of the view at any zoom; let go and the aim stays). RT/LT fire, A jetpack/thrusters, X board, B sticky bomb, LB twice home, D-pad ↑ ↓ + Y for the build and perk menus (the chosen line is highlighted), D-pad ← → zoom, View scoreboard, Menu pause. Keyboard/mouse work at the same time; whichever was used last aims (a drawn crosshair replaces the mouse cursor while the controller aims).
+- **Built:** Xbox-style controllers through the browser's standard Gamepad API (`client/src/input/gamepad.ts`), no setup: left stick moves (analog speed), right stick aims (a full push reaches near the edge of the view at any zoom; let go and the aim stays). RT/LT fire, A jetpack/thrusters, X board, B force field / smoke screen, LB twice home, D-pad ↑ ↓ + Y for the build and perk menus (the chosen line is highlighted), D-pad ← → zoom, View scoreboard, Menu pause. Keyboard/mouse work at the same time; whichever was used last aims (a drawn crosshair replaces the mouse cursor while the controller aims).
 - **Aim assist** (controller only): the aim leans onto the best enemy within about 10° of where the stick points (wider up close), at its distance, so grenades land on it.
 - **Rumble** when hit, near explosions, losing your mech and firing heavy weapons (where the browser supports it).
 - Lobby, pause menu, results and the online screen work with the controller; typing a nickname or code still needs a keyboard.

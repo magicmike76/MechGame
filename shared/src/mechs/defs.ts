@@ -6,7 +6,7 @@ import { Terrain } from '../map/types.ts';
  */
 export type MechClassId = 'scout' | 'striker' | 'warden' | 'breaker' | 'titan';
 
-export type ProjectileKind = 'bullet' | 'shell' | 'rocket' | 'flame' | 'grenade' | 'rail' | 'plasma' | 'emp' | 'mine' | 'sticky' | 'venom';
+export type ProjectileKind = 'bullet' | 'shell' | 'rocket' | 'flame' | 'grenade' | 'rail' | 'plasma' | 'emp' | 'mine' | 'venom';
 
 export interface WeaponDef {
   name: string;

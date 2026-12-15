@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFENSE,
+  FORCE_FIELD,
   LEVEL_XP,
-  MEDKIT,
   MECHS,
   MINE,
   NO_INPUT,
@@ -11,10 +12,11 @@ import {
   type PickupKind,
   type Pilot,
   type PlayerInput,
-  RIFLE,
+  OVERDRIVE,
+  REPAIR_KIT,
   SIM_DT,
+  SMOKE,
   SPECIAL_WEAPONS,
-  STICKY,
   UPGRADES,
   World,
   levelForXp,
@@ -87,18 +89,20 @@ describe('pickups', () => {
     expect(crate.active).toBe(true);
   });
 
-  it('pilots on foot cannot take mech pickups, and mechs cannot take pilot gear', () => {
+  it('pilots on foot pick nothing up; mechs take gear too', () => {
     const world = new World(openMap());
     const pilot = world.addPilot(0, 'A');
     pilot.x = CENTER;
     pilot.y = CENTER;
     const crate = dropPickup(world, 'weapon', 'plasma', CENTER, CENTER);
+    const kit = dropPickup(world, 'gear', 'repair', CENTER + 4, CENTER);
     const { mech } = driver(world, 1, 'scout', CENTER + 300, CENTER);
-    const gear = dropPickup(world, 'gear', 'rifle', CENTER + 300, CENTER);
+    const gear = dropPickup(world, 'gear', 'overdrive', CENTER + 300, CENTER);
     world.step(SIM_DT, new Map());
     expect(crate.active).toBe(true);
-    expect(gear.active).toBe(true);
-    expect(mech.special).toBeNull();
+    expect(kit.active).toBe(true);
+    expect(gear.active).toBe(false);
+    expect(mech.overdrive).toBe(true);
   });
 
   it('upgrade cores stack to level 3 and are lost when the mech is destroyed', () => {
@@ -132,53 +136,88 @@ describe('pickups', () => {
   });
 });
 
-describe('pilot gear', () => {
-  it('the rifle replaces the sidearm until the pilot dies', () => {
+type DamageFn = { damage: (e: Mech, a: number, x: number, y: number, s: unknown) => void };
+const hurt = (world: World, mech: Mech, amount: number) => (world as unknown as DamageFn).damage(mech, amount, mech.x, mech.y, { pilotId: null, weapon: 'test' });
+
+describe('mech gear', () => {
+  it('an overdrive core makes the weapons fire faster, until the mech is destroyed', () => {
     const world = new World(openMap());
-    const pilot = world.addPilot(0, 'A');
-    pilot.x = CENTER;
-    pilot.y = CENTER;
-    dropPickup(world, 'gear', 'rifle', CENTER, CENTER);
+    const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    dropPickup(world, 'gear', 'overdrive', CENTER, CENTER);
     world.step(SIM_DT, new Map());
-    expect(pilot.rifle).toBe(true);
-    world.step(SIM_DT, new Map([[pilot.id, input({ fire: true })]]));
-    expect(world.bullets.at(-1)!.weapon).toBe(RIFLE.name);
-    (world as unknown as { damage: (e: Pilot, a: number, x: number, y: number, s: unknown) => void }).damage(pilot, 999, pilot.x, pilot.y, { pilotId: null, weapon: 'test' });
-    expect(pilot.rifle).toBe(false);
+    expect(mech.overdrive).toBe(true);
+    world.step(SIM_DT, new Map([[pilot.id, input({ fire: true, aimAngle: 0 })]]));
+    expect(mech.primaryCooldown).toBeCloseTo(MECHS.warden.primary.interval / OVERDRIVE.rate, 1);
+    hurt(world, mech, 99999);
+    expect(mech.overdrive).toBe(false);
   });
 
-  it('a med kit is used automatically when badly hurt', () => {
+  it('a repair kit is used automatically when the mech is badly damaged', () => {
     const world = new World(openMap());
-    const pilot = world.addPilot(0, 'A');
-    pilot.x = CENTER;
-    pilot.y = CENTER;
-    pilot.medkits = 1;
-    pilot.hp = 20;
+    const { mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    for (let i = 0; i < 3; i++) {
+      dropPickup(world, 'gear', 'repair', CENTER, CENTER);
+      world.step(SIM_DT, new Map());
+    }
+    expect(mech.repairKits).toBe(REPAIR_KIT.max);
+    world.pickups.length = 0; // the spare one isn't picked up again straight away
+    world.drainEvents();
+    mech.hp = mech.maxHp * 0.2;
     world.step(SIM_DT, new Map());
-    expect(pilot.hp).toBe(20 + MEDKIT.heal);
-    expect(pilot.medkits).toBe(0);
-    expect(world.drainEvents().some((e) => e.type === 'medkitUsed')).toBe(true);
+    expect(mech.hp).toBeCloseTo(mech.maxHp * (0.2 + REPAIR_KIT.heal));
+    expect(mech.repairKits).toBe(REPAIR_KIT.max - 1);
+    expect(world.drainEvents().some((e) => e.type === 'repairKitUsed')).toBe(true);
   });
 
-  it('a sticky bomb sticks to an enemy mech and blows up for big damage', () => {
+  it('G raises a force field that soaks up damage, then gives out', () => {
     const world = new World(openMap());
-    const thrower = world.addPilot(0, 'A');
-    thrower.x = CENTER;
-    thrower.y = CENTER;
-    thrower.stickies = 1;
-    const { mech } = driver(world, 1, 'titan', CENTER + 100, CENTER);
-    world.step(SIM_DT, new Map([[thrower.id, input({ throw: true, aimAngle: 0, aimDistance: 100 })]]));
-    expect(thrower.stickies).toBe(0);
-    run(world, new Map(), 0.8);
-    const bomb = world.bullets.find((b) => b.kind === 'sticky')!;
-    expect(bomb.stuckTo).toBe(mech.id);
-    // The mech walks away; the bomb goes with it.
-    run(world, new Map([[mech.pilotId!, input({ moveY: 1 })]]), 0.5);
-    expect(Math.hypot(bomb.x - mech.x, bomb.y - mech.y)).toBeLessThan(1);
-    const before = mech.hp;
-    run(world, new Map(), STICKY.fuse);
-    expect(world.bullets.some((b) => b.kind === 'sticky')).toBe(false);
-    expect(before - mech.hp).toBeGreaterThan(STICKY.damage * 0.9);
+    const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    dropPickup(world, 'gear', 'shield', CENTER, CENTER);
+    world.step(SIM_DT, new Map());
+    expect(mech.defense).toBe('shield');
+    expect(mech.defenseCharges).toBe(DEFENSE.charges);
+    world.step(SIM_DT, new Map([[pilot.id, input({ throw: true })]]));
+    expect(mech.shieldTime).toBeGreaterThan(0);
+    expect(mech.defenseCharges).toBe(DEFENSE.charges - 1);
+    const soak = mech.maxHp * FORCE_FIELD.absorb;
+    hurt(world, mech, soak * 0.5);
+    expect(mech.hp).toBe(mech.maxHp);
+    // More than it can hold: the rest goes through and the field drops.
+    hurt(world, mech, soak);
+    expect(mech.hp).toBeCloseTo(mech.maxHp - soak * 0.5);
+    expect(mech.shieldTime).toBe(0);
+    // A second charge, which runs out on its own.
+    run(world, new Map(), DEFENSE.cooldown);
+    world.step(SIM_DT, new Map([[pilot.id, input({ throw: true })]]));
+    expect(mech.shieldTime).toBeGreaterThan(0);
+    expect(mech.defense).toBeNull();
+    run(world, new Map(), FORCE_FIELD.seconds + 0.1);
+    expect(mech.shieldTime).toBe(0);
+  });
+
+  it('a smoke screen hides mechs from bots, turrets and homing missiles until it clears', () => {
+    const world = new World(openMap());
+    const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    dropPickup(world, 'gear', 'smoke', CENTER, CENTER);
+    world.step(SIM_DT, new Map());
+    expect(mech.defense).toBe('smoke');
+    world.step(SIM_DT, new Map([[pilot.id, input({ throw: true })]]));
+    expect(world.smokes).toHaveLength(1);
+    expect(world.inSmoke(mech.x, mech.y)).toBe(true);
+    expect(world.inSmoke(mech.x + SMOKE.radius + 10, mech.y)).toBe(false);
+    run(world, new Map(), SMOKE.seconds + 0.1);
+    expect(world.smokes).toHaveLength(0);
+  });
+
+  it('a defence of the other kind replaces the charges', () => {
+    const world = new World(openMap());
+    const { mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    dropPickup(world, 'gear', 'smoke', CENTER, CENTER);
+    world.step(SIM_DT, new Map());
+    dropPickup(world, 'gear', 'shield', CENTER, CENTER);
+    world.step(SIM_DT, new Map());
+    expect(mech.defense).toBe('shield');
+    expect(mech.defenseCharges).toBe(DEFENSE.charges);
   });
 });
 
@@ -248,11 +287,10 @@ describe('XP and perks', () => {
     expect(hunter.level).toBeGreaterThanOrEqual(2);
     expect(hunter.perkOffers.length).toBe(hunter.level - 1);
     expect(hunter.perkOffers[0]).toHaveLength(3);
-    // Make "tough" the first choice and pick it.
-    hunter.perkOffers[0][0] = 'tough';
+    // Make "heavyFrame" the first choice and pick it.
+    hunter.perkOffers[0][0] = 'heavyFrame';
     world.step(SIM_DT, new Map([[hunter.id, input({ perk: 1 })]]));
-    expect(hunter.perks).toContain('tough');
-    expect(hunter.maxHp).toBe(130);
+    expect(hunter.perks).toContain('heavyFrame');
     expect(world.drainEvents().some((e) => e.type === 'perkChosen')).toBe(true);
   });
 
@@ -265,14 +303,35 @@ describe('XP and perks', () => {
     expect(new Set(bot.perks).size).toBe(bot.perks.length);
   });
 
-  it('sprinter makes the pilot faster', () => {
+  it('servo tuning makes mechs faster', () => {
+    const distance = (perk: boolean) => {
+      const world = new World(openMap());
+      const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+      if (perk) pilot.perks.push('servoTuning');
+      run(world, new Map([[pilot.id, input({ moveX: 1 })]]), 1.5);
+      return mech.x - CENTER;
+    };
+    expect(distance(true)).toBeGreaterThan(distance(false) * 1.05);
+  });
+
+  it('heavy frame adds 10% max health while its pilot drives, and comes off when they leave', () => {
     const world = new World(openMap());
-    const p = world.addPilot(0, 'A');
-    p.perks.push('sprinter');
-    p.x = CENTER;
-    p.y = CENTER;
-    const x0 = p.x;
-    run(world, new Map([[p.id, input({ moveX: 1 })]]), 1);
-    expect(p.x - x0).toBeGreaterThan(165 * 1.1);
+    const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    pilot.perkOffers.push(['heavyFrame', 'gunner', 'plating']);
+    world.step(SIM_DT, new Map([[pilot.id, input({ perk: 1 })]]));
+    expect(mech.maxHp).toBeCloseTo(MECHS.warden.maxHp * 1.1);
+    expect(mech.hp).toBeCloseTo(MECHS.warden.maxHp * 1.1);
+    world.step(SIM_DT, new Map([[pilot.id, input({ interact: true })]]));
+    expect(pilot.mechId).toBeNull();
+    expect(mech.maxHp).toBeCloseTo(MECHS.warden.maxHp);
+    expect(mech.hp).toBeCloseTo(MECHS.warden.maxHp);
+  });
+
+  it('rapid cycling makes mech weapons cool down faster', () => {
+    const world = new World(openMap());
+    const { pilot, mech } = driver(world, 0, 'warden', CENTER, CENTER);
+    pilot.perks.push('rapidCycling');
+    world.step(SIM_DT, new Map([[pilot.id, input({ fire: true, aimAngle: 0 })]]));
+    expect(mech.primaryCooldown).toBeCloseTo(MECHS.warden.primary.interval / 1.15, 1);
   });
 });

@@ -8,8 +8,10 @@ import type { WeaponDef } from '../mechs/defs.ts';
  *    When it runs dry the mech's own secondary weapon comes back. Lost if the mech is destroyed.
  *  - Upgrade cores (mechs): +armour, +speed, +damage or +fuel, up to level 3 each, on that mech
  *    until it is destroyed.
- *  - Pilot gear (on foot): a burst rifle (better sidearm), med kits (used automatically when
- *    badly hurt), sticky bombs (thrown with G, they stick to a mech and blow up).
+ *  - Mech gear: an overdrive core (fires faster), repair kits (used automatically when badly
+ *    damaged), and defences used with G: a force field (soaks up damage for a few seconds) or a
+ *    smoke screen (a cloud nothing can target into). Lost when the mech is destroyed.
+ *  - Pilots on foot pick nothing up.
  *  - Repair: the health pods from Phase 4 heal pilots and repair mechs.
  *
  * Pilots earn XP for damage, kills and pickups. Each level offers a choice of three perks, which
@@ -19,7 +21,9 @@ import type { WeaponDef } from '../mechs/defs.ts';
 export type PickupKind = 'weapon' | 'upgrade' | 'gear';
 export type SpecialWeaponId = 'railgun' | 'plasma' | 'homing' | 'mines' | 'emp';
 export type UpgradeId = 'armor' | 'speed' | 'damage' | 'fuel';
-export type GearId = 'rifle' | 'medkit' | 'sticky';
+export type GearId = 'overdrive' | 'repair' | DefenseId;
+/** Defensive gear, used with G from a mech. */
+export type DefenseId = 'shield' | 'smoke';
 export type PickupItem = SpecialWeaponId | UpgradeId | GearId;
 
 /** A special weapon from a crate: a normal weapon plus the number of shots in the crate. */
@@ -65,38 +69,28 @@ export const UPGRADES: Record<UpgradeId, { name: string; perLevel: number; blurb
 };
 export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[];
 
-/** Pilot gear. */
-export const RIFLE = {
-  name: 'Burst rifle',
-  damage: 26,
-  fireInterval: 0.1,
-  bulletSpeed: 720,
-  range: 540,
-  spread: 0.02,
-  mechDamageScale: 0.025,
-} as const;
-export const MEDKIT = { max: 2, heal: 60, /** Used automatically at or below this much health. */ useBelow: 35 } as const;
-export const STICKY = {
-  max: 3,
-  perPickup: 2,
-  damage: 170,
-  splash: 26,
-  speed: 300,
-  range: 220,
-  /** Seconds from the throw until it blows up (stuck to a mech or lying on the ground). */
-  fuse: 2,
-  throwInterval: 0.8,
-} as const;
+/** Mech gear. */
+/** Overdrive core: the mech's weapons fire this much faster until it is destroyed. */
+export const OVERDRIVE = { rate: 1.2 } as const;
+/** Repair kits: used automatically at or below `useBelow` of max health, each repairing `heal` of it. */
+export const REPAIR_KIT = { max: 2, heal: 0.35, useBelow: 0.3 } as const;
+/** Defences (G): a pickup fills the mech's charges of that kind (a different kind replaces them). */
+export const DEFENSE = { charges: 2, cooldown: 1 } as const;
+/** Force field: soaks up damage (a share of the mech's max health) for a few seconds. */
+export const FORCE_FIELD = { seconds: 4, absorb: 0.4 } as const;
+/** Smoke screen: a cloud left where the mech stood; nothing can target anything inside it. */
+export const SMOKE = { seconds: 8, radius: 95 } as const;
 
 export const GEAR: Record<GearId, { name: string; blurb: string }> = {
-  rifle: { name: RIFLE.name, blurb: 'Better sidearm until you die' },
-  medkit: { name: 'Med kit', blurb: `Heals ${MEDKIT.heal} automatically when you are badly hurt` },
-  sticky: { name: 'Sticky bombs', blurb: 'G to throw: sticks to a mech and explodes' },
+  overdrive: { name: 'Overdrive core', blurb: 'Your mech fires 20% faster' },
+  repair: { name: 'Repair kit', blurb: `Repairs ${REPAIR_KIT.heal * 100}% automatically when badly damaged` },
+  shield: { name: 'Force field', blurb: 'G: a bubble that soaks up damage for 4 s' },
+  smoke: { name: 'Smoke screen', blurb: 'G: a cloud enemies can\'t target you in' },
 };
 export const GEAR_IDS = Object.keys(GEAR) as GearId[];
 
 export const PICKUPS = {
-  /** Per 200 x 200 tile map (scaled with map area), split between the three kinds. */
+  /** Per 200 x 200 tile map (scaled with map area), split between the three kinds (all for mechs). */
   count: 14,
   radius: 9,
   respawnMin: 18,
@@ -139,11 +133,11 @@ export type PerkId =
   | 'quickEntry'
   | 'plating'
   | 'jetTuning'
-  | 'marksman'
-  | 'tough'
+  | 'rapidCycling'
+  | 'heavyFrame'
   | 'quickRespawn'
   | 'gunner'
-  | 'sprinter'
+  | 'servoTuning'
   | 'scavenger'
   | 'mechanic'
   | 'quickReturn';
@@ -152,12 +146,12 @@ export const PERKS: Record<PerkId, { name: string; blurb: string }> = {
   quickEntry: { name: 'Quick entry', blurb: 'Climb into mechs twice as fast' },
   plating: { name: 'Reinforced plating', blurb: 'Your mech takes 12% less damage' },
   jetTuning: { name: 'Jet tuning', blurb: 'Jetpacks and thrusters refuel 60% faster' },
-  marksman: { name: 'Marksman', blurb: 'Sidearm and rifle do 35% more damage' },
-  tough: { name: 'Tough', blurb: '+30 pilot health' },
+  rapidCycling: { name: 'Rapid cycling', blurb: 'Mech weapons reload and cool down 15% faster' },
+  heavyFrame: { name: 'Heavy frame', blurb: 'Your mechs get +10% max health' },
   quickRespawn: { name: 'Quick respawn', blurb: 'Respawn in 2.5 s instead of 5' },
   gunner: { name: 'Gunner', blurb: 'Mech weapons do 10% more damage' },
-  sprinter: { name: 'Sprinter', blurb: '12% faster on foot' },
-  scavenger: { name: 'Scavenger', blurb: '+50% shots from weapon crates, +1 sticky bomb' },
+  servoTuning: { name: 'Servo tuning', blurb: 'Your mechs move 8% faster' },
+  scavenger: { name: 'Scavenger', blurb: '+50% shots from weapon crates, +1 defence charge' },
   mechanic: { name: 'Mechanic', blurb: 'Your hangar repairs twice as fast' },
   quickReturn: { name: 'Quick return', blurb: 'Your destroyed mechs come back 5 s sooner' },
 };

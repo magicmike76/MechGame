@@ -61,7 +61,7 @@ Plug in an Xbox-style controller (USB or Bluetooth) and press any button: it wor
 | RT / LT | Shoot / secondary weapon |
 | A (hold) | Jetpack or thrusters |
 | X | Climb into / out of a mech |
-| B | Throw a sticky bomb |
+| B | Force field / smoke screen (in a mech) |
 | LB twice | Back to your hangar |
 | D-pad ↑ ↓, then Y | Choose and pick in the build menu or a perk choice |
 | D-pad ← → | Zoom |
@@ -69,7 +69,7 @@ Plug in an Xbox-style controller (USB or Bluetooth) and press any button: it wor
 | Menu | Pause menu (there: A resume, Y end the match, X leave; on the results: A play again, X leave) |
 
 In the lobby: D-pad or left stick to change the settings, A to start, Y for Play online (where A makes a room or starts the match and B goes back; typing a nickname or room code still needs a keyboard). The controller rumbles when you're hit, near explosions and when firing heavy weapons.
-| G | Throw a sticky bomb (on foot, if you have one) |
+| G | Force field or smoke screen (in a mech, if it has one) |
 | 1 / 2 / 3 | Choose a perk when you level up |
 | 1 – 8 | Base Defense: build, upgrade (1) or sell (2) at one of your build pads; hangar upgrades at your hangar terminal |
 | H | Show/hide help |
@@ -84,7 +84,7 @@ The game opens on the **lobby**: pick Deathmatch, Capture the Flag, Base Defense
 
 Walk up to one of the five mechs parked in your hangar and press **E** to climb in. The computer opponents take mechs from their own hangars and come after you. Your hangar is a safe zone while you're on foot, and your home base always repairs your mech and heals you, even while moving or fighting. Health pods around the map heal you: green = half, gold = full.
 
-**Pickups:** olive crates give your mech a special right-click weapon (railgun, plasma cannon, homing missiles, mine layer, EMP), floating crystals upgrade it (armour, speed, damage, fuel, up to 3 levels each, lost if the mech is destroyed), and small items help you on foot (burst rifle, med kits, sticky bombs). Damage, kills and pickups earn **XP**; each level lets you pick one of three perks with 1 / 2 / 3.
+**Pickups:** olive crates give your mech a special right-click weapon (railgun, plasma cannon, homing missiles, mine layer, EMP), floating crystals upgrade it (armour, speed, damage, fuel, up to 3 levels each, lost if the mech is destroyed), and gear on small skids helps it too: an overdrive core (fires 20% faster), repair kits (repair 35% automatically when badly damaged) and a force field or smoke screen (2 charges, used with G). Pilots on foot pick nothing up. Damage, kills and pickups earn **XP**; each level lets you pick one of three perks with 1 / 2 / 3.
 
 Each map is generated from a **seed** and an **environment** (jungle, desert, swamp or snow), shown in the top-left corner and in the address bar (`?seed=12345&env=desert&bots=easy&play=1`). Open the same address to replay the same map with your last lobby settings, skipping the lobby (`&mode=practice`, `&mode=ctf&teams=ctf2v2&caps=3`, `&mode=base&teams=ctf2v2`, `&teams=2v2` and `&wildlife=off|few|many` also work). Open the plain address to get the lobby.
 

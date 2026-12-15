@@ -3,7 +3,7 @@ import { type Match } from '../match/match.ts';
 import { MECHS } from '../mechs/defs.ts';
 import type { Rng } from '../rng.ts';
 import type { GameMap } from '../map/types.ts';
-import type { Base, Bullet, Creature, Den, Flag, HealthPod, Mech, Pickup, Pilot, PilotStats, Structure, TrainingTarget } from '../sim/types.ts';
+import type { Base, Bullet, Creature, Den, Flag, HealthPod, Mech, Pickup, Pilot, PilotStats, Smoke, Structure, TrainingTarget } from '../sim/types.ts';
 import type { World } from '../sim/world.ts';
 import { type Plain, clonePlain } from './diff.ts';
 
@@ -23,6 +23,7 @@ interface WorldInternals {
   pilots: Pilot[];
   mechs: Mech[];
   bullets: Bullet[];
+  smokes: Smoke[];
   targets: TrainingTarget[];
   pods: HealthPod[];
   pickups: Pickup[];
@@ -99,6 +100,7 @@ export function captureState(world: World, match: Match): NetState {
     pilots: keyed(w.pilots),
     mechs: keyed(w.mechs, 'def'),
     bullets: keyed(w.bullets),
+    smokes: keyed(w.smokes),
     targets: keyed(w.targets),
     pods: keyed(w.pods),
     pickups: keyed(w.pickups),
@@ -180,6 +182,7 @@ export function restoreState(world: World, match: Match, s: NetState): void {
   restoreList(w.pilots, s.pilots);
   restoreList(w.mechs, s.mechs, (mech) => (mech.def = MECHS[mech.classId]));
   restoreList(w.bullets, s.bullets);
+  restoreList(w.smokes, s.smokes ?? {});
   restoreList(w.targets, s.targets);
   restoreList(w.pods, s.pods);
   restoreList(w.pickups, s.pickups);
