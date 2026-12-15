@@ -1,4 +1,4 @@
-import { type GameMap, PropKind, Rng, Terrain, terrainAtPoint, tileCenter } from '@mech/shared';
+import { type GameMap, HANGAR_CLEAR_TILES, PropKind, Rng, Terrain, terrainAtPoint, tileCenter } from '@mech/shared';
 
 /**
  * Purely visual plants (reeds, ferns, flowers) that stand upright and add depth.
@@ -23,7 +23,7 @@ export function placeDecor(map: GameMap): DecorItem[] {
   const W = map.width * ts;
   const H = map.height * ts;
   const nearHangar = (x: number, y: number) =>
-    map.spawns.some((s) => Math.hypot(x - tileCenter(s.tx, ts), y - tileCenter(s.ty, ts)) < 13 * ts);
+    map.spawns.some((s) => Math.hypot(x - tileCenter(s.tx, ts), y - tileCenter(s.ty, ts)) < HANGAR_CLEAR_TILES * ts);
   const nearTrunk = (x: number, y: number) => {
     let near = false;
     map.propIndex.forEachIn(x - 12, y - 12, x + 12, y + 12, (p) => {

@@ -270,7 +270,7 @@ export function levelScale(kind: StructureKind, level: number): number {
 export const RAIDS = { firstAfter: 90, every: 75, size: { few: 2, many: 4 } as Record<'few' | 'many', number> };
 
 /** Siege: from this many seconds into the match, cores take more damage (+perMinute for each minute after). */
-export const SIEGE = { after: 360, perMinute: 0.35 };
+export const SIEGE = { after: 300, perMinute: 0.5 };
 
 /** How much extra damage cores take at a given match time (1 = none). */
 export function siegeScale(time: number): number {

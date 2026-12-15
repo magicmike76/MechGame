@@ -1,4 +1,4 @@
-import { DEFAULT_MAP_TILES, MAX_PLAYERS, TILE_SIZE } from '../constants.ts';
+import { DEFAULT_MAP_TILES, MAX_HANGARS, TILE_SIZE } from '../constants.ts';
 import { Rng } from '../rng.ts';
 import { HANGAR_CLEAR_TILES, clearHangarArea } from './biomes.ts';
 import { ensureSpawnsConnected } from './connectivity.ts';
@@ -76,7 +76,7 @@ export function generateCity(seed: number, size = DEFAULT_MAP_TILES): GameMap {
     { tx: size - 1 - inset, ty: inset },
     { tx: inset, ty: size - 1 - inset },
   ];
-  for (let s = 0; s < MAX_PLAYERS; s++) {
+  for (let s = 0; s < MAX_HANGARS; s++) {
     const spawn = { tx: corners[s].tx + rng.int(-3, 3), ty: corners[s].ty + rng.int(-3, 3) };
     clearHangarArea(map, spawn, Terrain.Dirt);
     map.spawns.push(spawn);

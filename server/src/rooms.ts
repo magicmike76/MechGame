@@ -39,7 +39,7 @@ interface Player {
 
 /** Someone who dropped out of a match can come back for this long. */
 const REJOIN_MS = 120_000;
-const MAX_PLAYERS = 4;
+const MAX_PLAYERS = 8;
 
 /** Ticks the room's clock: by default real time; tests drive it by hand. */
 export interface Clock {
@@ -104,7 +104,8 @@ export class Room {
   /** A new person in the room (only between matches). Returns an error message, or null. */
   join(conn: Conn, rawName: unknown, save: boolean): string | null {
     if (this.phase !== 'lobby') return 'That room is in the middle of a match. Try again when it ends.';
-    if (this.players.length >= MAX_PLAYERS) return 'That room is full.';
+    // Room for as many people as the team setup has seats (up to 8; the host can pick a bigger setup).
+    if (this.players.length >= Math.min(MAX_PLAYERS, this.slotCount)) return 'That room is full (the host can pick a team setup with more seats).';
     this.addPlayer(conn, rawName, save);
     this.broadcastRoom();
     return null;

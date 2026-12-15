@@ -213,14 +213,19 @@ export class LobbyScene extends Phaser.Scene {
     });
     // Who's playing, and on which team.
     const teams = TEAM_SETUPS[this.settings.teams].teams;
-    const lines = teams.map((team, slot) => `${pilotName(slot, teams)}   —   ${TEAM_NAMES[team]} team`);
+    // One line per team (teammates share a hangar), so up to eight pilots still fit.
+    const teamIds = [...new Set(teams)];
+    const lines = teamIds.map((team) => {
+      const names = teams.map((t, slot) => (t === team ? pilotName(slot, teams) : null)).filter((n) => n !== null);
+      return `${TEAM_NAMES[team]} team:   ${names.join(',  ')}`;
+    });
     this.slotsText.setText(lines.join('\n'));
-    this.slotsLegend(teams);
+    this.slotsLegend(teamIds);
     this.placeStart();
   }
 
   private legend: Phaser.GameObjects.Rectangle[] = [];
-  /** Small coloured squares beside each slot line. */
+  /** Small coloured squares beside each team line. */
   private slotsLegend(teams: readonly number[]): void {
     for (const r of this.legend) r.destroy();
     this.legend = [];

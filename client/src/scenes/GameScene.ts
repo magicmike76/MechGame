@@ -1211,6 +1211,11 @@ export class GameScene extends Phaser.Scene {
     return st ? { x: st.x, y: st.y - st.height } : { x: 0, y: 0 };
   }
 
+  /** The team using a hangar (corner), or null if none does. */
+  private hangarTeam(hangar: number): number | null {
+    return this.world.pilots.find((p) => p.hangar === hangar)?.team ?? null;
+  }
+
   private pilotName(id: number | null): string {
     return this.world.pilotById(id)?.name ?? 'Nobody';
   }
@@ -1500,27 +1505,29 @@ export class GameScene extends Phaser.Scene {
     const objects: Phaser.GameObjects.GameObject[] = [];
     const ts = this.map.tileSize;
     this.map.spawns.forEach((s, slot) => {
-      if (slot >= this.teams.length) return; // unused hangar
-      const team = this.teams[slot] ?? slot;
+      const team = this.hangarTeam(slot);
+      if (team === null) return; // no team uses this corner
       const color = hexToNumber(teamColor(team));
       const cx = tileCenter(s.tx, ts);
       const cy = tileCenter(s.ty, ts);
       const front = -this.world.padBack(slot); // +1: the open half of the pad is below the bays
       const g = this.add.graphics().setDepth(DEPTH_GROUND_MARKINGS);
-      g.lineStyle(2, color, 0.85).strokeRect(cx - 9.5 * ts, cy - 6.5 * ts, 19 * ts, 13 * ts);
-      const spacing = (19 * ts) / MECH_ORDER.length;
-      MECH_ORDER.forEach((_, bay) => {
+      const pad = this.world.padHalf(slot);
+      g.lineStyle(2, color, 0.85).strokeRect(cx - (pad.halfWidth + 0.5) * ts, cy - (pad.halfHeight + 0.5) * ts, (pad.halfWidth * 2 + 1) * ts, (pad.halfHeight * 2 + 1) * ts);
+      const spacing = ((pad.halfWidth * 2 + 1) * ts) / MECH_ORDER.length;
+      const bays = this.world.mechs.filter((m) => m.homeSlot === slot).map((m) => m.bay);
+      bays.forEach((bay) => {
         const p = this.world.bayPosition(slot, bay);
         g.lineStyle(1, 0xe8e2c8, 0.5).strokeRect(p.x - spacing / 2 + 3, front > 0 ? p.y - 26 : p.y - 18, spacing - 6, 44);
         g.fillStyle(0xe8c547, 0.6).fillRect(p.x - spacing / 2 + 3, front > 0 ? p.y + 16 : p.y - 18, spacing - 6, 2);
       });
       const label = this.add
-        .text(cx, cy + front * 5.2 * ts, `HANGAR ${slot + 1}${slot === this.player.slot ? ' (YOURS)' : team === this.player.team ? ' (ALLY)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
+        .text(cx, cy + front * (pad.halfHeight - 0.8) * ts, `${TEAM_NAMES[team % TEAM_NAMES.length].toUpperCase()} HANGAR${slot === this.player.hangar ? ' (YOURS)' : ''}`, { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
         .setOrigin(0.5)
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
       objects.push(g, label);
-      if (slot === this.player.slot) objects.push(this.buildHomeArea(slot, color, team));
+      if (slot === this.player.hangar) objects.push(this.buildHomeArea(slot, color, team));
     });
     for (const mech of this.world.mechs) {
       const p = this.world.bayPosition(mech.homeSlot, mech.bay);
@@ -2576,7 +2583,7 @@ export class GameScene extends Phaser.Scene {
 
     // Prompt to climb in / out (or to head home).
     const boardable = this.world.boardableMech(p);
-    const home = this.world.spawnPoint(p.slot);
+    const home = this.world.spawnPoint(p.hangar);
     const farFromHome = Math.hypot(home.x - p.x, home.y - p.y) > 500;
     const carryingFlag = this.world.flagCarriedBy(p.mechId);
     const buildAt = match.phase !== 'over' && !this.paused ? this.world.buildTargetFor(p) : null;
@@ -2607,7 +2614,7 @@ export class GameScene extends Phaser.Scene {
       this.promptText.setText(`Press E to climb into the ${d.name.toUpperCase()} (${d.heightFt} ft)\n${d.role}\n${weapons}${extra}`).setVisible(true);
     } else if (mech && mech.repairing) {
       this.promptText.setText(`Repairing in your home base…  ${Math.round((mech.hp / mech.maxHp) * 100)}%`).setVisible(true);
-    } else if (!mech && p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.slot, p.x, p.y)) {
+    } else if (!mech && p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.hangar, p.x, p.y)) {
       this.promptText.setText(`Healing in your home base…  ${Math.round((p.hp / p.maxHp) * 100)}%`).setVisible(true);
     } else if (mech && mech.altitude <= 2 && now % 6000 < 3000 && mech.hp === mech.maxHp && !mech.moving) {
       this.promptText.setText('Press E to climb out').setVisible(true);
@@ -2615,7 +2622,7 @@ export class GameScene extends Phaser.Scene {
       this.promptText.setText('On foot and far from home?  Double-tap R to jump back to your hangar').setVisible(true);
     } else this.promptText.setVisible(false);
     if (this.homeArea) {
-      const healing = mech ? mech.repairing && mech.homeSlot === p.slot : p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.slot, p.x, p.y);
+      const healing = mech ? mech.repairing && mech.homeSlot === p.hangar : p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.hangar, p.x, p.y);
       this.homeArea.setAlpha(healing ? 0.85 + 0.15 * Math.sin(now / 160) : 0.6);
     }
 
@@ -2709,7 +2716,10 @@ export class GameScene extends Phaser.Scene {
       cam.worldView,
       p.alive && !mech ? { x: p.x, y: p.y, color: hexToNumber(teamColor(p.team)) } : null,
       this.world.targets.filter((t) => t.alive),
-      this.map.spawns.map((s, slot) => ({ x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize), color: hexToNumber(teamColor(this.teams[slot] ?? slot)) })),
+      this.map.spawns.flatMap((s, slot) => {
+        const team = this.hangarTeam(slot);
+        return team === null ? [] : [{ x: tileCenter(s.tx, this.map.tileSize), y: tileCenter(s.ty, this.map.tileSize), color: hexToNumber(teamColor(team)) }];
+      }),
       this.world.mechs
         .filter((m) => m.alive && m.pilotId !== null)
         .map((m) => ({ x: m.x, y: m.y, color: hexToNumber(teamColor(this.world.mechTeam(m))), mine: m.pilotId === p.id })),

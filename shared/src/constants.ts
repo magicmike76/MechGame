@@ -6,7 +6,10 @@ export const DEFAULT_MAP_TILES = 200; // 200 x 200 tiles = 3200 x 3200 px
 export const SIM_HZ = 60;
 export const SIM_DT = 1 / SIM_HZ;
 
-export const MAX_PLAYERS = 4;
+/** Pilots in a match (teammates share a hangar). */
+export const MAX_PLAYERS = 8;
+/** Hangars on every map, one per team (so at most four teams). */
+export const MAX_HANGARS = 4;
 
 export const PILOT = {
   radius: 7,

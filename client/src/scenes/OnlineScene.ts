@@ -502,25 +502,32 @@ export class OnlineScene extends Phaser.Scene {
     // Slots: who plays where. Click a free one to move there.
     y += 14;
     const teams = TEAM_SETUPS[s.teams].teams;
-    this.text(cx, y, 'Hangars  (click a free one to move there; bots fill the rest)', 15, '#9fb39a');
+    this.text(cx, y, 'Seats  (teammates share a hangar; click a free seat to move there; bots fill the rest)', 15, '#9fb39a');
     y += 30;
+    // Up to four seats in one column; more in two columns side by side.
+    const cols = teams.length > 4 ? 2 : 1;
+    const perCol = Math.ceil(teams.length / cols);
+    const boxW = cols === 2 ? 330 : 520;
     teams.forEach((team, slot) => {
       const p = room.players.find((x) => x.slot === slot);
       const me = p?.id === this.net.you;
-      const who = p ? `${p.name}${me ? '  (you)' : ''}${p.host ? '  ★ host' : ''}${p.online ? '' : '  · disconnected'}` : 'Bot';
-      const rowY = y;
-      const box = this.add.rectangle(cx, rowY, 520, 30, me ? 0x2b3a1f : 0x152018, 0.9).setStrokeStyle(1, Phaser.Display.Color.HexStringToColor(TEAM_COLORS[team % TEAM_COLORS.length]).color, 0.8);
-      const swatch = this.add.rectangle(cx - 245, rowY, 12, 12, Phaser.Display.Color.HexStringToColor(TEAM_COLORS[team % TEAM_COLORS.length]).color);
-      const label = this.add.text(cx - 228, rowY, `Hangar ${slot + 1}  ·  ${TEAM_NAMES[team]}`, { fontFamily: FONT, fontSize: '16px', color: '#cfd8c8' }).setOrigin(0, 0.5);
-      const name = this.add.text(cx + 248, rowY, who, { fontFamily: FONT, fontSize: '16px', color: p ? '#ffffff' : '#7f8f7a', fontStyle: p ? 'bold' : 'normal' }).setOrigin(1, 0.5);
+      const who = p ? `${p.name}${me ? '  (you)' : ''}${p.host ? '  ★' : ''}${p.online ? '' : '  · offline'}` : 'Bot';
+      const col = Math.floor(slot / perCol);
+      const rowY = y + (slot % perCol) * 36;
+      const bx = cols === 2 ? cx + (col === 0 ? -1 : 1) * (boxW / 2 + 6) : cx;
+      const color = Phaser.Display.Color.HexStringToColor(TEAM_COLORS[team % TEAM_COLORS.length]).color;
+      const box = this.add.rectangle(bx, rowY, boxW, 30, me ? 0x2b3a1f : 0x152018, 0.9).setStrokeStyle(1, color, 0.8);
+      const swatch = this.add.rectangle(bx - boxW / 2 + 15, rowY, 12, 12, color);
+      const label = this.add.text(bx - boxW / 2 + 32, rowY, `${TEAM_NAMES[team]} hangar`, { fontFamily: FONT, fontSize: '15px', color: '#cfd8c8' }).setOrigin(0, 0.5);
+      const name = this.add.text(bx + boxW / 2 - 12, rowY, who, { fontFamily: FONT, fontSize: '15px', color: p ? '#ffffff' : '#7f8f7a', fontStyle: p ? 'bold' : 'normal' }).setOrigin(1, 0.5);
       this.objects.push(box, swatch, label, name);
       if (!p) {
         box.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.takeSlot(slot));
         box.on('pointerover', () => box.setFillStyle(0x24382a, 0.95));
         box.on('pointerout', () => box.setFillStyle(0x152018, 0.9));
       }
-      y += 36;
     });
+    y += perCol * 36;
 
     y += 22;
     if (host) this.button(cx - 90, y, '  START MATCH  ', () => this.startMatch(), { primary: true, size: 22 });

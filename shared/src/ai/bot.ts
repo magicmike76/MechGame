@@ -118,6 +118,10 @@ export class BotBrain {
   private _state: BotState = 'getMech';
   /** Capture the Flag / Base Defense role. */
   ctfRole: 'attack' | 'defend' = 'attack';
+  /** Capture the Flag / Base Defense: which flank (0 or 1) to take on the way in, so a team's attackers don't all meet the other team's head-on in the middle. */
+  lane = 0;
+  /** The mech that has already passed its flank point (reset with each new mech). */
+  private laneDoneMech: number | null = null;
   private strafe = 1;
   private strafeTimer = 0;
   private wobble = 0;
@@ -194,7 +198,7 @@ export class BotBrain {
     }
 
     // Far from home with nothing to drive nearby: jump home.
-    const home = world.spawnPoint(me.slot);
+    const home = world.spawnPoint(me.hangar);
     const homeDist = Math.hypot(home.x - me.x, home.y - me.y);
     const mechNearby = want && Math.hypot(want.x - me.x, want.y - me.y) < 600;
     if (homeDist > 900 && !mechNearby && !enemy) {
@@ -246,7 +250,7 @@ export class BotBrain {
       const hunt = this.nearestEnemy(world, me, me.x, me.y, 500, false);
       if (hunt) this.go(world, input, me.x, me.y, hunt.x, hunt.y, PILOT_MOVER, dt, 120);
       else {
-        const h = world.homePoint(me.slot);
+        const h = world.pilotHome(me);
         this.go(world, input, me.x, me.y, h.x, h.y, PILOT_MOVER, dt, 40);
       }
     }
@@ -269,9 +273,11 @@ export class BotBrain {
     for (const m of world.mechs) {
       if (!m.alive || m.pilotId !== null || (m.reservedBy !== null && m.reservedBy !== me.id)) continue;
       const d = Math.hypot(m.x - me.x, m.y - me.y);
-      const own = m.homeSlot === me.slot;
+      const own = m.homeSlot === me.hangar;
       if (!own && d > 700) continue;
-      const score = d + (own ? 0 : 400) + (m.classId === this.preferred ? 0 : 180);
+      // Sharing a hangar: leave a mech to a teammate on foot who is nearer to it.
+      const mateNearer = m.reservedBy !== me.id && world.pilots.some((p) => p !== me && p.alive && p.mechId === null && p.team === me.team && Math.hypot(m.x - p.x, m.y - p.y) < d);
+      const score = d + (own ? 0 : 400) + (m.classId === this.preferred ? 0 : 180) + (mateNearer ? 260 : 0);
       if (score < bestScore) {
         bestScore = score;
         best = m;
@@ -293,8 +299,8 @@ export class BotBrain {
     const hp = mech.hp / mech.maxHp;
     const enemy = this.nearestEnemy(world, me, mech.x, mech.y, this.opts.sight, true);
     const dist = enemy ? Math.hypot(enemy.x - mech.x, enemy.y - mech.y) : Infinity;
-    const home = world.spawnPoint(me.slot);
-    const onPad = world.onHangarPad(me.slot, mech.x, mech.y);
+    const home = world.spawnPoint(me.hangar);
+    const onPad = world.onHangarPad(me.hangar, mech.x, mech.y);
     const hunted = enemy ? null : this.nearestEnemy(world, me, mech.x, mech.y, this.opts.huntRange, true);
     this.useDefense(world, mech, enemy, dist, hp);
 
@@ -442,7 +448,9 @@ export class BotBrain {
         return true;
       }
       const far = Math.hypot(theirs.x - mech.x, theirs.y - mech.y);
-      this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, 0);
+      const via = theirs.state === 'home' ? this.flankPoint(world, mech, theirs.x, theirs.y) : null;
+      if (via) this.go(world, input, mech.x, mech.y, via.x, via.y, mover, dt, 120);
+      else this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, 0);
       thrust(far > 500 ? 0.5 : 0.2);
       shootOnTheWay();
       return true;
@@ -587,11 +595,35 @@ export class BotBrain {
       return true;
     }
     const far = Math.hypot(theirs.x - mech.x, theirs.y - mech.y);
-    this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, range * 0.7);
+    const via = this.flankPoint(world, mech, theirs.x, theirs.y);
+    if (via) this.go(world, input, mech.x, mech.y, via.x, via.y, mover, dt, 120);
+    else this.go(world, input, mech.x, mech.y, theirs.x, theirs.y, mover, dt, range * 0.7);
     thrust(far > 600 ? 0.5 : 0.25);
     if (enemy && dist < def.primary.range * 0.9) this.shoot(world, input, mech, enemy, dist);
     else this.lookAhead(input, mech);
     return true;
+  }
+
+  /**
+   * On the way to the enemy base or flag: a point out on our flank (towards a map corner that has no
+   * base) to pass first, or null once it's passed or we're already close to the target.
+   */
+  private flankPoint(world: World, mech: Mech, tx: number, ty: number): Point | null {
+    if (this.laneDoneMech === mech.id) return null;
+    const used = new Set(world.pilots.map((p) => p.hangar));
+    const corners: Point[] = [];
+    for (let i = 0; i < world.map.spawns.length; i++) if (!used.has(i)) corners.push(world.spawnPoint(i));
+    if (corners.length === 0) return null;
+    const corner = corners[this.lane % corners.length];
+    const cx = mapPixelWidth(world.map) / 2;
+    const cy = mapPixelHeight(world.map) / 2;
+    const via = { x: cx + (corner.x - cx) * 0.55, y: cy + (corner.y - cy) * 0.55 };
+    const toTarget = Math.hypot(tx - mech.x, ty - mech.y);
+    if (Math.hypot(via.x - mech.x, via.y - mech.y) < 260 || toTarget < Math.hypot(tx - via.x, ty - via.y)) {
+      this.laneDoneMech = mech.id;
+      return null;
+    }
+    return via;
   }
 
   /** Enemy in sight: hold a good range, circle, shoot, dodge. */

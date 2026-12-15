@@ -46,6 +46,8 @@ export interface Pilot {
   slot: number;
   /** Pilots on the same team can't hurt each other. In free-for-all everyone has their own team. */
   team: number;
+  /** The hangar (map corner) this pilot's team shares: where they spawn, repair and find mechs. */
+  hangar: number;
   name: string;
   /** Controlled by the computer. */
   bot: boolean;

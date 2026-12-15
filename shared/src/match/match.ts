@@ -200,20 +200,29 @@ export class Match {
 
 /**
  * Team layouts (slot 0 is the human). Each entry is the team of each slot; there are as many
- * pilots as entries. Hangars: slot 0 top-left, 1 bottom-right, 2 top-right, 3 bottom-left.
- * Capture the Flag and Base Defense need exactly two teams, with team 0's base at slot 0 and team
- * 1's at slot 1 (opposite corners), so teammates are placed on the same side of the map.
+ * pilots as entries (up to 8). Teams are numbered 0, 1, 2, 3 and each team has one hangar, which
+ * its pilots share: team 0 top-left, 1 bottom-right, 2 top-right, 3 bottom-left (so two teams are
+ * in opposite corners and no hangar stands empty). A team of 3 or 4 gets a bigger hangar with two
+ * of each mech. Capture the Flag and Base Defense need exactly two teams.
  */
 export const TEAM_SETUPS = {
-  ffa: { name: 'Free-for-all', teams: [0, 1, 2, 3], ctf: false },
+  ffa: { name: 'Free-for-all  (4 pilots)', teams: [0, 1, 2, 3], ctf: false },
+  ffa3: { name: 'Free-for-all  (3 pilots)', teams: [0, 1, 2], ctf: false },
+  '1v1': { name: '1 v 1  (you vs a bot)', teams: [0, 1], ctf: false },
   '2v2': { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 0, 1, 1], ctf: false },
   '1v3': { name: '1 v 3  (you alone vs 3 bots)', teams: [0, 1, 1, 1], ctf: false },
   '3v1': { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 0, 0, 1], ctf: false },
   '2v1v1': { name: '2 v 1 v 1  (you + a bot vs 2 lone bots)', teams: [0, 0, 1, 2], ctf: false },
+  '3v3': { name: '3 v 3', teams: [0, 0, 0, 1, 1, 1], ctf: false },
+  '4v4': { name: '4 v 4', teams: [0, 0, 0, 0, 1, 1, 1, 1], ctf: false },
+  '2v2v2': { name: '2 v 2 v 2', teams: [0, 0, 1, 1, 2, 2], ctf: false },
+  '2v2v2v2': { name: '2 v 2 v 2 v 2', teams: [0, 0, 1, 1, 2, 2, 3, 3], ctf: false },
   ctf1v1: { name: '1 v 1  (you vs a bot)', teams: [0, 1], ctf: true },
-  ctf2v2: { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 1, 1, 0], ctf: true },
+  ctf2v2: { name: '2 v 2  (you + a bot vs 2 bots)', teams: [0, 0, 1, 1], ctf: true },
   ctf1v3: { name: '1 v 3  (you alone vs 3 bots)', teams: [0, 1, 1, 1], ctf: true },
-  ctf3v1: { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 1, 0, 0], ctf: true },
+  ctf3v1: { name: '3 v 1  (you + 2 bots vs 1 bot)', teams: [0, 0, 0, 1], ctf: true },
+  ctf3v3: { name: '3 v 3', teams: [0, 0, 0, 1, 1, 1], ctf: true },
+  ctf4v4: { name: '4 v 4', teams: [0, 0, 0, 0, 1, 1, 1, 1], ctf: true },
 } as const;
 export type TeamSetupId = keyof typeof TEAM_SETUPS;
 
@@ -227,11 +236,22 @@ export function teamSetupsFor(mode: MatchMode): TeamSetupId[] {
   return (Object.keys(TEAM_SETUPS) as TeamSetupId[]).filter((id) => TEAM_SETUPS[id].ctf === hasBases(mode));
 }
 
-/** Team bases (Capture the Flag flags, Base Defense cores): each at its team's first slot's hangar. */
+/** The hangar a team uses (its pilots share it). */
+export function hangarOfTeam(team: number): number {
+  return team;
+}
+
+/** Hangars in use and whether each is a big one (a team of 3 or more: two of each mech). */
+export function hangarsFor(teams: readonly number[]): { hangar: number; team: number; big: boolean }[] {
+  const out: { hangar: number; team: number; big: boolean }[] = [];
+  for (const team of new Set(teams)) out.push({ hangar: hangarOfTeam(team), team, big: teams.filter((t) => t === team).length >= BIG_HANGAR_PILOTS });
+  return out.sort((a, b) => a.hangar - b.hangar);
+}
+
+/** Teams this big or bigger get a big hangar. */
+export const BIG_HANGAR_PILOTS = 3;
+
+/** Team bases (Capture the Flag flags, Base Defense cores): each at its team's hangar. */
 export function flagBases(teams: readonly number[]): { team: number; slot: number }[] {
-  const out: { team: number; slot: number }[] = [];
-  teams.forEach((team, slot) => {
-    if (!out.some((b) => b.team === team)) out.push({ team, slot });
-  });
-  return out;
+  return hangarsFor(teams).map((h) => ({ team: h.team, slot: h.hangar }));
 }

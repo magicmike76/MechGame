@@ -1,6 +1,6 @@
 import { FLAG, HANGAR_REPAIR, ICE, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
-import { BIOMES, HANGAR_PAD } from '../map/biomes.ts';
+import { BIG_HANGAR_PAD, BIOMES, HANGAR_PAD, enlargeHangarPad } from '../map/biomes.ts';
 import {
   AIR_ALTITUDE,
   BASE_LAYOUT,
@@ -156,6 +156,8 @@ export class World {
   private readonly propHp = new Map<number, number>();
   /** Trees knocked down during the match (by prop id). */
   private readonly felled = new Set<number>();
+  /** Hangars that are big (a team of 3 or 4). Set when the match is built, the same everywhere. */
+  private readonly bigHangars = new Set<number>();
   /** Which edge of each hangar pad is its back (+1 = the bottom edge), by slot. Base Defense turns some around. */
   private readonly padBacks = new Map<number, number>();
   /** Seconds until a destroyed mech returns to its hangar bay, keyed by mech id. */
@@ -170,12 +172,19 @@ export class World {
 
   // ───────────────────────────── setup ─────────────────────────────
 
-  addPilot(slot: number, name: string, opts: { team?: number; bot?: boolean } = {}): Pilot {
-    const spawn = this.homePoint(slot);
+  /**
+   * A pilot in a player slot (0..7). Pilots on a team share its hangar (`opts.hangar`, by default
+   * the team's), and start and respawn side by side in front of it.
+   */
+  addPilot(slot: number, name: string, opts: { team?: number; bot?: boolean; hangar?: number } = {}): Pilot {
+    const team = opts.team ?? slot;
+    const hangar = opts.hangar ?? team;
+    const spawn = this.homePoint(hangar);
     const pilot: Pilot = {
       id: this.nextId++,
       slot,
-      team: opts.team ?? slot,
+      team,
+      hangar,
       name,
       bot: opts.bot ?? false,
       x: spawn.x,
@@ -208,12 +217,41 @@ export class World {
     };
     this.pilots.push(pilot);
     this.stats.set(pilot.id, emptyStats());
+    for (const p of this.pilots) if (p.hangar === hangar) Object.assign(p, this.pilotHome(p));
     return pilot;
   }
 
-  /** Parks one of each of the five mechs in a hangar's bays. */
-  addHangarRoster(slot: number): Mech[] {
-    return MECH_ORDER.map((classId, bay) => this.addMech(classId, slot, bay));
+  /** Where a pilot starts and respawns: in front of their hangar, side by side with teammates. */
+  pilotHome(pilot: Pilot): { x: number; y: number } {
+    const mates = this.pilots.filter((p) => p.hangar === pilot.hangar);
+    const i = Math.max(0, mates.indexOf(pilot));
+    const h = this.homePoint(pilot.hangar);
+    // Every other one a step forward, so name tags don't overlap.
+    return { x: h.x + (i - (mates.length - 1) / 2) * 34, y: h.y - this.padBack(pilot.hangar) * (i % 2) * 30 };
+  }
+
+  /**
+   * Makes a hangar big (for a team of 3 or 4): a deeper pad with two of each mech in two rows.
+   * Call before its roster is added and before the map is drawn.
+   */
+  setBigHangar(hangar: number): void {
+    this.bigHangars.add(hangar);
+    enlargeHangarPad(this.map, this.map.spawns[hangar % this.map.spawns.length]);
+  }
+
+  isBigHangar(hangar: number): boolean {
+    return this.bigHangars.has(hangar);
+  }
+
+  /** Half the size of a hangar's pad, in tiles. */
+  padHalf(hangar: number): { halfWidth: number; halfHeight: number } {
+    return this.bigHangars.has(hangar) ? BIG_HANGAR_PAD : HANGAR_PAD;
+  }
+
+  /** Parks one of each of the five mechs in a hangar's bays (two of each in a big hangar). */
+  addHangarRoster(hangar: number): Mech[] {
+    const classes = this.bigHangars.has(hangar) ? [...MECH_ORDER, ...MECH_ORDER] : MECH_ORDER;
+    return classes.map((classId, bay) => this.addMech(classId, hangar, bay));
   }
 
   addMech(classId: MechClassId, homeSlot: number, bay: number): Mech {
@@ -265,12 +303,15 @@ export class World {
     return mech;
   }
 
-  /** Where a bay is: five bays in a row across the back half of the hangar pad. */
+  /** Where a bay is: rows of five across the back half of the hangar pad (a big hangar has a second row further back). */
   bayPosition(slot: number, bay: number): { x: number; y: number } {
     const spawn = this.spawnPoint(slot);
     const ts = this.map.tileSize;
-    const spacing = ((HANGAR_PAD.halfWidth * 2 + 1) * ts) / MECH_ORDER.length;
-    return { x: spawn.x + (bay - (MECH_ORDER.length - 1) / 2) * spacing, y: spawn.y + this.padBack(slot) * 2.5 * ts };
+    const per = MECH_ORDER.length;
+    const spacing = ((this.padHalf(slot).halfWidth * 2 + 1) * ts) / per;
+    const col = bay % per;
+    const row = Math.floor(bay / per);
+    return { x: spawn.x + (col - (per - 1) / 2) * spacing, y: spawn.y + this.padBack(slot) * (row === 0 ? 2.5 : 7.3) * ts };
   }
 
   /** Which edge of a hangar pad is its back, where the bays are: -1 the top edge (usual), +1 the bottom. */
@@ -425,7 +466,8 @@ export class World {
   onHangarPad(slot: number, x: number, y: number): boolean {
     const spawn = this.spawnPoint(slot);
     const ts = this.map.tileSize;
-    return Math.abs(x - spawn.x) <= (HANGAR_PAD.halfWidth + 0.5) * ts && Math.abs(y - spawn.y) <= (HANGAR_PAD.halfHeight + 0.5) * ts;
+    const pad = this.padHalf(slot);
+    return Math.abs(x - spawn.x) <= (pad.halfWidth + 0.5) * ts && Math.abs(y - spawn.y) <= (pad.halfHeight + 0.5) * ts;
   }
 
   /** Inside a slot's home base (its hangar pad and a little around it), where repairs happen. */
@@ -439,14 +481,15 @@ export class World {
     const spawn = this.spawnPoint(slot);
     const ts = this.map.tileSize;
     const m = HANGAR_REPAIR.marginTiles;
-    const hw = (HANGAR_PAD.halfWidth + 0.5 + m) * ts;
-    const hh = (HANGAR_PAD.halfHeight + 0.5 + m) * ts;
+    const pad = this.padHalf(slot);
+    const hw = (pad.halfWidth + 0.5 + m) * ts;
+    const hh = (pad.halfHeight + 0.5 + m) * ts;
     return { x0: spawn.x - hw, y0: spawn.y - hh, x1: spawn.x + hw, y1: spawn.y + hh };
   }
 
   /** A pilot on foot on their own hangar pad is safe (no spawn camping). */
   isSafeInHangar(pilot: Pilot): boolean {
-    return pilot.mechId === null && this.onHangarPad(pilot.slot, pilot.x, pilot.y);
+    return pilot.mechId === null && this.onHangarPad(pilot.hangar, pilot.x, pilot.y);
   }
 
   statsFor(pilotId: number): PilotStats {
@@ -576,7 +619,7 @@ export class World {
     if (!pilot.alive) {
       pilot.respawnTimer -= dt;
       if (pilot.respawnTimer <= 0) {
-        const spawn = this.homePoint(pilot.slot);
+        const spawn = this.pilotHome(pilot);
         Object.assign(pilot, { x: spawn.x, y: spawn.y, hp: pilot.maxHp, alive: true, spawnShield: SPAWN_SHIELD_SECONDS, altitude: 0, fuel: PILOT_JETPACK.fuel, jetting: false });
         this.events.push({ type: 'respawn', targetId: pilot.id });
       }
@@ -626,7 +669,7 @@ export class World {
 
     pilot.fireCooldown = Math.max(0, pilot.fireCooldown - dt);
     // Your home base always heals you.
-    if (this.inHomeBase(pilot.slot, pilot.x, pilot.y)) {
+    if (this.inHomeBase(pilot.hangar, pilot.x, pilot.y)) {
       pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * (this.hasPerk(pilot, 'mechanic') ? 2 : 1) * dt);
     }
     this.updateRecall(pilot, input);
@@ -906,9 +949,9 @@ export class World {
 
   /** Double-tap R (or Home) on foot: straight back to your own hangar. */
   private updateRecall(pilot: Pilot, input: PlayerInput | undefined): void {
-    if (!input?.home || this.onHangarPad(pilot.slot, pilot.x, pilot.y)) return;
+    if (!input?.home || this.onHangarPad(pilot.hangar, pilot.x, pilot.y)) return;
     const from = { x: pilot.x, y: pilot.y };
-    const spawn = this.homePoint(pilot.slot);
+    const spawn = this.pilotHome(pilot);
     pilot.x = spawn.x;
     pilot.y = spawn.y;
     pilot.altitude = 0;
@@ -1731,9 +1774,10 @@ export class World {
   nearAnyPad(x: number, y: number, margin = 0, letIn = NO_TEAM): boolean {
     const ts = this.map.tileSize;
     return this.map.spawns.some((_, slot) => {
-      if (letIn !== NO_TEAM && this.pilots.some((p) => p.slot === slot && p.team === letIn)) return false;
+      if (letIn !== NO_TEAM && this.pilots.some((p) => p.hangar === slot && p.team === letIn)) return false;
       const sp = this.spawnPoint(slot);
-      return Math.abs(x - sp.x) <= (HANGAR_PAD.halfWidth + 0.5) * ts + margin && Math.abs(y - sp.y) <= (HANGAR_PAD.halfHeight + 0.5) * ts + margin;
+      const pad = this.padHalf(slot);
+      return Math.abs(x - sp.x) <= (pad.halfWidth + 0.5) * ts + margin && Math.abs(y - sp.y) <= (pad.halfHeight + 0.5) * ts + margin;
     });
   }
 
@@ -2034,16 +2078,17 @@ export class World {
     const ts = this.map.tileSize;
     const W = mapPixelWidth(this.map);
     const H = mapPixelHeight(this.map);
-    const hx = (HANGAR_PAD.halfWidth + 0.5) * ts;
-    const hy = (HANGAR_PAD.halfHeight + 0.5) * ts;
     for (const { team, slot } of bases) {
+      const pad = this.padHalf(slot);
+      const hx = (pad.halfWidth + 0.5) * ts;
+      const hy = (pad.halfHeight + 0.5) * ts;
       const s = this.spawnPoint(slot);
       const side = cx >= s.x ? 1 : -1; // toward the middle, across
       const back = cy >= s.y ? -1 : 1; // away from the middle
       this.padBacks.set(slot, back);
       // Move what's already on the pad to the turned-around layout.
       for (const m of this.mechs) if (m.homeSlot === slot && m.pilotId === null) Object.assign(m, this.bayPosition(slot, m.bay));
-      for (const p of this.pilots) if (p.slot === slot && p.mechId === null) Object.assign(p, this.homePoint(slot));
+      for (const p of this.pilots) if (p.hangar === slot && p.mechId === null) Object.assign(p, this.pilotHome(p));
       this.clearBaseArea(s.x, s.y, Math.hypot(hx, hy) + BASE_LAYOUT.spotMargin + 50);
       const core = this.makeStructure('core', team, null, null, s.x, s.y + back * hy, back > 0 ? Math.PI / 2 : -Math.PI / 2);
       const base: Base = {
@@ -2770,8 +2815,9 @@ export class World {
     mech.shieldTime = 0;
     mech.shieldHp = 0;
     mech.frameBonus = 0;
-    const owner = this.pilots.find((p) => p.slot === mech.homeSlot);
-    this.cooldowns.set(mech.id, Math.max(1, MECH_COOLDOWN_SECONDS - (this.hasPerk(owner, 'quickReturn') ? 5 : 0)));
+    // Quick return: any pilot of that hangar with the perk brings its mechs back sooner.
+    const quick = this.pilots.some((p) => p.hangar === mech.homeSlot && this.hasPerk(p, 'quickReturn'));
+    this.cooldowns.set(mech.id, Math.max(1, MECH_COOLDOWN_SECONDS - (quick ? 5 : 0)));
     this.events.push({ type: 'mechDestroyed', mechId: mech.id, x: mech.x, y: mech.y, pilotId: pilot?.id ?? null, killerId: killer, weapon: source.weapon });
     this.events.push({ type: 'explosion', x: mech.x, y: mech.y, radius: mech.def.radius * 2 });
   }

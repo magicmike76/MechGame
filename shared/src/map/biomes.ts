@@ -1,4 +1,4 @@
-import { DEFAULT_MAP_TILES, MAX_PLAYERS, TILE_SIZE } from '../constants.ts';
+import { DEFAULT_MAP_TILES, MAX_HANGARS, TILE_SIZE } from '../constants.ts';
 import { ValueNoise } from '../noise.ts';
 import { Rng } from '../rng.ts';
 import { ensureSpawnsConnected } from './connectivity.ts';
@@ -255,7 +255,7 @@ export function generateBiome(biome: Biome, seed: number, options: MapOptions = 
     { tx: width - 1 - inset, ty: inset },
     { tx: inset, ty: height - 1 - inset },
   ];
-  for (let s = 0; s < MAX_PLAYERS; s++) {
+  for (let s = 0; s < MAX_HANGARS; s++) {
     const c = corners[s];
     const spawn = { tx: c.tx + rng.int(-4, 4), ty: c.ty + rng.int(-4, 4) };
     clearHangarArea(map, spawn, biome.clearing);
@@ -275,7 +275,21 @@ export function generateBiome(biome: Biome, seed: number, options: MapOptions = 
 
 /** Hangar pad size in tiles (half-width / half-height). Wide enough for 5 parked mechs. */
 export const HANGAR_PAD = { halfWidth: 9, halfHeight: 6 };
-export const HANGAR_CLEAR_TILES = 13;
+/** A big hangar (a team of 3 or 4) has a deeper pad, with two rows of bays. */
+export const BIG_HANGAR_PAD = { halfWidth: 9, halfHeight: 9 };
+/** The open ground around every hangar: room for a big pad. */
+export const HANGAR_CLEAR_TILES = 15;
+
+/** Turns a hangar's pad into a big one (rock floor out to BIG_HANGAR_PAD; the clearing already has room). */
+export function enlargeHangarPad(map: GameMap, c: TilePoint): void {
+  for (let oy = -BIG_HANGAR_PAD.halfHeight; oy <= BIG_HANGAR_PAD.halfHeight; oy++) {
+    for (let ox = -BIG_HANGAR_PAD.halfWidth; ox <= BIG_HANGAR_PAD.halfWidth; ox++) {
+      const tx = c.tx + ox;
+      const ty = c.ty + oy;
+      if (inBounds(map, tx, ty)) map.terrain[tileIndex(map, tx, ty)] = Terrain.Rock;
+    }
+  }
+}
 
 /** Hangar pad: rock floor in the middle, a ring of open ground around it. */
 export function clearHangarArea(map: GameMap, c: TilePoint, clearing: TerrainId): void {
