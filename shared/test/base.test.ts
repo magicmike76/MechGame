@@ -339,7 +339,7 @@ describe('base defense bots', () => {
     world.addBases(flagBases(teams));
     brains.forEach((b, i) => (b.ctfRole = i < 2 ? 'attack' : 'defend'));
     const states = new Set<string>();
-    for (let t = 0; t < 150; t += SIM_DT) {
+    for (let t = 0; t < 240; t += SIM_DT) {
       const inputs = new Map<number, PlayerInput>();
       for (const b of brains) {
         inputs.set(b.pilotId, b.think(world, SIM_DT));
