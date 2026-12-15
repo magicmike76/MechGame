@@ -12,7 +12,7 @@ export interface FrameActions {
   input: PlayerInput;
   zoom: number; // -1 zoom out, +1 zoom in, 0 none
   newMap: boolean;
-  /** New map in the next environment (jungle → desert → swamp). */
+  /** New map in the next environment (jungle → desert → swamp → snow). */
   nextEnvironment: boolean;
   toggleHelp: boolean;
   toggleBots: boolean;

@@ -38,6 +38,8 @@ export interface Biome {
   clearing: TerrainId;
   /** Trees may stand in shallow water (swamp cypress). */
   treesInShallows: boolean;
+  /** Lakes and rivers are frozen solid (ice you can walk on). */
+  frozen?: boolean;
   density: PropDensity;
 }
 
@@ -124,7 +126,38 @@ export const SWAMP: Biome = {
   },
 };
 
-export const BIOMES: Record<Environment, Biome> = { jungle: JUNGLE, desert: DESERT, swamp: SWAMP };
+/**
+ * Snow: open snowfields, drifts of deep snow (which slow you down like sand), frozen lakes and
+ * rivers you can walk across (slippery), stands of pine and snow-capped rocks.
+ */
+export const SNOW: Biome = {
+  environment: 'snow',
+  ground: (e, m) => {
+    if (e < 0.33) return Terrain.Ice; // frozen lake
+    if (m > 0.6) return Terrain.Sand; // deep snow drifts
+    if (m < 0.3 && e > 0.55) return Terrain.Dirt; // wind-scoured ground showing through
+    return Terrain.Grass; // packed snow
+  },
+  moistureFreq: [0.07, 0.04],
+  rivers: [1, 2],
+  riverWidth: [1.8, 3],
+  pools: 0,
+  clearing: Terrain.Grass,
+  treesInShallows: false,
+  frozen: true,
+  density: {
+    groves: [24, 30],
+    groveRadius: [45, 130],
+    groveSpacing: 36,
+    looseTrees: 30,
+    rockOutcrops: [16, 22],
+    outcropScale: [0.9, 1.5],
+    looseStones: 55,
+    bushThickets: 30,
+  },
+};
+
+export const BIOMES: Record<Environment, Biome> = { jungle: JUNGLE, desert: DESERT, swamp: SWAMP, snow: SNOW };
 
 /** Kept for tuning convenience: the jungle's prop density. */
 export const JUNGLE_DENSITY = JUNGLE.density;
@@ -184,6 +217,9 @@ export function generateBiome(biome: Biome, seed: number, options: MapOptions = 
   // 2. Rivers: meandering channels from one edge of the map to the opposite edge.
   const riverCount = rng.int(biome.rivers[0], biome.rivers[1]);
   for (let r = 0; r < riverCount; r++) carveRiver(map, rng, rng.float(biome.riverWidth[0], biome.riverWidth[1]));
+  if (biome.frozen) {
+    for (let i = 0; i < n; i++) if (map.terrain[i] === Terrain.DeepWater || map.terrain[i] === Terrain.ShallowWater) map.terrain[i] = Terrain.Ice;
+  }
 
   // 3. Small pools (swamp).
   const area = (width * height) / (DEFAULT_MAP_TILES * DEFAULT_MAP_TILES);

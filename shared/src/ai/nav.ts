@@ -1,7 +1,7 @@
 import { PILOT } from '../constants.ts';
 import { type MechDef, TERRAIN_SPEED_MECH } from '../mechs/defs.ts';
 import { TERRAIN_SPEED_PILOT } from '../physics.ts';
-import { type GameMap, Terrain, tileCenter } from '../map/types.ts';
+import { type GameMap, TERRAIN_COUNT, Terrain, tileCenter } from '../map/types.ts';
 
 /**
  * Navigation for bots: a grid with one cell per map tile, recording how much room there is around
@@ -20,8 +20,8 @@ export interface Mover {
 }
 
 export function mechMover(def: MechDef): Mover {
-  const cost = new Float32Array(8).fill(1);
-  for (let t = 0; t < 8; t++) {
+  const cost = new Float32Array(TERRAIN_COUNT).fill(1);
+  for (let t = 0; t < TERRAIN_COUNT; t++) {
     let speed = TERRAIN_SPEED_MECH[t] ?? 1;
     if (def.mudImmune && t === Terrain.Mud) speed = 1;
     cost[t] = 1 / speed;
@@ -30,8 +30,8 @@ export function mechMover(def: MechDef): Mover {
 }
 
 export function pilotMover(): Mover {
-  const cost = new Float32Array(8).fill(1);
-  for (let t = 0; t < 8; t++) cost[t] = 1 / (TERRAIN_SPEED_PILOT[t] ?? 1);
+  const cost = new Float32Array(TERRAIN_COUNT).fill(1);
+  for (let t = 0; t < TERRAIN_COUNT; t++) cost[t] = 1 / (TERRAIN_SPEED_PILOT[t] ?? 1);
   return { radius: PILOT.radius, cost };
 }
 

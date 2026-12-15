@@ -305,6 +305,19 @@ export const SOUNDS = {
       return declick(normalize(out));
     },
   },
+  wolf: {
+    volume: 0.55,
+    variants: 3,
+    voices: 3,
+    pitch: 0.1,
+    // A snarl and a snap of the jaws.
+    make: (r) => {
+      const out = buffer(0.55);
+      mixInto(out, growl(r, 0.45, r.range(150, 190), 1400, 0.45), 0.9);
+      mixInto(out, shape(filter(noise(0.05, r), 'bandpass', 2600, 2), hit(0.0005, 0.02)), 0.7, 0.42);
+      return declick(normalize(out));
+    },
+  },
   creatureDeath: { volume: 0.5, variants: 3, voices: 2, pitch: 0.1, make: (r) => growl(r, 0.7, r.range(70, 90), 600, 0.5) },
 
   // Base Defense
@@ -363,6 +376,16 @@ export const AMBIENCE = {
     shape(wind, (t) => 0.55 + 0.45 * Math.sin((t * 2 * Math.PI * 3) / len));
     const out = mix(len, [wind, 1], [filter(rumble(len, r), 'lowpass', 150), 0.4]);
     return normalize(loopable(out, 1.5), 0.6);
+  },
+  snow: (r: Rand) => {
+    const len = 10;
+    // Cold wind: a soft low gust and a thin high whistle, rising and falling.
+    const gust = filter(noise(len, r), 'bandpass', (t) => 380 + 260 * Math.sin((t * 2 * Math.PI * 2) / len) + 90 * Math.sin((t * 2 * Math.PI * 7) / len), 0.8);
+    shape(gust, (t) => 0.5 + 0.5 * Math.sin((t * 2 * Math.PI * 3) / len) ** 2);
+    const whistle = filter(noise(len, r), 'bandpass', (t) => 1900 + 400 * Math.sin((t * 2 * Math.PI * 4) / len), 9);
+    shape(whistle, (t) => 0.3 + 0.7 * Math.sin((t * 2 * Math.PI * 2) / len + 1) ** 4);
+    const out = mix(len, [gust, 1], [whistle, 0.25], [filter(rumble(len, r), 'lowpass', 120), 0.3]);
+    return normalize(loopable(out, 1.5), 0.55);
   },
   swamp: (r: Rand) => {
     const len = 9;

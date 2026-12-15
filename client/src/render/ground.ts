@@ -80,6 +80,23 @@ const PALETTES: Record<Environment, GroundPalette> = {
     tuft: ['#1f2e14', '#7b9446', '#5c7638'],
     tuftOn: { [Terrain.Grass]: 1, [Terrain.Mud]: 0.45 },
   },
+  snow: {
+    base: {
+      [Terrain.Grass]: [204, 214, 228], // packed snow
+      [Terrain.Dirt]: [128, 118, 106], // frozen ground showing through
+      [Terrain.ShallowWater]: [184, 216, 230], // ice near the shore
+      [Terrain.DeepWater]: [92, 142, 180], // thick ice over deep water
+      [Terrain.Mud]: [150, 146, 140],
+      [Terrain.Sand]: [222, 230, 242], // deep snow drifts
+      [Terrain.Rock]: [140, 144, 150],
+      [Terrain.Ice]: [184, 216, 230],
+    },
+    bankTop: [214, 224, 236],
+    bankBottom: [140, 156, 176],
+    foam: [238, 245, 252], // snow blown onto the edge of the ice
+    tuft: ['#4a4234', '#a89c7a', '#857a5c'], // dry grass poking through
+    tuftOn: { [Terrain.Grass]: 0.05, [Terrain.Dirt]: 0.4 },
+  },
 };
 
 /** Flat colour of a ground type in an environment (used by the minimap). */
@@ -91,6 +108,8 @@ export function groundColor(env: Environment, terrain: number): Rgb {
 const BLEND = [0, 0, 0, 0, 3, 0, -3, 0, 0, 3, 0, -3, 6, 2, -6, -2, 2, -6, -2, 6, 5, -4, -5, 4, 4, 5, -4, -5];
 
 const isWater = (t: number) => t === Terrain.ShallowWater || t === Terrain.DeepWater;
+/** Water and frozen water: lower than the land around it, with a bank at the edge. */
+const isLow = (t: number) => isWater(t) || t === Terrain.Ice;
 
 /** A seamless 128x128 detail texture per terrain type, as RGB values around 1.0 (multiplied onto the base colour). */
 function paintDetailTextures(env: Environment): Float32Array[] {
@@ -123,10 +142,45 @@ function paintDetailTextures(env: Environment): Float32Array[] {
     };
     switch (t) {
       case Terrain.Grass:
+        if (env === 'snow') {
+          // Soft wind-smoothed snow with a little sparkle.
+          blots(50, 8, 20, 6, 0.35, 0.6);
+          blots(50, 8, 20, -7, 0.35, 0.6);
+          blots(160, 0.5, 1.2, 60, 0.6);
+          break;
+        }
         blots(60, 6, 16, 18, 0.35);
         blots(60, 6, 16, -18, 0.35);
         blots(300, 1, 2.5, -30, 0.4);
         break;
+      case Terrain.Ice: {
+        // Smooth ice: pale streaks, white cracks with dark edges, trapped bubbles.
+        blots(30, 10, 26, 8, 0.3, 0.35);
+        blots(30, 10, 26, -10, 0.3, 0.35);
+        for (let i = 0; i < 12; i++) {
+          let x = rng.float(0, TEX);
+          let y = rng.float(0, TEX);
+          let a = rng.float(0, Math.PI * 2);
+          const pts: [number, number][] = [[x, y]];
+          for (let k = 0; k < 6; k++) {
+            a += rng.float(-0.7, 0.7);
+            x += Math.cos(a) * rng.float(5, 11);
+            y += Math.sin(a) * rng.float(3, 7);
+            pts.push([x, y]);
+          }
+          for (const [style, width, dy] of [['rgba(60,60,60,0.35)', 1.4, 0.6], ['rgba(235,235,235,0.6)', 0.7, 0]] as const) {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = width;
+            wrapped((ox, oy) => {
+              ctx.beginPath();
+              pts.forEach(([px, py], j) => (j ? ctx.lineTo(px + ox, py + oy + dy) : ctx.moveTo(px + ox, py + oy + dy)));
+              ctx.stroke();
+            });
+          }
+        }
+        blots(40, 0.6, 1.4, 50, 0.5);
+        break;
+      }
       case Terrain.Dirt:
         blots(50, 5, 14, env === 'desert' ? 9 : 16, 0.4);
         blots(50, 5, 14, env === 'desert' ? -9 : -16, 0.4);
@@ -175,6 +229,26 @@ function paintDetailTextures(env: Environment): Float32Array[] {
         blots(25, 2, 6, 45, 0.35, 0.5);
         break;
       case Terrain.Sand:
+        if (env === 'snow') {
+          // Wind-carved drifts: a soft blue shadow under each bright ridge.
+          for (let i = 0; i < 10; i++) {
+            const y = rng.float(0, TEX);
+            const amp = rng.float(1.5, 4.5);
+            const ph = rng.float(0, 6);
+            for (const [style, width, dy] of [['rgba(96,96,96,0.28)', 3.4, 2.4], ['rgba(166,166,166,0.4)', 1.2, 0]] as const) {
+              ctx.strokeStyle = style;
+              ctx.lineWidth = width;
+              wrapped((ox, oy) => {
+                ctx.beginPath();
+                ctx.moveTo(ox, y + oy + dy);
+                for (let x = 0; x <= TEX; x += 8) ctx.lineTo(x + ox, y + oy + dy + Math.sin(x * 0.05 + ph) * amp);
+                ctx.stroke();
+              });
+            }
+          }
+          blots(120, 0.5, 1.2, 60, 0.6);
+          break;
+        }
         for (let i = 0; i < 30; i++) {
           const y = rng.float(0, TEX);
           ctx.strokeStyle = 'rgba(160,160,160,0.35)';
@@ -343,7 +417,9 @@ export class GroundRenderer {
         const gy = e(x, y + 1) - e(x, y - 1);
         const slope = -(gx + gy) * 7; // facing the light = brighter
         const variation = (m.variant[y * m.width + x] - 1.5) * 0.012;
-        out[y * m.width + x] = Math.max(0.72, Math.min(1.3, 1 + slope + variation));
+        const l = Math.max(0.72, Math.min(1.3, 1 + slope + variation));
+        // Snow is bright already: gentler hills so the light doesn't burn out to white.
+        out[y * m.width + x] = m.environment === 'snow' ? 1 + (l - 1) * 0.55 : l;
       }
     }
     return out;
@@ -362,7 +438,7 @@ export class GroundRenderer {
             const tx = Math.max(0, Math.min(m.width - 1, x + ox));
             const ty = Math.max(0, Math.min(m.height - 1, y + oy));
             const t = m.terrain[ty * m.width + tx];
-            sum += t === Terrain.DeepWater ? 1 : 0;
+            sum += t === Terrain.DeepWater || t === Terrain.Ice ? 1 : 0;
             n++;
           }
         }
@@ -414,7 +490,7 @@ export class GroundRenderer {
         let r: number;
         let g: number;
         let b: number;
-        if (!isWater(t)) {
+        if (!isLow(t)) {
           const l = bilinear(light, wx, wy) * tex;
           // Blend colours where two land types meet, so dunes and mud fade into each other.
           let br = 0;
@@ -423,7 +499,7 @@ export class GroundRenderer {
           let n = 0;
           for (let k = 0; k < BLEND.length; k += 2) {
             const nt = at(x + BLEND[k], y + BLEND[k + 1]);
-            const c = this.pal.base[isWater(nt) ? t : nt];
+            const c = this.pal.base[isLow(nt) ? t : nt];
             br += c[0];
             bg += c[1];
             bb += c[2];
@@ -433,7 +509,7 @@ export class GroundRenderer {
           g = (bg / n) * l;
           b = (bb / n) * l;
           // Lit lip where land meets water just below (south shore seen from above).
-          if (isWater(at(x, y + 1)) || isWater(at(x, y + 2))) {
+          if (isLow(at(x, y + 1)) || isLow(at(x, y + 2))) {
             r = r * 1.18 + 10;
             g = g * 1.18 + 10;
             b = b * 1.1 + 6;
@@ -442,7 +518,7 @@ export class GroundRenderer {
           // Is there land just above? Then this pixel is the earth bank dropping into the water.
           let landAbove = 0;
           for (let k = 1; k <= top; k++) {
-            if (!isWater(at(x, y - k))) {
+            if (!isLow(at(x, y - k))) {
               landAbove = k;
               break;
             }
@@ -460,7 +536,8 @@ export class GroundRenderer {
             const k = d * d * (3 - 2 * d);
             const s = this.pal.base[Terrain.ShallowWater];
             const dp = this.pal.base[Terrain.DeepWater];
-            const shimmer = 0.9 + 0.1 * tex;
+            // Ice shows its cracks and streaks; water only shimmers.
+            const shimmer = t === Terrain.Ice ? 0.75 + 0.25 * tex : 0.9 + 0.1 * tex;
             r = (s[0] + (dp[0] - s[0]) * k) * shimmer;
             g = (s[1] + (dp[1] - s[1]) * k) * shimmer;
             b = (s[2] + (dp[2] - s[2]) * k) * shimmer;
@@ -473,7 +550,7 @@ export class GroundRenderer {
               b *= dark;
             }
             // Foam where water touches land at the sides or below.
-            if (!isWater(at(x - 2, y)) || !isWater(at(x + 2, y)) || !isWater(at(x, y + 2)) || !isWater(at(x - 1, y)) || !isWater(at(x + 1, y)) || !isWater(at(x, y + 1))) {
+            if (!isLow(at(x - 2, y)) || !isLow(at(x + 2, y)) || !isLow(at(x, y + 2)) || !isLow(at(x - 1, y)) || !isLow(at(x + 1, y)) || !isLow(at(x, y + 1))) {
               const foam = 0.45 + 0.25 * (tex - 1);
               const fc = this.pal.foam;
               r += (fc[0] - r) * foam;
@@ -502,7 +579,7 @@ export class GroundRenderer {
       const keep = this.pal.tuftOn[t] ?? 0;
       if (keep <= 0 || (keep < 1 && !rng.chance(keep))) continue;
       // keep tufts away from the shoreline
-      if (isWater(cls[Math.min(cls.length - 1, (y + top + 8) * cw + x + SIDE)] ?? 0)) continue;
+      if (isLow(cls[Math.min(cls.length - 1, (y + top + 8) * cw + x + SIDE)] ?? 0)) continue;
       ctx.drawImage(tufts[rng.int(0, tufts.length - 1)], x - 5, y - 8);
     }
   }

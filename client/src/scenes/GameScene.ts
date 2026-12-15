@@ -79,6 +79,7 @@ import { type FrameActions, KeyboardMouseInput } from '../input/actions.ts';
 import type { NetClient } from '../net/connection.ts';
 import { OnlinePlay } from '../net/onlinePlay.ts';
 import { propPrefix } from '../render/biomeArt.ts';
+import { Snowfall } from '../render/weather.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
@@ -113,6 +114,14 @@ const TERRAIN_NAMES: Record<number, string> = {
   [Terrain.Mud]: 'Mud',
   [Terrain.Sand]: 'Sand',
   [Terrain.Rock]: 'Hangar pad',
+  [Terrain.Ice]: 'Ice (slippery)',
+};
+
+/** Ground names that differ in the snow. */
+const SNOW_TERRAIN_NAMES: Record<number, string> = {
+  [Terrain.Grass]: 'Snow',
+  [Terrain.Dirt]: 'Frozen ground',
+  [Terrain.Sand]: 'Deep snow',
 };
 
 const PROP_TEXTURE: Record<number, string> = {
@@ -226,6 +235,7 @@ export class GameScene extends Phaser.Scene {
   private overlayPanel!: Panel;
   private controls!: KeyboardMouseInput;
   private fx!: Fx;
+  private snowfall: Snowfall | null = null;
   private minimap!: Minimap;
   private uiCamera!: Phaser.Cameras.Scene2D.Camera;
   private cameraTarget = { x: 0, y: 0 };
@@ -435,6 +445,8 @@ export class GameScene extends Phaser.Scene {
     this.fx = new Fx(this);
     this.fx.setEnvironment(this.map.environment);
     worldObjects.push(this.worldOverlay, this.reticle, ...this.fx.objects);
+    this.snowfall = this.map.environment === 'snow' ? new Snowfall(this) : null;
+    if (this.snowfall) worldObjects.push(this.snowfall.graphics);
 
     // Main camera follows the pilot (or their mech) around a map much bigger than the screen.
     const cam = this.cameras.main;
@@ -730,6 +742,7 @@ export class GameScene extends Phaser.Scene {
     this.fadeCanopiesNear(focus.x, focus.y, this.player.alive);
     this.updateCamera();
     this.fx.update(dt, this.world.bullets);
+    this.snowfall?.update(this.cameras.main.worldView, dt);
     this.drawWater();
     if (this.minimapDirty) {
       this.minimap.paint();
@@ -1168,6 +1181,11 @@ export class GameScene extends Phaser.Scene {
     if (env === 'desert') {
       grade.saturate(0.08);
       grade.multiply([1.04, 0, 0, 0, 0.01, 0, 1, 0, 0, 0, 0, 0, 0.93, 0, 0, 0, 0, 0, 1, 0], true);
+    } else if (env === 'snow') {
+      // Cold and crisp: a touch less colour, a blue cast in the shadows.
+      grade.saturate(-0.05);
+      grade.multiply([0.97, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1.04, 0, 0.015, 0, 0, 0, 1, 0], true);
+      grade.contrast(0.05, true);
     } else if (env === 'swamp') {
       grade.saturate(-0.12);
       grade.multiply([0.96, 0, 0, 0, 0, 0, 1.02, 0, 0, 0, 0, 0, 0.96, 0, 0.01, 0, 0, 0, 1, 0], true);
@@ -1803,7 +1821,7 @@ export class GameScene extends Phaser.Scene {
   private syncCreatures(): void {
     const g = this.worldOverlay;
     const now = this.time.now;
-    const stride: Record<string, number> = { tiger: 7, scorpion: 4, alligator: 6 };
+    const stride: Record<string, number> = { tiger: 7, scorpion: 4, alligator: 6, wolf: 6 };
     for (const c of this.world.creatures) {
       const v = this.creatureViews.get(c.id);
       if (!v) continue;
@@ -2350,7 +2368,8 @@ export class GameScene extends Phaser.Scene {
       this.homeArea.setAlpha(healing ? 0.85 + 0.15 * Math.sin(now / 160) : 0.6);
     }
 
-    let ground = TERRAIN_NAMES[terrainAtPoint(this.map, p.x, p.y)] ?? '';
+    const here = terrainAtPoint(this.map, p.x, p.y);
+    let ground = (this.map.environment === 'snow' ? SNOW_TERRAIN_NAMES[here] : undefined) ?? TERRAIN_NAMES[here] ?? '';
     if (!mech && inBush(this.map, p.x, p.y)) ground += ' + bushes';
     if (mech && mech.altitude > 4) ground = 'Flying';
     const speed = mech ? Math.round((Math.hypot(mech.vx, mech.vy) / mech.def.speed) * 100) : Math.round(pilotSpeedFactor(this.map, p.x, p.y) * 100);
@@ -2685,7 +2704,7 @@ export class GameScene extends Phaser.Scene {
           ]
         : ['Destroy a mech with a pilot inside: +100.  Take down a pilot: +25.', 'Empty mechs score nothing.'];
     if (this.world.creatures.length > 0) {
-      const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water' }[this.map.environment];
+      const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water', snow: 'Wolves hunt in packs of three' }[this.map.environment];
       rules.push(`${beast} and attack anyone near their dens.`, `Kill one for +${XP.creatureKilled} XP. They never enter a hangar.`);
       if (this.settings.mode === 'base') rules.push('Now and then a pack raids one of the bases.');
     }

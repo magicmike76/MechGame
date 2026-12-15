@@ -19,6 +19,7 @@ const SIZES: Record<Species, { w: number; h: number; footX: number; footY: numbe
   tiger: { w: 64, h: 36, footX: 30, footY: 33 },
   scorpion: { w: 56, h: 36, footX: 26, footY: 33 },
   alligator: { w: 80, h: 26, footX: 38, footY: 22 },
+  wolf: { w: 60, h: 34, footX: 28, footY: 31 },
 };
 
 type Ctx = CanvasRenderingContext2D;
@@ -42,6 +43,7 @@ export function paintCreature(species: Species, frame: CreatureFrame): SpriteArt
   const phase = attack ? 0 : (frame / CREATURE_FRAMES) * Math.PI * 2;
   if (species === 'tiger') paintTiger(ctx, phase, attack);
   else if (species === 'scorpion') paintScorpion(ctx, phase, attack);
+  else if (species === 'wolf') paintWolf(ctx, phase, attack);
   else paintAlligator(ctx, phase, attack);
   return { canvas, originX: footX / w, originY: footY / h };
 }
@@ -222,6 +224,132 @@ function paintTiger(ctx: Ctx, phase: number, attack: boolean): void {
   ellipse(ctx, hx + (attack ? 9.8 : 8), hy + (attack ? -2.4 : 0.6), 1.2, 0.9, '#3a2320', 0, null);
   ellipse(ctx, hx + 2.6, hy - 1.6, 1.3, 1, '#f2c230', 0, '#1a1208', 0.4);
   ellipse(ctx, hx + 2.9, hy - 1.6, 0.45, 0.8, '#1a1208', 0, null);
+  ctx.restore();
+}
+
+// ───────────────────────────── wolf ─────────────────────────────
+
+const WOLF = { fur: '#8f9298', dark: '#4e5157', light: '#c3c5c8', cream: '#e9e6df', nose: '#1c1a1a' };
+
+/** Grey wolf: lean body, long legs, bushy tail, pointed ears and a long snout. */
+function paintWolf(ctx: Ctx, phase: number, attack: boolean): void {
+  const lift = attack ? -3.5 : Math.abs(Math.sin(phase)) * -1;
+  ctx.save();
+  ctx.translate(0, lift);
+  const swing = (o: number) => (attack ? 0 : Math.sin(phase + o) * 0.6);
+  const far = '#5e6167';
+  // Far legs.
+  if (attack) {
+    leg(ctx, 9, -12, 6.5, 6.5, 1.2, -0.2, 2.6, far, far);
+    leg(ctx, -9, -12, 6.5, 7, -0.9, 0.4, 2.8, far, far);
+  } else {
+    leg(ctx, 9, -12, 6, 6.5, swing(Math.PI), 0.2, 2.6, far, far);
+    leg(ctx, -9, -12, 6, 7, swing(0), 0.45, 2.8, far, far);
+  }
+  // Bushy tail hanging low (raised when attacking).
+  const sway = attack ? -4 : Math.sin(phase) * 1.5;
+  const tail = vGrad(ctx, -20, -6, [[0, WOLF.dark], [0.5, WOLF.fur], [1, WOLF.light]]);
+  ctx.save();
+  ctx.translate(-14, -15);
+  ctx.rotate((attack ? -0.5 : 0.45) + sway * 0.04);
+  ellipse(ctx, -6, 0, 7.5, 3, tail, 0);
+  ellipse(ctx, -12.5, 0.2, 1.8, 1.6, WOLF.dark, 0, null);
+  ctx.restore();
+  // Body: deep chest, tucked waist, darker saddle along the back.
+  ctx.save();
+  if (attack) {
+    ctx.translate(0, -14);
+    ctx.rotate(-0.14);
+    ctx.translate(0, 14);
+  }
+  const body = vGrad(ctx, -20, -7, [
+    [0, WOLF.dark],
+    [0.4, WOLF.fur],
+    [0.8, WOLF.light],
+    [1, WOLF.cream],
+  ]);
+  ctx.beginPath();
+  ctx.moveTo(-15, -15);
+  ctx.quadraticCurveTo(-14, -20.5, -4, -20);
+  ctx.quadraticCurveTo(8, -21.5, 13, -18.5);
+  ctx.quadraticCurveTo(15, -12, 10, -9.5);
+  ctx.quadraticCurveTo(0, -11, -9, -10);
+  ctx.quadraticCurveTo(-15, -10.5, -15, -15);
+  ctx.closePath();
+  ctx.fillStyle = body;
+  ctx.fill();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  // Saddle and fur tufts.
+  ctx.fillStyle = 'rgba(40,42,46,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(-3, -18.8, 8, 1.8, -0.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 0.5;
+  for (const fx of [-10, -6, -2, 2, 6]) {
+    ctx.beginPath();
+    ctx.moveTo(fx, -11.2);
+    ctx.lineTo(fx - 0.8, -12.8);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Near legs.
+  if (attack) {
+    leg(ctx, 10, -12.5, 7, 7, 1.4, -0.3, 3, WOLF.fur, WOLF.cream);
+    leg(ctx, -8, -12, 6.5, 7.5, -0.7, 0.5, 3.2, WOLF.fur, WOLF.cream);
+  } else {
+    leg(ctx, 10, -12, 6, 6.5, swing(0), 0.2, 3, WOLF.fur, WOLF.cream);
+    leg(ctx, -8, -12, 6, 7, swing(Math.PI), 0.45, 3.2, WOLF.fur, WOLF.cream);
+  }
+  // Neck ruff and head.
+  const hx = attack ? 18 : 16;
+  const hy = attack ? -21 : -21.5;
+  ellipse(ctx, hx - 3, hy + 3.5, 4.8, 4.6, vGrad(ctx, hy, hy + 8, [[0, WOLF.fur], [1, WOLF.cream]]), 0.3, null);
+  ellipse(ctx, hx, hy, 4.6, 4, vGrad(ctx, hy - 4, hy + 4, [[0, WOLF.dark], [0.45, WOLF.fur], [1, WOLF.light]]));
+  // Ears.
+  for (const ex of [-2.6, 0.6]) {
+    ctx.beginPath();
+    ctx.moveTo(hx + ex - 1.5, hy - 3);
+    ctx.lineTo(hx + ex - 0.2, hy - 8);
+    ctx.lineTo(hx + ex + 1.6, hy - 3);
+    ctx.closePath();
+    ctx.fillStyle = WOLF.dark;
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+  // Snout (open jaws when attacking).
+  if (attack) {
+    ctx.beginPath();
+    ctx.moveTo(hx + 2, hy + 0.5);
+    ctx.lineTo(hx + 10, hy - 1.8);
+    ctx.lineTo(hx + 9, hy + 4.5);
+    ctx.closePath();
+    ctx.fillStyle = '#6e1b1b';
+    ctx.fill();
+    ellipse(ctx, hx + 6, hy - 1.4, 4.4, 1.7, WOLF.light, -0.25);
+    ellipse(ctx, hx + 5.5, hy + 3.4, 3.6, 1.3, WOLF.cream, 0.35);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(hx + 8, hy - 0.4, 0.7, 1.4);
+    ctx.fillRect(hx + 6.6, hy + 1.9, 0.7, 1.2);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(hx + 2, hy - 1.6);
+    ctx.quadraticCurveTo(hx + 8.5, hy - 0.6, hx + 9.2, hy + 1);
+    ctx.quadraticCurveTo(hx + 6, hy + 2.8, hx + 2, hy + 2.6);
+    ctx.closePath();
+    ctx.fillStyle = vGrad(ctx, hy - 2, hy + 3, [[0, WOLF.fur], [1, WOLF.cream]]);
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+  ellipse(ctx, hx + (attack ? 10 : 9), hy + (attack ? -2 : 0.6), 1, 0.8, WOLF.nose, 0, null);
+  ellipse(ctx, hx + 1.8, hy - 1.2, 1, 0.7, '#f0c040', 0, '#1a1208', 0.35);
+  ellipse(ctx, hx + 2, hy - 1.2, 0.35, 0.6, '#1a1208', 0, null);
   ctx.restore();
 }
 
@@ -468,6 +596,33 @@ export function paintDen(species: Species): SpriteArt {
     ellipse(ctx, -2, 6, 2.6, 2, '#e9e2cc', 0, 'rgba(60,50,40,0.7)', 0.5);
     ellipse(ctx, -2.8, 6, 0.6, 0.5, '#3a3226', 0, null);
     ellipse(ctx, -1.2, 6, 0.6, 0.5, '#3a3226', 0, null);
+  } else if (species === 'wolf') {
+    // A trampled hollow in the snow under the pines, with bones and a few tufts of fur.
+    const ground = ctx.createRadialGradient(0, 0, 2, 0, 0, 28);
+    ground.addColorStop(0, 'rgba(150,160,175,0.85)');
+    ground.addColorStop(0.65, 'rgba(190,200,214,0.6)');
+    ground.addColorStop(1, 'rgba(210,220,232,0)');
+    ellipse(ctx, 0, 0, 29, 15, ground, 0, null);
+    ellipse(ctx, 0, 1, 15, 7, 'rgba(120,112,104,0.55)', 0, null);
+    for (let i = 0; i < 18; i++) {
+      // paw prints
+      const a = rand() * Math.PI * 2;
+      const r = 14 + rand() * 12;
+      ellipse(ctx, Math.cos(a) * r, Math.sin(a) * r * 0.5, 1.1, 0.7, 'rgba(110,120,136,0.6)', 0, null);
+    }
+    bone(ctx, -8, 1, 0.3);
+    bone(ctx, 7, -2, -0.9);
+    bone(ctx, 3, 4, 1.4, 0.7);
+    ctx.strokeStyle = 'rgba(120,120,124,0.8)';
+    ctx.lineWidth = 0.6;
+    for (let i = 0; i < 6; i++) {
+      const x = (rand() - 0.5) * 20;
+      const y = (rand() - 0.5) * 8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 1.5, y - 1);
+      ctx.stroke();
+    }
   } else if (species === 'scorpion') {
     // A burrow: a ring of piled sand round a dark hole, with pebbles and a bleached rib cage.
     ellipse(ctx, 0, 0, 22, 11, 'rgba(214,180,120,0.9)', 0, null);
@@ -538,7 +693,7 @@ function bone(ctx: Ctx, x: number, y: number, angle: number, scale = 1): void {
 /** All creature and den textures: creature_<species>_<0..3|attack>, den_<species>. */
 export function creatureTextures(): [string, SpriteArt][] {
   const out: [string, SpriteArt][] = [];
-  for (const species of ['tiger', 'scorpion', 'alligator'] as Species[]) {
+  for (const species of ['tiger', 'scorpion', 'alligator', 'wolf'] as Species[]) {
     for (let f = 0; f < CREATURE_FRAMES; f++) out.push([`creature_${species}_${f}`, paintCreature(species, f)]);
     out.push([`creature_${species}_attack`, paintCreature(species, 'attack')]);
     out.push([`den_${species}`, paintDen(species)]);

@@ -9,9 +9,10 @@ export const Terrain = {
   Mud: 4,
   Sand: 5,
   Rock: 6, // bare rock floor (hangar pads, paths)
+  Ice: 7, // frozen lakes and rivers: walkable, but slippery
 } as const;
 export type TerrainId = (typeof Terrain)[keyof typeof Terrain];
-export const TERRAIN_COUNT = 7;
+export const TERRAIN_COUNT = 8;
 
 /** Objects standing on the map. Each has its own position and size (not tied to tiles). */
 export const PropKind = {
@@ -55,7 +56,7 @@ export interface TerrainWarp {
   dy: Float32Array;
 }
 
-export type Environment = 'jungle' | 'desert' | 'swamp';
+export type Environment = 'jungle' | 'desert' | 'swamp' | 'snow';
 
 export interface TilePoint {
   tx: number;

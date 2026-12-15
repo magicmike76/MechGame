@@ -63,6 +63,7 @@ export const TERRAIN_SPEED_PILOT: Record<number, number> = {
   [Terrain.DeepWater]: 0.45, // swimming
   [Terrain.Mud]: 0.6,
   [Terrain.Sand]: 0.8,
+  [Terrain.Ice]: 1.05,
 };
 
 /** Speed multiplier for a pilot on foot standing at (x, y): terrain, slowed further inside bushes. */

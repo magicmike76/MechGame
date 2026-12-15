@@ -39,6 +39,13 @@ export const TRAINING_TARGET = {
 } as const;
 
 /** Repair rates on your own hangar pad (fraction of max health per second), after not being hit for a moment. */
+/**
+ * Ice (frozen lakes and rivers in the snow): you keep sliding the way you were going. Grip is how
+ * quickly speed and direction follow the controls (per second); on normal ground pilots turn at
+ * once and mechs use their own acceleration.
+ */
+export const ICE = { pilotGrip: 2.6, mechGrip: 0.22 };
+
 export const HANGAR_REPAIR = {
   mechPerSecond: 0.12,
   pilotPerSecond: 0.25,

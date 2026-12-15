@@ -425,7 +425,160 @@ function paintMushrooms(variant: number): SpriteArt {
   return { canvas: c, originX: bx / W, originY: by / H };
 }
 
-/** Every texture the desert and swamp need, keyed the way GameScene and decor look them up. */
+// ───────────────────────────── snow ─────────────────────────────
+
+const SNOW_ROCK: RockStyle = {
+  tones: [
+    ['#a4a9b2', '#757b86', '#474c56'],
+    ['#9ea2a6', '#70747a', '#44474c'],
+    ['#a8a69f', '#7a776f', '#4d4a44'],
+    ['#9aa3ad', '#6b7480', '#424a54'],
+  ],
+  // Snow lying on top instead of moss.
+  moss: 'all',
+  mossColors: ['rgba(246,250,255,0.95)', 'rgba(214,226,240,0.95)'],
+};
+
+const SNOW_BUSH = [
+  ['#1d3a2c', '#2b4f3b', '#d6e2ee', '#f6faff'],
+  ['#2a3a24', '#3c4f31', '#d2dde8', '#f4f8fc'],
+  ['#203630', '#2e4a41', '#cfdbe6', '#f2f7fb'],
+  ['#2c3422', '#3f4a30', '#d8e0e8', '#f8fbfe'],
+];
+
+/** Snow-laden pine: a straight trunk under stacked tiers of dark needles, each topped with snow. Variant 3 is a tall, narrow spruce. */
+function paintPine(variant: number): SpriteArt {
+  const W = 60;
+  const H = 92;
+  const bx = 30;
+  const by = 86;
+  const [c, ctx] = makeCanvas(W, H);
+  const rng = new Rng(11100 + variant * 23);
+  groundShadow(ctx, bx + 9, by - 1, 20, 6, 0.3);
+  const narrow = variant === 3;
+  // Trunk.
+  const trunk = ctx.createLinearGradient(bx - 3, 0, bx + 3, 0);
+  trunk.addColorStop(0, '#3a2a1e');
+  trunk.addColorStop(0.5, '#6b5039');
+  trunk.addColorStop(1, '#2a1e14');
+  ctx.fillStyle = trunk;
+  ctx.fillRect(bx - 2.6, by - 16, 5.2, 16);
+  const needles = [
+    ['#102a1e', '#1a3d2b', '#25523a'],
+    ['#14301f', '#1f4430', '#2c5b3f'],
+    ['#0f2a24', '#193f35', '#245447'],
+    ['#132b1d', '#1d3f29', '#2a5537'],
+  ][variant % 4];
+  const tiers = narrow ? 6 : 5;
+  const baseW = narrow ? 15 : 22;
+  const top = by - (narrow ? 82 : 74);
+  const bottom = by - 12;
+  for (let i = 0; i < tiers; i++) {
+    const f = i / (tiers - 1); // 0 = lowest tier
+    const yBase = bottom - (bottom - top) * f * 0.82;
+    const half = baseW * (1 - f * 0.78) * rng.float(0.92, 1.05);
+    const height = (bottom - top) * (narrow ? 0.3 : 0.34);
+    const tip = yBase - height;
+    // Needle mass: dark underside, lighter on the lit (left) side.
+    const g = ctx.createLinearGradient(bx - half, 0, bx + half, 0);
+    g.addColorStop(0, needles[2]);
+    g.addColorStop(0.55, needles[1]);
+    g.addColorStop(1, needles[0]);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(bx, tip);
+    // Ragged lower edge.
+    const steps = 7;
+    ctx.lineTo(bx + half, yBase);
+    for (let k = steps; k >= 0; k--) {
+      const x = bx - half + (2 * half * k) / steps;
+      ctx.lineTo(x, yBase + (k % 2 ? 2.2 : -0.2) + rng.float(-0.6, 0.6));
+    }
+    ctx.lineTo(bx - half, yBase);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(5,15,10,0.55)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    // Snow lying on the tier: a thick cap on the upper slopes, drips along the edge.
+    ctx.fillStyle = '#eef4fa';
+    ctx.beginPath();
+    ctx.moveTo(bx, tip - 0.5);
+    ctx.lineTo(bx + half * 0.82, yBase - height * 0.16);
+    ctx.quadraticCurveTo(bx + half * 0.4, yBase - height * 0.22, bx + half * 0.1, yBase - height * 0.34);
+    ctx.quadraticCurveTo(bx - half * 0.3, yBase - height * 0.18, bx - half * 0.9, yBase - height * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(170,196,222,0.7)'; // blue shade on the right of the snow
+    ctx.beginPath();
+    ctx.moveTo(bx + 0.5, tip);
+    ctx.lineTo(bx + half * 0.82, yBase - height * 0.16);
+    ctx.quadraticCurveTo(bx + half * 0.4, yBase - height * 0.22, bx + half * 0.1, yBase - height * 0.34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    for (let k = 0; k < 4; k++) {
+      const x = bx + rng.float(-half * 0.8, half * 0.5);
+      ctx.beginPath();
+      ctx.arc(x, yBase - height * 0.12 + rng.float(-1, 1), rng.float(0.8, 1.6), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Snow heaped round the foot of the trunk.
+  ctx.fillStyle = '#e6eef7';
+  ctx.beginPath();
+  ctx.ellipse(bx, by - 1, 8, 2.6, 0, Math.PI, 0);
+  ctx.fill();
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+/** Frosted shrub: dark needles poking out of a snow-covered mound. */
+function paintSnowShrub(variant: number): SpriteArt {
+  const art = paintBush(variant, SNOW_BUSH, false);
+  const ctx = art.canvas.getContext('2d')!;
+  const bx = art.originX * art.canvas.width;
+  const by = art.originY * art.canvas.height;
+  ctx.fillStyle = 'rgba(244,248,253,0.9)';
+  ctx.beginPath();
+  ctx.ellipse(bx, by - 1, 8, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  return art;
+}
+
+/** Bare twigs and dry stalks sticking out of the snow (ground decoration). */
+function paintTwigs(variant: number): SpriteArt {
+  const W = 18;
+  const H = 16;
+  const bx = 9;
+  const by = 13;
+  const [c, ctx] = makeCanvas(W, H);
+  const rng = new Rng(11500 + variant * 7);
+  ctx.fillStyle = 'rgba(120,140,170,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(bx + 1, by + 0.5, 5, 1.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineCap = 'round';
+  const n = rng.int(3, 6);
+  for (let i = 0; i < n; i++) {
+    const x = bx + rng.float(-4, 4);
+    const h = rng.float(4, 10);
+    const lean = rng.float(-2.5, 2.5);
+    ctx.strokeStyle = rng.chance(0.5) ? '#5b4a3a' : '#8a785e';
+    ctx.lineWidth = rng.float(0.6, 1.1);
+    ctx.beginPath();
+    ctx.moveTo(x, by);
+    ctx.quadraticCurveTo(x + lean * 0.4, by - h * 0.6, x + lean, by - h);
+    ctx.stroke();
+  }
+  // A little snow drifted against them.
+  ctx.fillStyle = '#f2f6fb';
+  ctx.beginPath();
+  ctx.ellipse(bx, by, 4.5, 1.6, 0, Math.PI, 0);
+  ctx.fill();
+  return { canvas: c, originX: bx / W, originY: by / H };
+}
+
+/** Every texture the desert, swamp and snow need, keyed the way GameScene and decor look them up. */
 export function biomeTextures(variants: number): [string, SpriteArt][] {
   const out: [string, SpriteArt][] = [];
   for (let v = 0; v < variants; v++) {
@@ -439,6 +592,10 @@ export function biomeTextures(variants: number): [string, SpriteArt][] {
     out.push([`swamp_bush${v}`, paintBush(v, SWAMP_BUSH, false)]);
     out.push([`lily${v}`, paintLily(v)]);
     out.push([`shroom${v}`, paintMushrooms(v)]);
+    out.push([`snow_tree${v}`, paintPine(v)]);
+    out.push([`snow_rock${v}`, paintRock(v, SNOW_ROCK)]);
+    out.push([`snow_bush${v}`, paintSnowShrub(v)]);
+    out.push([`twigs${v}`, paintTwigs(v)]);
   }
   return out;
 }

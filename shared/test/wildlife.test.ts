@@ -16,7 +16,7 @@ import {
 } from '../src/index.ts';
 import { emptyMap } from './helpers.ts';
 
-function openMap(size = 120, environment: 'jungle' | 'desert' | 'swamp' = 'jungle') {
+function openMap(size = 120, environment: 'jungle' | 'desert' | 'swamp' | 'snow' = 'jungle') {
   const map = emptyMap(size, size, 11);
   map.environment = environment;
   const a = Math.round(size * 0.15);
@@ -37,7 +37,7 @@ const hurt = (world: World, entity: Creature, amount: number, pilotId: number | 
   (world as unknown as { damage: (e: unknown, a: number, x: number, y: number, s: unknown) => void }).damage(entity, amount, entity.x, entity.y, { pilotId, weapon: 'test' });
 
 /** A world with one den; returns its first creature and a pilot standing far away (off its pad). */
-function wildWorld(environment: 'jungle' | 'desert' | 'swamp' = 'jungle') {
+function wildWorld(environment: 'jungle' | 'desert' | 'swamp' | 'snow' = 'jungle') {
   const map = openMap(120, environment);
   if (environment === 'swamp') {
     // A pond in the middle for the alligators.
@@ -74,7 +74,7 @@ function around(world: World, den: { x: number; y: number }, dist: number): { x:
 
 describe('wildlife dens', () => {
   it('places the right species for each environment, away from the hangars', () => {
-    for (const [env, species, seed] of [['jungle', 'tiger', 5], ['desert', 'scorpion', 6], ['swamp', 'alligator', 7]] as const) {
+    for (const [env, species, seed] of [['jungle', 'tiger', 5], ['desert', 'scorpion', 6], ['swamp', 'alligator', 7], ['snow', 'wolf', 8]] as const) {
       const map = generateMap(env, seed);
       const world = new World(map);
       world.addWildlife('few');
@@ -102,6 +102,18 @@ describe('wildlife dens', () => {
 });
 
 describe('creatures', () => {
+  it('wolves hunt as a pack of three: hurt one and the whole pack comes for you', () => {
+    const { world, pilot, c } = wildWorld('snow');
+    const pack = world.creatures.filter((o) => o.denId === c.denId);
+    expect(pack).toHaveLength(3);
+    nearDen(world, pilot, world.dens[0], 300);
+    hurt(world, c, 5, pilot.id);
+    for (const w of pack) {
+      expect(w.state).toBe('hunt');
+      expect(w.targetId).toBe(pilot.id);
+    }
+  });
+
   it('attack a pilot on foot who comes close', () => {
     const { world, pilot, den } = wildWorld();
     nearDen(world, pilot, den, 150);

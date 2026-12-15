@@ -7,6 +7,7 @@ const PROP_COLORS: Record<string, [string, string, string]> = {
   jungle: ['rgba(70,120,50,0.8)', 'rgba(22,58,22,0.95)', 'rgba(160,158,150,0.95)'],
   desert: ['rgba(120,118,70,0.8)', 'rgba(52,96,44,0.95)', 'rgba(150,92,58,0.95)'],
   swamp: ['rgba(48,72,36,0.8)', 'rgba(20,40,24,0.95)', 'rgba(110,112,100,0.95)'],
+  snow: ['rgba(96,124,110,0.8)', 'rgba(30,62,48,0.95)', 'rgba(120,124,132,0.95)'],
 };
 
 /** Corner minimap: the whole map at 1 pixel per tile, with player, target and view markers. */

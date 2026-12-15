@@ -629,3 +629,43 @@ describe('fair shots', () => {
     expect(Math.abs(fromAbove - fromBelow) / fromAbove).toBeLessThan(0.05);
   });
 });
+
+describe('ice', () => {
+  const icyWorld = () => {
+    const map = openMap();
+    for (let y = 30; y < 60; y++) for (let x = 10; x < 70; x++) map.terrain[y * map.width + x] = Terrain.Ice;
+    const world = new World(map);
+    const p = world.addPilot(0, 'A');
+    return { world, p };
+  };
+
+  it('a pilot slides on after letting go of the keys, and stops at once on snow', () => {
+    const slide = (ice: boolean) => {
+      const { world, p } = icyWorld();
+      Object.assign(p, { x: 20 * 16, y: (ice ? 45 : 70) * 16, spawnShield: 0 });
+      run(world, new Map([[p.id, input({ moveX: 1 })]]), 1);
+      const x = p.x;
+      run(world, new Map([[p.id, input()]]), 0.4);
+      return p.x - x;
+    };
+    expect(slide(true)).toBeGreaterThan(25);
+    expect(slide(false)).toBeLessThan(1);
+  });
+
+  it('a mech is slow to turn and stop on ice', () => {
+    const { world, p } = icyWorld();
+    world.addHangarRoster(0);
+    const m = world.mechs.find((m) => m.classId === 'warden')!;
+    const drive = (y: number) => {
+      Object.assign(m, { x: 20 * 16, y, vx: 0, vy: 0, pilotId: p.id, altitude: 0 });
+      Object.assign(p, { mechId: m.id, x: m.x, y: m.y });
+      run(world, new Map([[p.id, input({ moveX: 1 })]]), 1.5);
+      const before = Math.hypot(m.vx, m.vy);
+      run(world, new Map([[p.id, input()]]), 0.5);
+      // Share of its speed still left half a second after letting go.
+      return Math.hypot(m.vx, m.vy) / before;
+    };
+    expect(drive(45 * 16)).toBeGreaterThan(0.5);
+    expect(drive(70 * 16)).toBeLessThan(0.2);
+  });
+});

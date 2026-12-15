@@ -148,6 +148,7 @@ Non-mech creatures native to each environment that **attack everyone**, whatever
 - **Jungle: tigers.** Fast pouncers that stalk from the undergrowth and go for pilots on foot.
 - **Desert: scorpions.** Armoured, come up out of the sand in groups, poison sting that slows.
 - **Swamp: alligators.** Lurk under water/mud, ambush anything wading through, drag pilots under.
+- **Snow: wolves.** Always a pack of three from a den among the pines. When one goes for something, or gets shot, the whole pack comes. Quick, with a short lunge; each bite is light, three at once are not.
 
 **Built:**
 - Lobby setting **Wildlife: Off / A few dens / Lots of dens** (default a few; about 4 or 7 dens on a normal map, 2–4 creatures each). Each map gets the creature of its environment.
@@ -167,12 +168,13 @@ All environments share the same structure: a tile-based **ground layer** (affect
 - **Trees can be shot down.** Health grows with size (a small tree takes ~2 pistol hits, a big one ~8; mech weapons much fewer). A destroyed tree topples away from the shooter and leaves a stump that doesn't block. **Rocks can never be destroyed.**
 - **Ground with depth:** hill shading from the terrain's elevation, curved natural boundaries, earth banks dropping into water, shoreline foam, water darkening with depth, animated ripples, and upright grass tufts, reeds, ferns and flowers.
 - **Only the trunk or rock base blocks movement and bullets.** Canopies don't block, so the map stays open (about 1% of the jungle is blocked). Bushes and pebbles slow pilots but never block.
-- Each environment is a small settings table (`JUNGLE`, `DESERT`, `SWAMP` in `shared/src/map/biomes.ts`): how the ground is laid out, rivers and pools, and how many groves, outcrops and thickets it gets.
+- Each environment is a small settings table (`JUNGLE`, `DESERT`, `SWAMP`, `SNOW` in `shared/src/map/biomes.ts`): how the ground is laid out, rivers and pools, and how many groves, outcrops and thickets it gets.
 
 | Terrain | Effect |
 |---|---|
 | Grass/dirt | Normal speed |
-| Sand (dunes) | −35% speed for mechs, −20% for pilots |
+| Sand (dunes) and deep snow | −35% speed for mechs, −20% for pilots |
+| Ice (frozen lakes, snow) | Normal speed (+5% pilots), but slippery: you slide on, turn and stop slowly |
 | Shallow water | −25% mechs, −30% pilots |
 | Deep water | −50% mechs (they wade, jetpacks fly over), pilots swim at −55% |
 | Mud | −40% mechs (Titan immune), −40% pilots |
@@ -180,6 +182,7 @@ All environments share the same structure: a tile-based **ground layer** (affect
 
 **Jungle** ✅: tree groves (incl. palms), mossy rock outcrops, bush thickets, rivers, lakes and mud. Plenty of cover without being a maze.
 **Desert** ✅: mostly open, sun-baked cracked earth with long dunes of soft sand (slow), big red sandstone outcrops, saguaro cacti, dead trees and dry scrub, and a few small oases with palms, reeds and a green ring. Long sight lines favour rockets. (Ruins later.)
+**Snow** ✅: open snowfields, drifts of deep snow (slow, like sand), wind-scoured frozen ground, stands of snow-laden pines, snow-capped rocks and frosted shrubs. Lakes and rivers are **frozen solid**: you can walk and drive across them, but ice is **slippery**: pilots and mechs keep sliding, and turn and stop slowly. Light snow falls (never thick enough to hide anything). Wolf packs.
 **Swamp** ✅: water everywhere: pools, sluggish channels and murky lakes, wide mud flats, moss-hung cypress trees and stilt-rooted mangroves standing in the shallows, dark mossy rocks, lily pads, reeds and mushrooms. Slow going for everyone. (Fog later.)
 
 Ground boundaries are rounded: the ground type at any point is a weighted vote of the four nearest tiles plus a gentle noise warp, so ponds and dunes get natural outlines instead of square steps. Gameplay uses exactly the same lookup as the picture.
@@ -224,7 +227,7 @@ Map creation options:
 - **Built:** all sound is made in the browser with the Web Audio API (`client/src/audio/`): no audio files to download or license. Each effect is a small synthesizer recipe (noise, oscillators, filters, envelopes), built once in the background after the first click (all ~65 in about half a second, usually while still in the lobby). Frequent sounds come in 2–4 variants plus a little random pitch, so repeats don't sound mechanical.
 - **Effects:** gunfire by weapon (pilot rifle, light and heavy machine guns, shotgun, cannon, rockets, grenades, railgun, plasma, EMP, mines, sticky bombs, turrets, flak), explosions by size, impacts by surface (metal, rock ricochet, wood, dirt, water), mech footsteps by weight, pilot footsteps, jetpack and thruster loops, boarding, power-up, recall, pickups, healing, level-up, hit and kill confirmations, CTF horns, creature growls and attacks, building, selling, tesla, hangar alarm, raid horn, countdown, victory and defeat.
 - **On the map:** sounds get quieter with distance from the middle of the screen and pan left/right; your own sounds play at full volume. Limits per sound and overall (48 at once) keep big fights clean, and a compressor keeps them loud without clipping.
-- **Ambience** per environment (jungle insects and birds, desert wind, swamp frogs).
+- **Ambience** per environment (jungle insects and birds, desert wind, swamp frogs, cold snow wind).
 - **Music,** composed as it plays: a calm theme in the menus, a driving one (108 BPM, D minor) in matches with drums, bass, pads, arpeggio and a lead line; the arrangement changes every 8 bars. It stops at the final whistle for the victory/defeat fanfare.
 - **Settings:** music and effects volume in the lobby (saved in the browser); **V** mutes everything anywhere.
 
@@ -247,7 +250,7 @@ Map creation options:
 - **Guns**: every shot has a muzzle flash (hot core, flame cone, sparks). Bullets and cannon shells leave glowing tracers. Rockets trail exhaust flame and a smoke plume. Ricochets throw sparks.
 - **Mechs** flash white when hit (at most every 0.2 s, so steady fire doesn't strobe), then glow red briefly. Weapons kick back when fired: the arm in side view, the whole body in front and back views. Walk cycles have 8 frames.
 - **A destroyed mech** blows up, then has 2–3 more blasts as its ammo cooks off. The wreck burns for a few seconds and smokes until it fades.
-- **Screen**: each biome has a light colour grade (warm desert, muted swamp, lush jungle) and a soft vignette. Damage shows as soft red edges, brightest toward where the hit came from.
+- **Screen**: each biome has a light colour grade (warm desert, muted swamp, lush jungle, cold snow) and a soft vignette. Damage shows as soft red edges, brightest toward where the hit came from.
 
 ## 7f. Balance
 

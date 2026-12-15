@@ -220,4 +220,5 @@ export const TERRAIN_SPEED_MECH: Record<number, number> = {
   [Terrain.DeepWater]: 0.5,
   [Terrain.Mud]: 0.6,
   [Terrain.Sand]: 0.65,
+  [Terrain.Ice]: 1,
 };

@@ -74,7 +74,7 @@ export class Fx {
   }
 
   setEnvironment(env: Environment): void {
-    this.leafColors = env === 'desert' ? [0x6d8f4a, 0xa89a62] : env === 'swamp' ? [0x3f5a2a, 0x8a9474] : [0x4f8a35, 0x77a84a];
+    this.leafColors = env === 'desert' ? [0x6d8f4a, 0xa89a62] : env === 'swamp' ? [0x3f5a2a, 0x8a9474] : env === 'snow' ? [0x2f5a40, 0xeef4f8] : [0x4f8a35, 0x77a84a];
   }
 
   get objects(): Phaser.GameObjects.GameObject[] {

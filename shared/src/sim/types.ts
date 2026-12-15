@@ -60,6 +60,9 @@ export interface Pilot {
   fireCooldown: number;
   /** True while the pilot is moving (used for the walk animation). */
   moving: boolean;
+  /** Current walking velocity (px/s): it only lags behind the controls on ice. */
+  vx: number;
+  vy: number;
   /** The mech this pilot is driving, if any. */
   mechId: number | null;
   /** Brief protection after respawning (seconds left). */

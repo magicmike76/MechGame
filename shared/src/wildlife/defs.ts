@@ -7,8 +7,8 @@ import { Terrain } from '../map/types.ts';
  * give up when the prey gets too far from the den, and come back a while after being killed.
  */
 
-export type Species = 'tiger' | 'scorpion' | 'alligator';
-export const SPECIES_IDS: readonly Species[] = ['tiger', 'scorpion', 'alligator'];
+export type Species = 'tiger' | 'scorpion' | 'alligator' | 'wolf';
+export const SPECIES_IDS: readonly Species[] = ['tiger', 'scorpion', 'alligator', 'wolf'];
 
 export type WildlifeLevel = 'off' | 'few' | 'many';
 export const WILDLIFE_LEVELS: readonly WildlifeLevel[] = ['off', 'few', 'many'];
@@ -46,6 +46,8 @@ export interface CreatureDef {
   spit?: { range: number; damage: number; interval: number; speed: number };
   /** Alligator: grabs a pilot and holds it in place for a moment. */
   grab?: { seconds: number };
+  /** Wolf: when one of the pack goes for something (or is hurt), the rest of its den join in. */
+  packHunt?: boolean;
   /** Creatures per den for each lobby setting. */
   pack: Record<Exclude<WildlifeLevel, 'off'>, number>;
   /** Where its den goes. */
@@ -120,12 +122,36 @@ export const CREATURES: Record<Species, CreatureDef> = {
     den: 'water',
     respawnSeconds: 60,
   },
+  wolf: {
+    species: 'wolf',
+    name: 'Wolf',
+    maxHp: 80,
+    radius: 11,
+    height: 19,
+    speed: 165,
+    terrainSpeed: { [W.Sand]: 0.85, [W.Ice]: 0.9 },
+    terrainCost: { [W.Sand]: 1.2, [W.Ice]: 1.1 },
+    sight: 380,
+    leash: 820,
+    reach: 9,
+    damage: 7,
+    interval: 0.75,
+    mechScale: 0.8,
+    mechReluctance: 1.6,
+    pounce: { range: 100, speed: 2.6, seconds: 0.25, cooldown: 3 },
+    packHunt: true,
+    // Always a pack of three ("lots" makes more packs, not bigger ones).
+    pack: { few: 3, many: 3 },
+    den: 'grove',
+    respawnSeconds: 60,
+  },
 };
 
 export const SPECIES_FOR: Record<Environment, Species> = {
   jungle: 'tiger',
   desert: 'scorpion',
   swamp: 'alligator',
+  snow: 'wolf',
 };
 
 export const WILDLIFE = {

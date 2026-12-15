@@ -1,4 +1,4 @@
-import { FLAG, HANGAR_REPAIR, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
+import { FLAG, HANGAR_REPAIR, ICE, HEALTH_POD, PILOT, PILOT_JETPACK, SIDEARM, TRAINING_TARGET } from '../constants.ts';
 import { removeProp } from '../map/connectivity.ts';
 import { BIOMES, HANGAR_PAD } from '../map/biomes.ts';
 import {
@@ -26,7 +26,7 @@ import {
   siegeScale,
   upgradeCost,
 } from '../base/defs.ts';
-import { type GameMap, type Prop, PropKind, Terrain, inBounds, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter, tileIndex } from '../map/types.ts';
+import { type GameMap, type Prop, PropKind, TERRAIN_COUNT, Terrain, inBounds, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter, tileIndex } from '../map/types.ts';
 import {
   BOARD_REACH,
   BOARDING_SECONDS,
@@ -155,6 +155,8 @@ export class World {
       respawnTimer: 0,
       fireCooldown: 0,
       moving: false,
+      vx: 0,
+      vy: 0,
       mechId: null,
       spawnShield: 0,
       altitude: 0,
@@ -554,6 +556,8 @@ export class World {
       pilot.x = mech.x;
       pilot.y = mech.y;
       pilot.moving = false;
+      pilot.vx = 0;
+      pilot.vy = 0;
       if (input?.interact && mech.altitude <= 2) this.exitMech(pilot, mech);
       else if (input?.build) this.useBuildKey(pilot, input.build);
       return;
@@ -564,6 +568,8 @@ export class World {
       const target = this.mechById(pilot.boarding.mechId);
       pilot.boarding.remaining -= dt;
       pilot.moving = false;
+      pilot.vx = 0;
+      pilot.vy = 0;
       if (!target || !target.alive) {
         pilot.boarding = null;
         return;
@@ -596,6 +602,8 @@ export class World {
     this.updatePilotJetpack(pilot, input, dt);
     if (!input) {
       pilot.moving = false;
+      pilot.vx = 0;
+      pilot.vy = 0;
       return;
     }
 
@@ -622,16 +630,29 @@ export class World {
       mx = 0;
       my = 0;
     }
-    pilot.moving = len > 0.01 && pilot.held <= 0;
     pilot.angle = input.aimAngle;
+    // Flying over the ground ignores mud, water and bushes.
+    const poison = pilot.poisoned > 0 ? (CREATURES.scorpion.poison?.slow ?? 1) : 1;
+    const ground = pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y) * this.tarSlow(pilot.x, pilot.y, pilot.team);
+    const speed = PILOT.speed * poison * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * ground;
+    // On ice your feet slip: you keep sliding and only slowly change course or stop.
+    const icy = pilot.altitude <= 4 && terrainAtPoint(this.map, pilot.x, pilot.y) === Terrain.Ice;
+    const k = icy ? Math.min(1, ICE.pilotGrip * dt) : 1;
+    pilot.vx += (mx * speed - pilot.vx) * k;
+    pilot.vy += (my * speed - pilot.vy) * k;
+    pilot.moving = Math.hypot(pilot.vx, pilot.vy) > 3;
     if (pilot.moving) {
-      // Flying over the ground ignores mud, water and bushes.
-      const poison = pilot.poisoned > 0 ? (CREATURES.scorpion.poison?.slow ?? 1) : 1;
-      const ground = pilot.altitude > 4 ? 1.1 : pilotSpeedFactor(this.map, pilot.x, pilot.y) * this.tarSlow(pilot.x, pilot.y, pilot.team);
-      const speed = PILOT.speed * poison * (this.hasPerk(pilot, 'sprinter') ? 1.12 : 1) * ground;
-      const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, mx * speed * dt, my * speed * dt);
+      const p = moveCircle(this.map, pilot.x, pilot.y, pilot.radius, pilot.vx * dt, pilot.vy * dt);
+      // Bumping into something stops the slide.
+      if (dt > 0) {
+        pilot.vx = (p.x - pilot.x) / dt;
+        pilot.vy = (p.y - pilot.y) / dt;
+      }
       pilot.x = p.x;
       pilot.y = p.y;
+    } else {
+      pilot.vx = 0;
+      pilot.vy = 0;
     }
     if (this.structures.length > 0) this.pushOutOfStructures(pilot, pilot.radius, pilot.team, pilot.altitude);
     this.pushOutOfMechs(pilot);
@@ -1028,6 +1049,8 @@ export class World {
     if (!flying && this.structures.length > 0) terrainFactor *= this.tarSlow(mech.x, mech.y, this.mechTeam(mech));
     let speed = def.speed * (1 + mech.upgrades.speed * UPGRADES.speed.perLevel) * (flying ? 1.15 : terrainFactor) * (stunned ? 0.6 : 1) * (carrying ? FLAG.carrierSpeed : 1);
     let accel = def.acceleration;
+    // Ice: the legs slip, so a mech slides on and turns or stops only slowly.
+    if (!flying && ground === Terrain.Ice) accel *= ICE.mechGrip;
     if (mech.boosting && thr) {
       speed *= thr.speedMultiplier;
       accel *= 2.2;
@@ -1750,6 +1773,17 @@ export class World {
     return best;
   }
 
+  /** A wolf calls its pack: the others from its den that aren't busy go for the same prey. */
+  private rallyPack(c: Creature, targetId: number): void {
+    for (const o of this.creatures) {
+      if (o === c || !o.alive || o.denId !== c.denId || o.state === 'raid') continue;
+      if (o.state === 'hunt' && o.targetId !== null && this.creaturePrey(o.targetId)) continue;
+      if (o.targetId !== targetId) o.attackCooldown = Math.max(o.attackCooldown, 0.5);
+      o.state = 'hunt';
+      o.targetId = targetId;
+    }
+  }
+
   private updateCreature(c: Creature, den: Den, def: CreatureDef, dt: number): void {
     c.attackCooldown = Math.max(0, c.attackCooldown - dt);
     c.spitCooldown = Math.max(0, c.spitCooldown - dt);
@@ -1772,8 +1806,10 @@ export class World {
     if (prey) {
       // A moment's wind-up before the first bite at new prey.
       if (c.targetId !== prey.entity.id) c.attackCooldown = Math.max(c.attackCooldown, 0.5);
+      const fresh = c.targetId !== prey.entity.id;
       c.state = 'hunt';
       c.targetId = prey.entity.id;
+      if (fresh && def.packHunt) this.rallyPack(c, prey.entity.id);
     } else if (c.state === 'hunt') {
       c.state = 'return';
       c.targetId = null;
@@ -1925,6 +1961,7 @@ export class World {
       if (prey && !this.nearAnyPad(prey.x, prey.y) && Math.hypot(prey.x - den.x, prey.y - den.y) < def.leash * 1.25) {
         c.state = 'hunt';
         c.targetId = prey.entity.id;
+        if (def.packHunt) this.rallyPack(c, prey.entity.id);
       }
     }
     if (c.hp > 0) return;
@@ -2769,8 +2806,8 @@ const CREATURE_MOVERS = new Map<Species, Mover>();
 function creatureMover(def: CreatureDef): Mover {
   let mover = CREATURE_MOVERS.get(def.species);
   if (!mover) {
-    const cost = new Float32Array(8).fill(1);
-    for (let t = 0; t < 8; t++) cost[t] = def.terrainCost[t] ?? 1;
+    const cost = new Float32Array(TERRAIN_COUNT).fill(1);
+    for (let t = 0; t < TERRAIN_COUNT; t++) cost[t] = def.terrainCost[t] ?? 1;
     mover = { radius: def.radius, cost };
     CREATURE_MOVERS.set(def.species, mover);
   }

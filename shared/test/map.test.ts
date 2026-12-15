@@ -93,6 +93,12 @@ describe('environments look and play differently', () => {
     expect(share('swamp', Terrain.Mud)).toBeGreaterThan(share('jungle', Terrain.Mud) * 2);
   });
 
+  it('snow has frozen lakes (no open water) and drifts of deep snow', () => {
+    expect(water('snow')).toBe(0);
+    expect(share('snow', Terrain.Ice)).toBeGreaterThan(0.05);
+    expect(share('snow', Terrain.Sand)).toBeGreaterThan(0.08);
+  });
+
   it('swamp trees can stand in shallow water, jungle trees cannot', () => {
     const inShallows = (env: Environment) => {
       const m = generateMap(env, 4);
