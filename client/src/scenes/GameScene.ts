@@ -243,6 +243,8 @@ export class GameScene extends Phaser.Scene {
   private worldOverlay!: Phaser.GameObjects.Graphics;
   private waterFx!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Graphics;
+  /** Dashed outline of the player's home base (where repairs happen); brightens while healing. */
+  private homeArea: Phaser.GameObjects.Container | null = null;
   private infoText!: Phaser.GameObjects.Text;
   private scoreText!: Phaser.GameObjects.Text;
   private helpPanel!: Panel;
@@ -1314,6 +1316,37 @@ export class GameScene extends Phaser.Scene {
     return objects;
   }
 
+  /** A dashed outline around the home base, where mechs repair and pilots heal. */
+  private buildHomeArea(slot: number, color: number, team: number): Phaser.GameObjects.Container {
+    const r = this.world.homeBaseRect(slot);
+    const g = this.add.graphics();
+    g.fillStyle(color, 0.05).fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    g.lineStyle(2, color, 0.7);
+    const dash = 10;
+    const gap = 7;
+    const line = (x0: number, y0: number, x1: number, y1: number) => {
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      for (let d = 0; d < len; d += dash + gap) {
+        const a = d / len;
+        const b = Math.min(1, (d + dash) / len);
+        g.lineBetween(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b);
+      }
+    };
+    line(r.x0, r.y0, r.x1, r.y0);
+    line(r.x1, r.y0, r.x1, r.y1);
+    line(r.x1, r.y1, r.x0, r.y1);
+    line(r.x0, r.y1, r.x0, r.y0);
+    // Label on the side that faces the middle of the map.
+    const front = -this.world.padBack(slot);
+    const label = this.add
+      .text((r.x0 + r.x1) / 2, front > 0 ? r.y1 - 7 : r.y0 + 7, '+ REPAIR AREA +', { fontFamily: FONT, fontSize: '9px', color: teamColor(team), fontStyle: 'bold' })
+      .setOrigin(0.5)
+      .setResolution(4)
+      .setAlpha(0.85);
+    this.homeArea = this.add.container(0, 0, [g, label]).setDepth(DEPTH_GROUND_MARKINGS).setAlpha(0.6);
+    return this.homeArea;
+  }
+
   /** Hangar pads with a marked bay for each of the five mechs. */
   private buildHangars(): Phaser.GameObjects.GameObject[] {
     const objects: Phaser.GameObjects.GameObject[] = [];
@@ -1339,6 +1372,7 @@ export class GameScene extends Phaser.Scene {
         .setResolution(4)
         .setDepth(DEPTH_GROUND_MARKINGS);
       objects.push(g, label);
+      if (slot === this.player.slot) objects.push(this.buildHomeArea(slot, color, team));
     });
     for (const mech of this.world.mechs) {
       const p = this.world.bayPosition(mech.homeSlot, mech.bay);
@@ -2308,6 +2342,10 @@ export class GameScene extends Phaser.Scene {
     } else if (!mech && p.alive && farFromHome) {
       this.promptText.setText('On foot and far from home?  Double-tap R to jump back to your hangar').setVisible(true);
     } else this.promptText.setVisible(false);
+    if (this.homeArea) {
+      const healing = mech ? mech.repairing && mech.homeSlot === p.slot : p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.slot, p.x, p.y);
+      this.homeArea.setAlpha(healing ? 0.85 + 0.15 * Math.sin(now / 160) : 0.6);
+    }
 
     let ground = TERRAIN_NAMES[terrainAtPoint(this.map, p.x, p.y)] ?? '';
     if (!mech && inBush(this.map, p.x, p.y)) ground += ' + bushes';

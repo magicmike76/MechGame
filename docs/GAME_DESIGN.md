@@ -34,7 +34,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - **Hangars are safe**: a pilot on foot on their own hangar pad can't be hurt, and empty mechs parked on their home pad can't be damaged. This stops spawn camping.
 - **No friendly fire**: teammates' shots pass through each other.
 - **Return home**: double-tap **R** (or **Home**) on foot to jump straight back to your own hangar. Useful when your mech is destroyed far from base.
-- **Hangar repair**: a mech anywhere in its owner's home base (the hangar pad and 5 tiles around it) repairs 12% of its armour per second, always: moving, flying or under fire. Pilots on foot there heal 25% a second.
+- **Hangar repair**: a mech anywhere in its owner's home base (the hangar pad and 5 tiles around it, marked on the ground with a dashed "repair area" outline that glows while repairing) repairs 12% of its armour per second, always: moving, flying or under fire. Pilots on foot there heal 25% a second.
 - **Health pods** are scattered around the map. Touching one heals a hurt pilot or mech: green pods (75%) restore half health, gold pods (25%) restore full health. A used pod reappears at a new random spot 12–30 s later. Players at full health don't use them up.
 
 ## 3. The Five Mechs

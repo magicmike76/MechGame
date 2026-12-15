@@ -391,10 +391,18 @@ export class World {
 
   /** Inside a slot's home base (its hangar pad and a little around it), where repairs happen. */
   inHomeBase(slot: number, x: number, y: number): boolean {
+    const r = this.homeBaseRect(slot);
+    return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+  }
+
+  /** The home base area (where repairs happen), in pixels. */
+  homeBaseRect(slot: number): { x0: number; y0: number; x1: number; y1: number } {
     const spawn = this.spawnPoint(slot);
     const ts = this.map.tileSize;
     const m = HANGAR_REPAIR.marginTiles;
-    return Math.abs(x - spawn.x) <= (HANGAR_PAD.halfWidth + 0.5 + m) * ts && Math.abs(y - spawn.y) <= (HANGAR_PAD.halfHeight + 0.5 + m) * ts;
+    const hw = (HANGAR_PAD.halfWidth + 0.5 + m) * ts;
+    const hh = (HANGAR_PAD.halfHeight + 0.5 + m) * ts;
+    return { x0: spawn.x - hw, y0: spawn.y - hh, x1: spawn.x + hw, y1: spawn.y + hh };
   }
 
   /** A pilot on foot on their own hangar pad is safe (no spawn camping). */
