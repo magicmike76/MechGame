@@ -241,6 +241,14 @@ Map creation options:
 - Lobby: Play online, Settings and Controls buttons under Start.
 - **Top 10:** online matches the host ends early aren't saved (the results say so), so a win can't be banked by ending a match while ahead.
 
+## 7e. Effects & Animation
+
+- **Explosions** play in stages: a white-hot flash, a fireball cooling from yellow to deep red, a shockwave ring along the ground, sparks and debris thrown in arcs, flames burning down into soot, then grey smoke and drifting embers. A scorch mark stays on the ground.
+- **Guns**: every shot has a muzzle flash (hot core, flame cone, sparks). Bullets and cannon shells leave glowing tracers. Rockets trail exhaust flame and a smoke plume. Ricochets throw sparks.
+- **Mechs** flash white when hit (at most every 0.2 s, so steady fire doesn't strobe), then glow red briefly. Weapons kick back when fired: the arm in side view, the whole body in front and back views. Walk cycles have 8 frames.
+- **A destroyed mech** blows up, then has 2–3 more blasts as its ammo cooks off. The wreck burns for a few seconds and smokes until it fades.
+- **Screen**: each biome has a light colour grade (warm desert, muted swamp, lush jungle) and a soft vignette. Damage shows as soft red edges, brightest toward where the hit came from.
+
 ## 8. Technology (Recommendation)
 
 | Layer | Choice | Why |

@@ -28,7 +28,7 @@ export type MechView = 'front' | 'side' | 'back';
 
 /** Texture pixels per world pixel. Sprites must be shown at 1 / ART_RES scale. */
 export const ART_RES = 2;
-export const WALK_FRAMES = 4;
+export const WALK_FRAMES = 8;
 export const MECH_VIEWS: MechView[] = ['front', 'side', 'back'];
 
 /** Points are measured from the feet: x forward (side view) or right (front view), y up (world px). */

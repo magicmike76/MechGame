@@ -143,6 +143,10 @@ interface MechView {
   /** How far it has sunk into deep water (px), smoothed. */
   sink: number;
   wadeTimer: number;
+  /** Weapon kick-back (px), springs back to 0. */
+  recoil: number;
+  /** When the last white hit flash started (ms), so steady fire doesn't strobe. */
+  flashAt: number;
 }
 
 /** A short scripted move of a pilot sprite: climbing down from a cockpit or being thrown out. */
@@ -493,6 +497,7 @@ export class GameScene extends Phaser.Scene {
       this.buildPanel.container,
     ];
     this.uiCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
+    this.gradeCamera(cam);
     cam.ignore(hudObjects);
     this.uiCamera.ignore(worldObjects);
 
@@ -835,6 +840,9 @@ export class GameScene extends Phaser.Scene {
       case 'explosion':
         this.scorch(event.x, event.y, event.radius);
         break;
+      case 'shot':
+        this.kickBack(event.ownerId, event.kind);
+        break;
       case 'hit':
         this.onHit(event);
         break;
@@ -1145,6 +1153,37 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: text, y: text.y - 16, alpha: 0, delay: 250, duration: 650, onComplete: () => text.destroy() });
   }
 
+  /** A light colour grade per biome and a soft vignette on the world (the HUD camera is left alone). */
+  private gradeCamera(cam: Phaser.Cameras.Scene2D.Camera): void {
+    if (!cam.postFX) return; // Canvas renderer: no post effects.
+    cam.postFX.clear();
+    const env = this.map.environment;
+    const grade = cam.postFX.addColorMatrix();
+    if (env === 'desert') {
+      grade.saturate(0.08);
+      grade.multiply([1.04, 0, 0, 0, 0.01, 0, 1, 0, 0, 0, 0, 0, 0.93, 0, 0, 0, 0, 0, 1, 0], true);
+    } else if (env === 'swamp') {
+      grade.saturate(-0.12);
+      grade.multiply([0.96, 0, 0, 0, 0, 0, 1.02, 0, 0, 0, 0, 0, 0.96, 0, 0.01, 0, 0, 0, 1, 0], true);
+    } else {
+      grade.saturate(0.1);
+      grade.contrast(0.04, true);
+    }
+    cam.postFX.addVignette(0.5, 0.5, 0.9, 0.28);
+  }
+
+  /** Weapon recoil on the mech that fired. */
+  private kickBack(ownerId: number, kind: string): void {
+    const amount = kind === 'shell' || kind === 'rail' ? 4 : kind === 'rocket' || kind === 'grenade' || kind === 'plasma' || kind === 'emp' ? 2.5 : kind === 'bullet' ? 1.2 : 0;
+    if (!amount) return;
+    for (const m of this.world.mechs) {
+      if (m.pilotId !== ownerId && m.id !== ownerId) continue;
+      const v = this.mechViews.get(m.id);
+      if (v) v.recoil = Math.min(5, v.recoil + amount);
+      return;
+    }
+  }
+
   private onMechDestroyed(event: Extract<GameEvent, { type: 'mechDestroyed' }>): void {
     const mech = this.world.mechById(event.mechId);
     const view = this.mechViews.get(event.mechId);
@@ -1159,6 +1198,16 @@ export class GameScene extends Phaser.Scene {
     );
     this.tweens.add({ targets: wreck, alpha: 0, delay: 7000, duration: 2500, onComplete: () => wreck.destroy() });
     this.wrecks.push({ x: mech.x, y: mech.y - mech.def.height * 0.5, until: this.time.now + 8000, size: mech.def.radius / 12 });
+    // A few secondary blasts as the ammo and fuel cook off.
+    const r = mech.def.radius;
+    const { x, y } = mech;
+    const h = mech.def.height;
+    for (let i = 0; i < 3; i++) {
+      this.time.delayedCall(140 + i * 170 + Math.random() * 80, () => {
+        this.fx.explosion(x + (Math.random() * 2 - 1) * r * 0.8, y - h * (0.2 + Math.random() * 0.5), r * (0.6 + Math.random() * 0.4));
+        this.sounds.event({ type: 'explosion', x, y, radius: r * 0.5 });
+      });
+    }
     if (prefs.screenShake) this.cameras.main.shake(250, mech.pilotId === this.player.id || event.pilotId === this.player.id ? 0.012 : 0.004);
     // The pilot is thrown out of the cockpit.
     if (event.pilotId !== null) {
@@ -1326,6 +1375,8 @@ export class GameScene extends Phaser.Scene {
       tag: this.nameTag(),
       sink: 0,
       wadeTimer: 0,
+      recoil: 0,
+      flashAt: -1e9,
     };
     this.mechViews.set(m.id, view);
     return [view.shadow, view.body, view.trim, view.arm, view.armTrim, view.tag];
@@ -1393,11 +1444,14 @@ export class GameScene extends Phaser.Scene {
       const onGround = lift < 2;
       const wading = onGround && terrainAtPoint(this.map, m.x, m.y) === Terrain.DeepWater;
       v.sink += ((wading ? m.def.height * 0.2 : 0) - v.sink) * Math.min(1, dt * 5);
-      const frame = m.moving && onGround ? Math.floor(m.stride / (m.def.radius * 0.9)) % WALK_FRAMES : 0;
+      const frame = m.moving && onGround ? Math.floor(m.stride / (m.def.radius * 0.45)) % WALK_FRAMES : 0;
       const bob = m.moving && onGround ? Math.abs(Math.sin((m.stride / (m.def.radius * 0.9)) * Math.PI * 0.5)) * 1.2 : 0;
       const open = this.canopyOpen(m) && !m.moving && view !== 'back';
       const key = open ? `mech_${m.classId}_${view}_open` : `mech_${m.classId}_${view}_${frame}`;
-      const bodyY = m.y - lift - bob + v.sink;
+      v.recoil = Math.max(0, v.recoil - dt * 40);
+      // Big guns shove the whole body back a little in the front/back views (the arm kicks in the side view).
+      const kick = view === 'side' ? 0 : v.recoil * 0.35;
+      const bodyY = m.y - lift - bob + v.sink + (view === 'front' ? -kick : kick);
       const pilot = this.world.pilotById(m.pilotId);
       const team = pilot ? hexToNumber(teamColor(pilot.team)) : 0x9aa1a8;
       v.body.setTexture(key).setPosition(m.x, bodyY).setFlipX(facingLeft).setDepth(depthFor(m.y));
@@ -1421,7 +1475,12 @@ export class GameScene extends Phaser.Scene {
         v.trim.setCrop();
       }
       // Flash when hit.
-      if (m.lastHitAgo < 0.07) v.body.setTint(0xffb0a0);
+      const now = this.time.now;
+      if (m.lastHitAgo < 0.03 && now - v.flashAt > 220) v.flashAt = now;
+      if (now - v.flashAt < 50) {
+        v.body.setTintFill(0xffffff);
+        v.trim.setTintFill(0xffffff);
+      } else if (m.lastHitAgo < 0.12) v.body.setTint(0xff9a8a);
       else if (m.empTimer > 0) v.body.setTint(Math.floor(this.time.now / 90) % 3 === 0 ? 0xe0ecff : 0x8fa8ff);
       else v.body.clearTint();
       // The rotating weapon arm is only used in the side view (front/back views have their guns painted on).
@@ -1431,7 +1490,8 @@ export class GameScene extends Phaser.Scene {
       if (showArm) {
         const aimingUp = Math.sin(m.aim) < -0.25;
         const armDepth = depthFor(m.y) + (aimingUp ? -0.01 : 0.01);
-        v.arm.setPosition(m.x + dir * info.shoulder.x, bodyY - info.shoulder.y).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth);
+        const back = v.recoil;
+        v.arm.setPosition(m.x + dir * info.shoulder.x - Math.cos(m.aim) * back, bodyY - info.shoulder.y - Math.sin(m.aim) * back * 0.7).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth);
         v.armTrim.setPosition(v.arm.x, v.arm.y).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth + 0.001).setTint(team);
       }
       const shadowScale = Math.max(0.5, 1 - lift / 80);
@@ -1890,7 +1950,11 @@ export class GameScene extends Phaser.Scene {
   private updateWrecks(): void {
     const now = this.time.now;
     this.wrecks = this.wrecks.filter((w) => w.until > now);
-    for (const w of this.wrecks) if (Math.random() < 0.35) this.fx.smoke(w.x + (Math.random() - 0.5) * 10 * w.size, w.y, w.size);
+    for (const w of this.wrecks) {
+      if (Math.random() < 0.35) this.fx.smoke(w.x + (Math.random() - 0.5) * 10 * w.size, w.y, w.size);
+      // Flames licking the wreck for the first few seconds.
+      if (w.until - now > 4500 && Math.random() < 0.5) this.fx.fire(w.x + (Math.random() - 0.5) * 12 * w.size, w.y + 4 * w.size, w.size);
+    }
   }
 
   /** Zooms out smoothly for bigger mechs (they move faster across the map and see further). */
@@ -2090,8 +2154,14 @@ export class GameScene extends Phaser.Scene {
     // Red edges when hurt, brightest on the side the damage came from.
     if (this.hurt > 0.01) {
       const a = this.hurt * 0.45;
-      const edge = Math.max(24, Math.min(width, height) * 0.08);
-      g.fillStyle(0xd0201a, a * 0.6).fillRect(0, 0, width, edge).fillRect(0, height - edge, width, edge).fillRect(0, 0, edge, height).fillRect(width - edge, 0, edge, height);
+      const edge = Math.max(40, Math.min(width, height) * 0.16);
+      // Soft gradients fading in from each edge.
+      const c = 0xd0201a;
+      const e = a * 0.75;
+      g.fillGradientStyle(c, c, c, c, e, e, 0, 0).fillRect(0, 0, width, edge);
+      g.fillGradientStyle(c, c, c, c, 0, 0, e, e).fillRect(0, height - edge, width, edge);
+      g.fillGradientStyle(c, c, c, c, e, 0, e, 0).fillRect(0, 0, edge, height);
+      g.fillGradientStyle(c, c, c, c, 0, e, 0, e).fillRect(width - edge, 0, edge, height);
       const focus = mech ?? p;
       if (this.hurtFrom) {
         const ang = Math.atan2(this.hurtFrom.y - focus.y, this.hurtFrom.x - focus.x);
