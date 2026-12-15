@@ -8,6 +8,7 @@ const PROP_COLORS: Record<string, [string, string, string]> = {
   desert: ['rgba(120,118,70,0.8)', 'rgba(52,96,44,0.95)', 'rgba(150,92,58,0.95)'],
   swamp: ['rgba(48,72,36,0.8)', 'rgba(20,40,24,0.95)', 'rgba(110,112,100,0.95)'],
   snow: ['rgba(96,124,110,0.8)', 'rgba(30,62,48,0.95)', 'rgba(120,124,132,0.95)'],
+  city: ['rgba(60,110,50,0.8)', 'rgba(30,72,30,0.95)', 'rgba(150,150,146,0.95)'],
 };
 
 /** Corner minimap: the whole map at 1 pixel per tile, with player, target and view markers. */
@@ -52,6 +53,12 @@ export class Minimap {
     const k = 1 / map.tileSize;
     const [bush, tree, rock] = PROP_COLORS[map.environment] ?? PROP_COLORS.jungle;
     for (const p of map.props) {
+      if (p.box) {
+        // Buildings and cars, as their real footprint.
+        ctx.fillStyle = p.kind === PropKind.Car ? 'rgba(200,190,170,0.9)' : 'rgba(64,62,66,0.95)';
+        ctx.fillRect((p.x - p.box.hw) * k, (p.y - p.box.hd) * k, Math.max(0.8, p.box.hw * 2 * k), Math.max(0.8, p.box.hd * 2 * k));
+        continue;
+      }
       ctx.fillStyle = p.kind === PropKind.Bush ? bush : p.kind === PropKind.Tree ? tree : rock;
       const r = Math.max(0.6, (p.kind === PropKind.Rock ? p.spread * 0.8 : p.spread) * k);
       ctx.beginPath();

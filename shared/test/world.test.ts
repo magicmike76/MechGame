@@ -669,3 +669,79 @@ describe('ice', () => {
     expect(drive(70 * 16)).toBeLessThan(0.2);
   });
 });
+
+describe('city objects', () => {
+  const cityWorld = () => {
+    const map = openMap();
+    map.environment = 'city';
+    const world = new World(map);
+    const p = world.addPilot(0, 'A');
+    p.spawnShield = 0;
+    return { world, map, p };
+  };
+  const building = (map: ReturnType<typeof openMap>, x: number, y: number, hw = 48, hd = 40) => {
+    const b = addProp(map, PropKind.Building, x, y);
+    // Make it a box (addProp gives a round default).
+    map.propIndex.remove(b);
+    Object.assign(b, { box: { hw, hd }, radius: Math.hypot(hw, hd), spread: hw, maxHp: 1000, height: 80 });
+    map.propIndex.add(b);
+    return b;
+  };
+
+  it('a building is a solid box: you walk round it, not through it', () => {
+    const { world, map, p } = cityWorld();
+    const b = building(map, 40 * 16, 40 * 16);
+    Object.assign(p, { x: b.x - 120, y: b.y });
+    run(world, new Map([[p.id, input({ moveX: 1 })]]), 2);
+    expect(p.x).toBeLessThan(b.x - b.box!.hw);
+    // Walking past its corner, just clear of the box, is fine.
+    Object.assign(p, { x: b.x - 120, y: b.y - b.box!.hd - 12 });
+    run(world, new Map([[p.id, input({ moveX: 1 })]]), 2);
+    expect(p.x).toBeGreaterThan(b.x + b.box!.hw);
+  });
+
+  it('a building stops bullets, shrugs off gunfire and crumbles under rockets', () => {
+    const { world, map, p } = cityWorld();
+    world.addHangarRoster(0);
+    const b = building(map, 40 * 16, 40 * 16);
+    const target = world.addPilot(1, 'B', { team: 1 });
+    Object.assign(target, { x: b.x + b.box!.hw + 60, y: b.y, spawnShield: 0 });
+    // A pilot's sidearm from the far side: the bullets hit the wall, not the pilot behind it.
+    Object.assign(p, { x: b.x - b.box!.hw - 60, y: b.y });
+    run(world, new Map([[p.id, input({ fire: true, aimAngle: 0, aimDistance: 400 })]]), 2);
+    expect(target.hp).toBe(target.maxHp);
+    const chipped = b.maxHp - world.propHealth(b);
+    expect(chipped).toBeGreaterThan(0);
+    expect(chipped).toBeLessThan(b.maxHp * 0.1);
+    // A Titan's rockets and cannon bring it down.
+    const titan = world.mechs.find((m) => m.classId === 'titan')!;
+    Object.assign(titan, { x: b.x - b.box!.hw - 90, y: b.y, pilotId: p.id });
+    Object.assign(p, { mechId: titan.id, x: titan.x, y: titan.y });
+    let destroyed = false;
+    for (let t = 0; t < 40 && !destroyed; t += SIM_DT) {
+      world.step(SIM_DT, new Map([[p.id, input({ fire: true, fire2: true, aimAngle: 0, aimDistance: 80 })]]));
+      destroyed = world.drainEvents().some((e) => e.type === 'propDestroyed' && e.propId === b.id);
+    }
+    expect(destroyed).toBe(true);
+    expect(world.map.props).not.toContain(b);
+  });
+
+  it('a parked car blows up when shot, hurting whoever stands next to it', () => {
+    const { world, map, p } = cityWorld();
+    const car = addProp(map, PropKind.Car, 40 * 16, 40 * 16);
+    map.propIndex.remove(car);
+    Object.assign(car, { box: { hw: 13, hd: 7 }, radius: 15, maxHp: 90 });
+    map.propIndex.add(car);
+    const bystander = world.addPilot(1, 'B', { team: 1 });
+    Object.assign(bystander, { x: car.x, y: car.y + 30, spawnShield: 0 });
+    Object.assign(p, { x: car.x - 200, y: car.y });
+    const events: string[] = [];
+    for (let t = 0; t < 6 && map.props.includes(car); t += SIM_DT) {
+      world.step(SIM_DT, new Map([[p.id, input({ fire: true, aimAngle: 0, aimDistance: 200 })]]));
+      for (const e of world.drainEvents()) events.push(e.type);
+    }
+    expect(map.props).not.toContain(car);
+    expect(events).toContain('explosion');
+    expect(bystander.hp).toBeLessThan(bystander.maxHp - 20);
+  });
+});

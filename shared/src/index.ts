@@ -6,6 +6,7 @@ export * from './map/types.ts';
 export * from './map/props.ts';
 export * from './map/connectivity.ts';
 export * from './map/biomes.ts';
+export * from './map/city.ts';
 export * from './map/generate.ts';
 export * from './mechs/defs.ts';
 export * from './sim/types.ts';

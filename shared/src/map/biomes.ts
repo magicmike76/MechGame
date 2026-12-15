@@ -157,7 +157,23 @@ export const SNOW: Biome = {
   },
 };
 
-export const BIOMES: Record<Environment, Biome> = { jungle: JUNGLE, desert: DESERT, swamp: SWAMP, snow: SNOW };
+/**
+ * City: a street grid with blocks of buildings, parks, plazas and car parks. Laid out by its own
+ * generator (city.ts); this entry only tells the rest of the game what open ground looks like.
+ */
+export const CITY: Biome = {
+  environment: 'city',
+  ground: () => Terrain.Dirt, // pavement
+  moistureFreq: [0.05, 0.05],
+  rivers: [0, 0],
+  riverWidth: [0, 0],
+  pools: 0,
+  clearing: Terrain.Dirt,
+  treesInShallows: false,
+  density: { groves: [0, 0], groveRadius: [0, 0], groveSpacing: 40, looseTrees: 0, rockOutcrops: [0, 0], outcropScale: [1, 1], looseStones: 0, bushThickets: 0 },
+};
+
+export const BIOMES: Record<Environment, Biome> = { jungle: JUNGLE, desert: DESERT, swamp: SWAMP, snow: SNOW, city: CITY };
 
 /** Kept for tuning convenience: the jungle's prop density. */
 export const JUNGLE_DENSITY = JUNGLE.density;
@@ -259,10 +275,10 @@ export function generateBiome(biome: Biome, seed: number, options: MapOptions = 
 
 /** Hangar pad size in tiles (half-width / half-height). Wide enough for 5 parked mechs. */
 export const HANGAR_PAD = { halfWidth: 9, halfHeight: 6 };
-const HANGAR_CLEAR_TILES = 13;
+export const HANGAR_CLEAR_TILES = 13;
 
 /** Hangar pad: rock floor in the middle, a ring of open ground around it. */
-function clearHangarArea(map: GameMap, c: TilePoint, clearing: TerrainId): void {
+export function clearHangarArea(map: GameMap, c: TilePoint, clearing: TerrainId): void {
   const clearRadius = HANGAR_CLEAR_TILES;
   for (let oy = -clearRadius; oy <= clearRadius; oy++) {
     for (let ox = -clearRadius; ox <= clearRadius; ox++) {

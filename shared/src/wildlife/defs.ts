@@ -1,5 +1,6 @@
 import type { Environment } from '../map/types.ts';
 import { Terrain } from '../map/types.ts';
+import { XP } from '../pickups/defs.ts';
 
 /**
  * Wildlife: creatures native to each environment that attack everyone, whatever their team.
@@ -7,8 +8,8 @@ import { Terrain } from '../map/types.ts';
  * give up when the prey gets too far from the den, and come back a while after being killed.
  */
 
-export type Species = 'tiger' | 'scorpion' | 'alligator' | 'wolf';
-export const SPECIES_IDS: readonly Species[] = ['tiger', 'scorpion', 'alligator', 'wolf'];
+export type Species = 'tiger' | 'scorpion' | 'alligator' | 'wolf' | 'rat';
+export const SPECIES_IDS: readonly Species[] = ['tiger', 'scorpion', 'alligator', 'wolf', 'rat'];
 
 export type WildlifeLevel = 'off' | 'few' | 'many';
 export const WILDLIFE_LEVELS: readonly WildlifeLevel[] = ['off', 'few', 'many'];
@@ -48,10 +49,12 @@ export interface CreatureDef {
   grab?: { seconds: number };
   /** Wolf: when one of the pack goes for something (or is hurt), the rest of its den join in. */
   packHunt?: boolean;
+  /** Share of the usual XP and credits for a kill (rats are small game). Default 1. */
+  reward?: number;
   /** Creatures per den for each lobby setting. */
   pack: Record<Exclude<WildlifeLevel, 'off'>, number>;
   /** Where its den goes. */
-  den: 'grove' | 'sand' | 'water';
+  den: 'grove' | 'sand' | 'water' | 'alley';
   respawnSeconds: number;
 }
 
@@ -145,6 +148,28 @@ export const CREATURES: Record<Species, CreatureDef> = {
     den: 'grove',
     respawnSeconds: 60,
   },
+  rat: {
+    species: 'rat',
+    name: 'Rat',
+    maxHp: 22,
+    radius: 6,
+    height: 7,
+    // Quick, darting, and weak: a nuisance in numbers rather than a threat.
+    speed: 205,
+    terrainSpeed: { [W.ShallowWater]: 0.6, [W.DeepWater]: 0.4 },
+    terrainCost: { [W.ShallowWater]: 2, [W.DeepWater]: 6 },
+    sight: 300,
+    leash: 700,
+    reach: 6,
+    damage: 3,
+    interval: 0.55,
+    mechScale: 0.4,
+    mechReluctance: 2.5,
+    reward: 0.35,
+    pack: { few: 5, many: 6 },
+    den: 'alley',
+    respawnSeconds: 45,
+  },
 };
 
 export const SPECIES_FOR: Record<Environment, Species> = {
@@ -152,6 +177,7 @@ export const SPECIES_FOR: Record<Environment, Species> = {
   desert: 'scorpion',
   swamp: 'alligator',
   snow: 'wolf',
+  city: 'rat',
 };
 
 export const WILDLIFE = {
@@ -173,3 +199,8 @@ export const WILDLIFE = {
   wander: 110,
   wanderSpeed: 0.35,
 };
+
+/** XP for killing a creature (less for small game such as rats). */
+export function creatureXp(species: Species): number {
+  return Math.max(1, Math.round(XP.creatureKilled * (CREATURES[species].reward ?? 1)));
+}

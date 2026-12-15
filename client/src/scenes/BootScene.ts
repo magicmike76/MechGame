@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { biomeTextures } from '../render/biomeArt.ts';
+import { cityTextures } from '../render/cityArt.ts';
 import { PILOT_FRAMES, PILOT_VIEWS, paintPilotArt } from '../render/pilotArt.ts';
 import { pickupTextures } from '../render/pickupArt.ts';
 import { FLAG_FRAMES, paintFlag } from '../render/flagArt.ts';
@@ -44,6 +45,7 @@ export class BootScene extends Phaser.Scene {
       add(`flowers${v}`, paintFlowers(v));
     }
     for (const [key, art] of biomeTextures(VARIANTS_PER_PROP)) add(key, art);
+    for (const [key, art] of cityTextures(VARIANTS_PER_PROP)) add(key, art);
     TEAM_COLORS.forEach((color, slot) => {
       for (const view of PILOT_VIEWS) for (let f = 0; f < PILOT_FRAMES; f++) add(`pilot${slot}_${view}_${f}`, paintPilotArt(color, view, f));
     });

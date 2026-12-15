@@ -1,7 +1,7 @@
 import { PILOT } from '../constants.ts';
 import { type MechDef, TERRAIN_SPEED_MECH } from '../mechs/defs.ts';
 import { TERRAIN_SPEED_PILOT } from '../physics.ts';
-import { type GameMap, TERRAIN_COUNT, Terrain, tileCenter } from '../map/types.ts';
+import { type GameMap, type Prop, TERRAIN_COUNT, Terrain, propGap, tileCenter } from '../map/types.ts';
 
 /**
  * Navigation for bots: a grid with one cell per map tile, recording how much room there is around
@@ -73,34 +73,63 @@ export class NavGrid {
     this.refresh();
   }
 
-  /** Rebuilds the room-around-each-cell field if obstacles changed (trees cut down). */
+  /** Updates the room-around-each-cell field if obstacles changed (trees cut down, cars blown up). */
   refresh(): void {
     if (this.map.props.length === this.propCount) return;
+    const first = this.propCount < 0;
     this.propCount = this.map.props.length;
+    if (first) {
+      this.known = new Set(this.map.props);
+      this.rebuild(0, 0, this.width - 1, this.height - 1);
+      return;
+    }
+    // Only the ground round the props that are gone needs working out again.
+    const now = new Set(this.map.props);
+    for (const p of this.known) {
+      if (now.has(p)) continue;
+      const [x0, y0, x1, y1] = this.reachCells(p);
+      this.rebuild(x0, y0, x1, y1);
+    }
+    this.known = now;
+  }
+
+  private known = new Set<Prop>();
+
+  /** Cells within MAX_CLEARANCE of a prop. */
+  private reachCells(p: Prop): [number, number, number, number] {
+    const { width: W, height: H, ts } = this;
+    const rx = (p.box ? p.box.hw : p.radius) + MAX_CLEARANCE;
+    const ry = (p.box ? p.box.hd : p.radius) + MAX_CLEARANCE;
+    return [Math.max(0, Math.floor((p.x - rx) / ts)), Math.max(0, Math.floor((p.y - ry) / ts)), Math.min(W - 1, Math.floor((p.x + rx) / ts)), Math.min(H - 1, Math.floor((p.y + ry) / ts))];
+  }
+
+  /** Recomputes clearance for a rectangle of cells from the map edge and every prop near it. */
+  private rebuild(x0: number, y0: number, x1: number, y1: number): void {
     const { width: W, height: H, ts } = this;
     const c = this.clearance;
-    // Distance to the map edge.
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const cx = tileCenter(x, ts);
         const cy = tileCenter(y, ts);
         c[y * W + x] = Math.min(MAX_CLEARANCE, cx, cy, W * ts - cx, H * ts - cy);
       }
     }
-    for (const p of this.map.props) {
-      if (p.radius <= 0) continue;
-      const reach = p.radius + MAX_CLEARANCE;
-      const x0 = Math.max(0, Math.floor((p.x - reach) / ts));
-      const y0 = Math.max(0, Math.floor((p.y - reach) / ts));
-      const x1 = Math.min(W - 1, Math.floor((p.x + reach) / ts));
-      const y1 = Math.min(H - 1, Math.floor((p.y + reach) / ts));
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          const d = Math.hypot(tileCenter(x, ts) - p.x, tileCenter(y, ts) - p.y) - p.radius;
+    const apply = (p: Prop) => {
+      if (p.radius <= 0) return;
+      const [px0, py0, px1, py1] = this.reachCells(p);
+      for (let y = Math.max(y0, py0); y <= Math.min(y1, py1); y++) {
+        for (let x = Math.max(x0, px0); x <= Math.min(x1, px1); x++) {
+          const d = propGap(p, tileCenter(x, ts), tileCenter(y, ts));
           const i = y * W + x;
           if (d < c[i]) c[i] = Math.max(0, d);
         }
       }
+    };
+    if (x0 === 0 && y0 === 0 && x1 === W - 1 && y1 === H - 1) {
+      for (const p of this.map.props) apply(p);
+    } else {
+      const m = MAX_CLEARANCE;
+      this.map.propIndex.forEachIn(x0 * ts - m, y0 * ts - m, (x1 + 1) * ts + m, (y1 + 1) * ts + m, apply);
     }
   }
 

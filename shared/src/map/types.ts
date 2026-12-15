@@ -19,6 +19,8 @@ export const PropKind = {
   Tree: 0,
   Rock: 1,
   Bush: 2,
+  Building: 3, // city: a block of flats, offices, a shop (a box; crumbles when shot enough)
+  Car: 4, // city: a parked car (a box; explodes when shot enough)
 } as const;
 export type PropKindId = (typeof PropKind)[keyof typeof PropKind];
 
@@ -40,6 +42,23 @@ export interface Prop {
   spread: number;
   /** Health for destructible props (trees). 0 means indestructible (rocks, bushes). */
   maxHp: number;
+  /**
+   * Box-shaped props (buildings, cars): the solid footprint is a rectangle centred on (x, y),
+   * hw across and hd up/down the map either side. radius is then the box's bounding circle, used
+   * only for quick "anything near here" checks; use propGap for real distances.
+   */
+  box?: { hw: number; hd: number };
+}
+
+/** Distance from a point to a prop's solid footprint (negative inside it). */
+export function propGap(p: Prop, x: number, y: number): number {
+  if (p.box) {
+    const dx = Math.abs(x - p.x) - p.box.hw;
+    const dy = Math.abs(y - p.y) - p.box.hd;
+    if (dx <= 0 && dy <= 0) return Math.max(dx, dy);
+    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+  }
+  return Math.hypot(x - p.x, y - p.y) - p.radius;
 }
 
 /**
@@ -56,7 +75,7 @@ export interface TerrainWarp {
   dy: Float32Array;
 }
 
-export type Environment = 'jungle' | 'desert' | 'swamp' | 'snow';
+export type Environment = 'jungle' | 'desert' | 'swamp' | 'snow' | 'city';
 
 export interface TilePoint {
   tx: number;
@@ -80,6 +99,8 @@ export interface GameMap {
   propIndex: PropIndex;
   /** Hangar / spawn location per player slot (tile coordinates of the pad centre). */
   spawns: TilePoint[];
+  /** City: road surfaces (px rectangles), for painting lane markings and crossings. */
+  roads?: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
 /** Buckets props into square cells so collision checks only look at nearby props. */
@@ -98,28 +119,56 @@ export class PropIndex {
   }
 
   add(prop: Prop): void {
+    if (prop.box) {
+      // Big boxes (buildings) go in every cell they cover, so queries needn't be widened for them.
+      this.forBoxCells(prop, (cell) => cell.push(prop));
+      return;
+    }
     this.cells[this.cellOf(prop.x, prop.y)].push(prop);
     this.maxReach = Math.max(this.maxReach, prop.radius, prop.spread);
   }
 
   remove(prop: Prop): void {
-    const cell = this.cells[this.cellOf(prop.x, prop.y)];
-    const i = cell.indexOf(prop);
-    if (i >= 0) cell.splice(i, 1);
+    const drop = (cell: Prop[]) => {
+      const i = cell.indexOf(prop);
+      if (i >= 0) cell.splice(i, 1);
+    };
+    if (prop.box) this.forBoxCells(prop, drop);
+    else drop(this.cells[this.cellOf(prop.x, prop.y)]);
   }
 
-  /** Calls fn for every prop whose base could be within the rectangle (widened by the largest prop). */
+  /**
+   * Calls fn once for every prop that could be within the rectangle: round props by their base
+   * (the rectangle is widened by the largest of them), boxes by their footprint.
+   */
   forEachIn(x0: number, y0: number, x1: number, y1: number, fn: (p: Prop) => void): void {
     const pad = this.maxReach;
     const cx0 = Math.max(0, Math.floor((Math.min(x0, x1) - pad) / this.cellSize));
     const cy0 = Math.max(0, Math.floor((Math.min(y0, y1) - pad) / this.cellSize));
     const cx1 = Math.min(this.cols - 1, Math.floor((Math.max(x0, x1) + pad) / this.cellSize));
     const cy1 = Math.min(this.rows - 1, Math.floor((Math.max(y0, y1) + pad) / this.cellSize));
+    let seen: Set<Prop> | null = null;
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
-        for (const p of this.cells[cy * this.cols + cx]) fn(p);
+        for (const p of this.cells[cy * this.cols + cx]) {
+          if (p.box) {
+            seen ??= new Set();
+            if (seen.has(p)) continue;
+            seen.add(p);
+          }
+          fn(p);
+        }
       }
     }
+  }
+
+  private forBoxCells(prop: Prop, fn: (cell: Prop[]) => void): void {
+    const b = prop.box!;
+    const cx0 = Math.max(0, Math.floor((prop.x - b.hw) / this.cellSize));
+    const cy0 = Math.max(0, Math.floor((prop.y - b.hd) / this.cellSize));
+    const cx1 = Math.min(this.cols - 1, Math.floor((prop.x + b.hw) / this.cellSize));
+    const cy1 = Math.min(this.rows - 1, Math.floor((prop.y + b.hd) / this.cellSize));
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) fn(this.cells[cy * this.cols + cx]);
   }
 
   private cellOf(x: number, y: number): number {

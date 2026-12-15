@@ -12,6 +12,7 @@ import {
   mechMover,
   MECHS,
   pilotMover,
+  removeProp,
 } from '../src/index.ts';
 import { addProp, emptyMap } from './helpers.ts';
 
@@ -180,5 +181,23 @@ describe('bot behaviour', () => {
     const easy = damage('easy');
     const hard = damage('hard');
     expect(hard).toBeGreaterThan(easy * 1.3);
+  });
+});
+
+describe('nav grid updates', () => {
+  it('opening ground after props are destroyed gives the same result as building it fresh', () => {
+    const map = generateMap('city', 7);
+    const nav = new NavGrid(map);
+    // Blow up some cars, a building and a few trees.
+    const gone = [
+      ...map.props.filter((p) => p.kind === PropKind.Car).slice(0, 12),
+      ...map.props.filter((p) => p.kind === PropKind.Building).slice(0, 1),
+      ...map.props.filter((p) => p.kind === PropKind.Tree).slice(0, 5),
+    ];
+    expect(gone.length).toBeGreaterThan(10);
+    for (const p of gone) removeProp(map, p);
+    nav.refresh();
+    const fresh = new NavGrid(map);
+    expect(Array.from(nav.clearance)).toEqual(Array.from(fresh.clearance));
   });
 });

@@ -19,6 +19,9 @@ export const PROP_SHAPES: Record<
   [PropKind.Rock]: { spread: 16, height: 18, radius: (s) => (s < 0.35 ? 0 : 13.5 * s), hp: () => 0 },
   // Bushes slow pilots down but never block.
   [PropKind.Bush]: { spread: 8, height: 10, radius: () => 0, hp: () => 0 },
+  // Buildings and cars get their box, height and health from the city generator; these are defaults.
+  [PropKind.Building]: { spread: 64, height: 84, radius: (s) => 64 * s, hp: (s) => Math.round(1800 * s) },
+  [PropKind.Car]: { spread: 14, height: 14, radius: () => 14, hp: () => 90 },
 };
 
 export const VARIANTS_PER_PROP = 4;

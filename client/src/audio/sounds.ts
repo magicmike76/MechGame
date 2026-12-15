@@ -217,6 +217,25 @@ export const SOUNDS = {
   },
   killConfirm: { volume: 0.35, voices: 2, make: () => melody([[84, 1], [91, 0.8]], 0.07, 0.12) },
   rustle: { volume: 0.3, variants: 3, voices: 4, pitch: 0.1, make: (r) => declick(normalize(shape(filter(noise(0.3, r), 'bandpass', 2500, 0.8), (t) => hit(0.01, 0.06)(t) * (0.6 + 0.4 * Math.sin(t * 180))))) },
+  collapse: {
+    volume: 1,
+    variants: 2,
+    voices: 2,
+    pitch: 0.06,
+    // A building coming down: a deep rumble under cracking concrete and falling rubble.
+    make: (r) => {
+      const len = 2.3;
+      const out = buffer(len);
+      mixInto(out, shape(filter(rumble(len, r), 'lowpass', 160), swell(0.05, 0.6, len)), 1);
+      mixInto(out, shape(filter(noise(len, r), 'bandpass', 700, 0.7), swell(0.1, 0.8, len)), 0.5);
+      for (let i = 0; i < 22; i++) {
+        const at = r.range(0, len - 0.3);
+        mixInto(out, shape(filter(noise(0.12, r), 'bandpass', r.range(900, 3200), 2), hit(0.001, r.range(0.02, 0.06))), r.range(0.2, 0.6), at);
+      }
+      mixInto(out, blast(r, 0.8, 0.6), 0.5);
+      return declick(normalize(out));
+    },
+  },
   treeFall: {
     volume: 0.6,
     variants: 2,
@@ -318,6 +337,23 @@ export const SOUNDS = {
       return declick(normalize(out));
     },
   },
+  rat: {
+    volume: 0.4,
+    variants: 3,
+    voices: 4,
+    pitch: 0.12,
+    // Two or three sharp squeaks.
+    make: (r) => {
+      const out = buffer(0.32);
+      const n = Math.floor(r.range(2, 4));
+      for (let i = 0; i < n; i++) {
+        const f = r.range(2600, 3600);
+        mixInto(out, shape(osc(0.06, 'sine', (t) => f + 900 * Math.sin(t * 70)), swell(0.005, 0.03, 0.06)), r.range(0.6, 1), i * 0.09);
+      }
+      mixInto(out, shape(filter(noise(0.05, r), 'highpass', 5000), hit(0.0005, 0.01)), 0.3, 0.02);
+      return declick(normalize(out));
+    },
+  },
   creatureDeath: { volume: 0.5, variants: 3, voices: 2, pitch: 0.1, make: (r) => growl(r, 0.7, r.range(70, 90), 600, 0.5) },
 
   // Base Defense
@@ -385,6 +421,18 @@ export const AMBIENCE = {
     const whistle = filter(noise(len, r), 'bandpass', (t) => 1900 + 400 * Math.sin((t * 2 * Math.PI * 4) / len), 9);
     shape(whistle, (t) => 0.3 + 0.7 * Math.sin((t * 2 * Math.PI * 2) / len + 1) ** 4);
     const out = mix(len, [gust, 1], [whistle, 0.25], [filter(rumble(len, r), 'lowpass', 120), 0.3]);
+    return normalize(loopable(out, 1.5), 0.55);
+  },
+  city: (r: Rand) => {
+    const len = 12;
+    // Distant traffic: a low hum that swells and fades as cars pass.
+    const traffic = filter(noise(len, r), 'bandpass', (t) => 220 + 80 * Math.sin((t * 2 * Math.PI * 3) / len), 0.7);
+    shape(traffic, (t) => 0.55 + 0.45 * Math.sin((t * 2 * Math.PI * 4) / len + 0.5) ** 2);
+    const out = mix(len, [traffic, 0.9], [filter(rumble(len, r), 'lowpass', 110), 0.5]);
+    // A far-off siren wailing up and down, and a couple of horns.
+    const siren = shape(osc(4.5, 'sine', (t) => 760 + 190 * Math.sin(t * 2 * Math.PI * 0.45)), swell(1.2, 2, 4.5));
+    mixInto(out, filter(siren, 'lowpass', 1400), 0.07, 3.5);
+    for (let i = 0; i < 2; i++) mixInto(out, filter(horn(0.35, r.range(380, 460)), 'lowpass', 1200), 0.06, r.range(0.5, len - 1));
     return normalize(loopable(out, 1.5), 0.55);
   },
   swamp: (r: Rand) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Environment, ENVIRONMENTS, PropKind, Terrain, blockedTiles, generateMap, reachableFrom, terrainAtPoint, tileCenter, tileIndex } from '../src/index.ts';
+import { type Environment, ENVIRONMENTS, PropKind, Terrain, blockedTiles, generateMap, propGap, reachableFrom, terrainAtPoint, tileCenter, tileIndex } from '../src/index.ts';
 
 describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Environment) => {
   const generateJungle = (seed: number) => generateMap(env, seed);
@@ -24,7 +24,8 @@ describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Enviro
     expect(map.spawns).toHaveLength(4);
   });
 
-  it('has trees, rocks and bushes in many different sizes', () => {
+  // The city is built rather than grown (see its own tests below).
+  it.skipIf(env === 'city')('has trees, rocks and bushes in many different sizes', () => {
     const map = generateJungle(7);
     for (const kind of [PropKind.Tree, PropKind.Rock, PropKind.Bush]) {
       const scales = map.props.filter((p) => p.kind === kind).map((p) => p.scale);
@@ -33,7 +34,8 @@ describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Enviro
     }
   });
 
-  it('leaves most of the map walkable', () => {
+  // The city is built rather than grown (see its own tests below).
+  it.skipIf(env === 'city')('leaves most of the map walkable', () => {
     for (const seed of [1, 7, 12345]) {
       const map = generateJungle(seed);
       const blocked = blockedTiles(map);
@@ -42,7 +44,8 @@ describe.each(ENVIRONMENTS.map((env) => [env]))('%s map generator', (env: Enviro
     }
   });
 
-  it('groups trees together instead of spreading them evenly', () => {
+  // The city is built rather than grown (see its own tests below).
+  it.skipIf(env === 'city')('groups trees together instead of spreading them evenly', () => {
     const map = generateJungle(42);
     const trees = map.props.filter((p) => p.kind === PropKind.Tree);
     const nearest = trees.map((t) => Math.min(...trees.filter((u) => u !== t).map((u) => Math.hypot(t.x - u.x, t.y - u.y))));
@@ -106,5 +109,38 @@ describe('environments look and play differently', () => {
     };
     expect(inShallows('swamp')).toBeGreaterThan(5);
     expect(inShallows('jungle')).toBe(0);
+  });
+});
+
+describe('city', () => {
+  it('has a street grid, buildings, parked cars, parks and trees', () => {
+    const map = generateMap('city', 3);
+    expect(map.roads!.length).toBeGreaterThanOrEqual(8);
+    const count = (k: number) => map.props.filter((p) => p.kind === k).length;
+    expect(count(PropKind.Building)).toBeGreaterThan(30);
+    expect(count(PropKind.Car)).toBeGreaterThan(40);
+    expect(count(PropKind.Tree)).toBeGreaterThan(30);
+    expect(map.terrain.filter((t) => t === Terrain.Grass).length).toBeGreaterThan(500);
+    for (const b of map.props.filter((p) => p.kind === PropKind.Building)) {
+      expect(b.box).toBeDefined();
+      expect(b.maxHp).toBeGreaterThan(0);
+      // Never standing on a road.
+      expect(terrainAtPoint(map, b.x, b.y)).not.toBe(Terrain.Rock);
+    }
+  });
+
+  it('keeps the roads and hangars open, and every hangar reachable', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const map = generateMap('city', seed);
+      const reach = reachableFrom(map, map.spawns[0]);
+      for (const s of map.spawns) expect(reach[tileIndex(map, s.tx, s.ty)]).toBe(1);
+      for (const s of map.spawns) {
+        const cx = tileCenter(s.tx, map.tileSize);
+        const cy = tileCenter(s.ty, map.tileSize);
+        for (const p of map.props) if (p.radius > 0) expect(propGap(p, cx, cy)).toBeGreaterThan(150);
+      }
+      const blocked = blockedTiles(map);
+      expect(blocked.reduce((n, b) => n + b, 0) / blocked.length).toBeLessThan(0.4);
+    }
   });
 });

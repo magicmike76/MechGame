@@ -29,6 +29,8 @@ interface GroundPalette {
   tuft: [string, string, string];
   /** Chance that a scattered tuft is kept, per ground type. */
   tuftOn: Partial<Record<number, number>>;
+  /** Sharp edges between ground types (city kerbs) instead of soft blending. */
+  crisp?: boolean;
 }
 
 const PALETTES: Record<Environment, GroundPalette> = {
@@ -97,6 +99,24 @@ const PALETTES: Record<Environment, GroundPalette> = {
     tuft: ['#4a4234', '#a89c7a', '#857a5c'], // dry grass poking through
     tuftOn: { [Terrain.Grass]: 0.05, [Terrain.Dirt]: 0.4 },
   },
+  city: {
+    base: {
+      [Terrain.Grass]: [78, 124, 54], // park lawn
+      [Terrain.Dirt]: [164, 160, 150], // pavement slabs
+      [Terrain.ShallowWater]: [70, 128, 140], // ponds and fountains
+      [Terrain.DeepWater]: [34, 78, 104],
+      [Terrain.Mud]: [96, 82, 62],
+      [Terrain.Sand]: [196, 176, 134],
+      [Terrain.Rock]: [68, 70, 74], // asphalt
+      [Terrain.Ice]: [184, 216, 230],
+    },
+    bankTop: [176, 172, 164], // concrete edging
+    bankBottom: [104, 102, 98],
+    foam: [214, 232, 236],
+    tuft: ['#2c4a1a', '#a6c46a', '#86ad4f'],
+    tuftOn: { [Terrain.Grass]: 0.6 },
+    crisp: true,
+  },
 };
 
 /** Flat colour of a ground type in an environment (used by the minimap). */
@@ -149,6 +169,15 @@ function paintDetailTextures(env: Environment): Float32Array[] {
           blots(160, 0.5, 1.2, 60, 0.6);
           break;
         }
+        if (env === 'city') {
+          // Mown lawn: broad light and dark stripes.
+          for (let x = 0; x < TEX; x += 32) {
+            ctx.fillStyle = 'rgba(150,150,150,0.35)';
+            ctx.fillRect(x, 0, 16, TEX);
+          }
+          blots(200, 1, 2, -25, 0.35);
+          break;
+        }
         blots(60, 6, 16, 18, 0.35);
         blots(60, 6, 16, -18, 0.35);
         blots(300, 1, 2.5, -30, 0.4);
@@ -182,6 +211,23 @@ function paintDetailTextures(env: Environment): Float32Array[] {
         break;
       }
       case Terrain.Dirt:
+        if (env === 'city') {
+          // Paving slabs, a few stained or cracked.
+          blots(30, 4, 10, 8, 0.25);
+          blots(30, 4, 10, -8, 0.25);
+          for (let sy = 0; sy < TEX; sy += 16) {
+            for (let sx = 0; sx < TEX; sx += 16) {
+              const v = Math.round(128 + rng.float(-9, 9));
+              ctx.fillStyle = `rgba(${v},${v},${v},0.5)`;
+              ctx.fillRect(sx + 1, sy + 1, 15, 15);
+            }
+            ctx.fillStyle = 'rgba(80,80,80,0.55)';
+            ctx.fillRect(0, sy, TEX, 1);
+            for (let sx = 0; sx < TEX; sx += 16) ctx.fillRect(sx, sy, 1, 16);
+          }
+          blots(6, 2, 5, -30, 0.3); // gum and stains
+          break;
+        }
         blots(50, 5, 14, env === 'desert' ? 9 : 16, 0.4);
         blots(50, 5, 14, env === 'desert' ? -9 : -16, 0.4);
         // pebbles: lit top, shadowed bottom
@@ -280,6 +326,32 @@ function paintDetailTextures(env: Environment): Float32Array[] {
         }
         break;
       case Terrain.Rock: {
+        if (env === 'city') {
+          // Asphalt: fine aggregate, darker patches, a few repaired cracks and oil stains.
+          blots(40, 6, 18, 6, 0.3);
+          blots(40, 6, 18, -6, 0.3);
+          blots(900, 0.4, 0.9, 40, 0.35);
+          blots(900, 0.4, 0.9, -40, 0.35);
+          blots(5, 4, 8, -22, 0.35, 0.6);
+          ctx.strokeStyle = 'rgba(60,60,60,0.3)';
+          ctx.lineWidth = 1;
+          for (let i = 0; i < 2; i++) {
+            let x = rng.float(0, TEX);
+            let y = rng.float(0, TEX);
+            const pts: [number, number][] = [[x, y]];
+            for (let k = 0; k < 5; k++) {
+              x += rng.float(-10, 10);
+              y += rng.float(4, 10);
+              pts.push([x, y]);
+            }
+            wrapped((ox, oy) => {
+              ctx.beginPath();
+              pts.forEach(([px, py], j) => (j ? ctx.lineTo(px + ox, py + oy) : ctx.moveTo(px + ox, py + oy)));
+              ctx.stroke();
+            });
+          }
+          break;
+        }
         // concrete slabs with bevelled seams
         blots(40, 4, 12, 10, 0.3);
         blots(40, 4, 12, -10, 0.3);
@@ -371,6 +443,7 @@ export class GroundRenderer {
         const img = ctx.createImageData(w, h);
         this.paintChunk(img.data, cls, cx, cy, w, h, detail, light, deepness);
         ctx.putImageData(img, 0, 0);
+        if (m.roads) this.paintRoadMarkings(ctx, cx, cy, w, h);
         this.scatterTufts(ctx, cls, w, h, tufts, rng);
         this.scene.textures.addCanvas(key, canvas);
         const image = this.scene.add.image(cx, cy, key).setOrigin(0, 0).setDepth(DEPTH_GROUND);
@@ -497,7 +570,7 @@ export class GroundRenderer {
           let bg = 0;
           let bb = 0;
           let n = 0;
-          for (let k = 0; k < BLEND.length; k += 2) {
+          for (let k = 0; k < (this.pal.crisp ? 2 : BLEND.length); k += 2) {
             const nt = at(x + BLEND[k], y + BLEND[k + 1]);
             const c = this.pal.base[isLow(nt) ? t : nt];
             br += c[0];
@@ -508,6 +581,22 @@ export class GroundRenderer {
           r = (br / n) * l;
           g = (bg / n) * l;
           b = (bb / n) * l;
+          if (this.pal.crisp) {
+            // Kerbs: a pale raised edge on the pavement, a dark gutter on the road.
+            const road = t === Terrain.Rock;
+            const edge = (d: number) => (at(x - d, y) === Terrain.Rock) !== road || (at(x + d, y) === Terrain.Rock) !== road || (at(x, y - d) === Terrain.Rock) !== road || (at(x, y + d) === Terrain.Rock) !== road;
+            if (!road && (edge(1) || edge(2))) {
+              const lip = edge(1) ? 1.25 : 1.12;
+              r = r * lip + 8;
+              g = g * lip + 8;
+              b = b * lip + 8;
+            } else if (road && (edge(1) || edge(2) || edge(3))) {
+              const dark = edge(1) ? 0.6 : edge(2) ? 0.75 : 0.88;
+              r *= dark;
+              g *= dark;
+              b *= dark;
+            }
+          }
           // Lit lip where land meets water just below (south shore seen from above).
           if (isLow(at(x, y + 1)) || isLow(at(x, y + 2))) {
             r = r * 1.18 + 10;
@@ -566,6 +655,67 @@ export class GroundRenderer {
         data[o + 3] = 255;
       }
     }
+  }
+
+  /** Dashed centre lines, zebra crossings and stop lines on the city's roads. */
+  private paintRoadMarkings(ctx: CanvasRenderingContext2D, cx: number, cy: number, w: number, h: number): void {
+    const m = this.map;
+    const roads = m.roads!;
+    const ts = m.tileSize;
+    const onRoad = (x: number, y: number) => {
+      const tx = Math.floor(x / ts);
+      const ty = Math.floor(y / ts);
+      return tx >= 0 && ty >= 0 && tx < m.width && ty < m.height && m.terrain[ty * m.width + tx] === Terrain.Rock;
+    };
+    const horizontal = roads.filter((r) => r.x1 - r.x0 > r.y1 - r.y0);
+    const vertical = roads.filter((r) => r.x1 - r.x0 <= r.y1 - r.y0);
+    // Is this point inside a crossing (where the other direction's road runs through)?
+    const inCrossing = (x: number, y: number, pad: number) =>
+      horizontal.some((r) => y > r.y0 - pad && y < r.y1 + pad) && vertical.some((r) => x > r.x0 - pad && x < r.x1 + pad);
+    ctx.save();
+    ctx.translate(-cx, -cy);
+    ctx.beginPath();
+    ctx.rect(cx, cy, w, h);
+    ctx.clip();
+    const paint = 'rgba(236,232,214,0.82)';
+    const yellow = 'rgba(226,186,60,0.85)';
+    for (const r of roads) {
+      const across = r.x1 - r.x0 > r.y1 - r.y0;
+      // Skip roads that don't touch this chunk.
+      if (r.x1 < cx - 2 || r.x0 > cx + w + 2 || r.y1 < cy - 2 || r.y0 > cy + h + 2) continue;
+      const mid = across ? (r.y0 + r.y1) / 2 : (r.x0 + r.x1) / 2;
+      const len0 = across ? Math.max(r.x0, cx - 32) : Math.max(r.y0, cy - 32);
+      const len1 = across ? Math.min(r.x1, cx + w + 32) : Math.min(r.y1, cy + h + 32);
+      // Centre line: dashes, but none inside crossings.
+      ctx.fillStyle = yellow;
+      for (let a = Math.floor(len0 / 32) * 32; a < len1; a += 32) {
+        const [x, y] = across ? [a + 8, mid] : [mid, a + 8];
+        if (inCrossing(x, y, 22) || !onRoad(x, y)) continue;
+        if (across) ctx.fillRect(a, mid - 1, 16, 2);
+        else ctx.fillRect(mid - 1, a, 2, 16);
+      }
+      // Zebra crossings and stop lines either side of every crossing on this road.
+      for (const o of across ? vertical : horizontal) {
+        const o0 = across ? o.x0 : o.y0;
+        const o1 = across ? o.x1 : o.y1;
+        const width = across ? r.y1 - r.y0 : r.x1 - r.x0;
+        const start = across ? r.y0 : r.x0;
+        for (const [z0, dir] of [[o0 - 16, -1], [o1 + 4, 1]] as [number, number][]) {
+          const [tx, ty] = across ? [z0 + 6, mid] : [mid, z0 + 6];
+          if (!onRoad(tx, ty)) continue;
+          ctx.fillStyle = paint;
+          for (let s = 3; s < width - 3; s += 6) {
+            if (across) ctx.fillRect(z0, start + s, 12, 3);
+            else ctx.fillRect(start + s, z0, 3, 12);
+          }
+          // Stop line on the approaching side.
+          const stop = dir < 0 ? z0 - 5 : z0 + 15;
+          if (across) ctx.fillRect(stop, dir < 0 ? mid : start + 2, 2, width / 2 - 2);
+          else ctx.fillRect(dir < 0 ? start + 2 : mid, stop, width / 2 - 2, 2);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   private scatterTufts(ctx: CanvasRenderingContext2D, cls: Uint8Array, w: number, h: number, tufts: HTMLCanvasElement[], rng: Rng): void {

@@ -33,7 +33,7 @@ export function placeDecor(map: GameMap): DecorItem[] {
   };
 
   const env = map.environment;
-  const reedChance = env === 'swamp' ? 0.65 : env === 'desert' ? 0.5 : env === 'snow' ? 0 : 0.4;
+  const reedChance = env === 'swamp' ? 0.65 : env === 'desert' ? 0.5 : env === 'snow' ? 0 : env === 'city' ? 0.25 : 0.4;
 
   // Reeds along shorelines, in the shallows.
   for (let ty = 1; ty < map.height - 1; ty++) {
@@ -75,7 +75,14 @@ export function placeDecor(map: GameMap): DecorItem[] {
     if (nearHangar(x, y) || nearTrunk(x, y)) continue;
     const v = rng.int(0, 3);
     const scale = rng.float(0.75, 1.25);
-    if (env === 'snow') {
+    if (env === 'city') {
+      // Flowers in the parks, litter on the pavements, manhole covers in the roads.
+      if (t === Terrain.Grass) {
+        if (rng.chance(0.4)) out.push({ key: `flowers${v}`, x, y, scale });
+      } else if (t === Terrain.Dirt) {
+        if (rng.chance(0.3)) out.push({ key: `litter${v}`, x, y, scale, flat: true });
+      } else if (t === Terrain.Rock && rng.chance(0.12)) out.push({ key: 'manhole', x, y, scale: 1, flat: true });
+    } else if (env === 'snow') {
       if (t !== Terrain.Grass && t !== Terrain.Dirt && t !== Terrain.Sand) continue;
       if (rng.chance(0.55)) continue; // snowfields are mostly bare
       out.push({ key: t === Terrain.Dirt || rng.chance(0.4) ? `drygrass${v}` : `twigs${v}`, x, y, scale });

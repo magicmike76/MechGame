@@ -1,5 +1,6 @@
 import { PILOT } from '../constants.ts';
-import { type GameMap, type Prop, type TilePoint, inBounds, tileCenter, tileIndex } from './types.ts';
+import { segmentBoxHit } from '../physics.ts';
+import { type GameMap, type Prop, type TilePoint, inBounds, propGap, tileCenter, tileIndex } from './types.ts';
 
 /** Marks tiles a pilot can't stand on because a trunk or rock covers the tile centre. */
 export function blockedTiles(map: GameMap): Uint8Array {
@@ -14,7 +15,7 @@ export function blockedTiles(map: GameMap): Uint8Array {
     const ty1 = Math.min(map.height - 1, Math.floor((p.y + reach) / ts));
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
-        if (Math.hypot(tileCenter(tx, ts) - p.x, tileCenter(ty, ts) - p.y) < reach) blocked[tileIndex(map, tx, ty)] = 1;
+        if (propGap(p, tileCenter(tx, ts), tileCenter(ty, ts)) < PILOT.radius * 0.5) blocked[tileIndex(map, tx, ty)] = 1;
       }
     }
   }
@@ -59,7 +60,10 @@ export function carveCorridor(map: GameMap, from: TilePoint, to: TilePoint, half
   const removed: Prop[] = [];
   for (const p of map.props) {
     if (p.radius <= 0) continue;
-    if (distanceToSegment(p.x, p.y, ax, ay, bx, by) < halfWidth + p.radius) removed.push(p);
+    if (p.box) {
+      const { hw, hd } = p.box;
+      if (segmentBoxHit(ax, ay, bx, by, p.x - hw - halfWidth, p.y - hd - halfWidth, p.x + hw + halfWidth, p.y + hd + halfWidth) >= 0) removed.push(p);
+    } else if (distanceToSegment(p.x, p.y, ax, ay, bx, by) < halfWidth + p.radius) removed.push(p);
   }
   for (const p of removed) removeProp(map, p);
 }

@@ -26,7 +26,7 @@ import {
   siegeScale,
   upgradeCost,
 } from '../base/defs.ts';
-import { type GameMap, type Prop, PropKind, TERRAIN_COUNT, Terrain, inBounds, mapPixelHeight, mapPixelWidth, terrainAtPoint, tileCenter, tileIndex } from '../map/types.ts';
+import { type GameMap, type Prop, PropKind, TERRAIN_COUNT, Terrain, inBounds, mapPixelHeight, mapPixelWidth, propGap, terrainAtPoint, tileCenter, tileIndex } from '../map/types.ts';
 import {
   BOARD_REACH,
   BOARDING_SECONDS,
@@ -62,13 +62,43 @@ import {
   levelForXp,
 } from '../pickups/defs.ts';
 import { Rng } from '../rng.ts';
-import { CREATURES, type CreatureDef, SPECIES_FOR, type Species, WILDLIFE, type WildlifeLevel } from '../wildlife/defs.ts';
+import { CREATURES, type CreatureDef, SPECIES_FOR, creatureXp, type Species, WILDLIFE, type WildlifeLevel } from '../wildlife/defs.ts';
 import { type Mover, navGridFor } from '../ai/nav.ts';
 import type { Base, BuildSpot, Bullet, Creature, Den, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, Structure, TrainingTarget } from './types.ts';
 import { AIM_HEIGHT, bulletHeight } from './flight.ts';
 
-type Surface = 'tree' | 'rock' | 'edge';
+type Surface = 'tree' | 'rock' | 'edge' | 'mech';
 type Damageable = Pilot | Mech | TrainingTarget | Creature | Structure;
+
+/** How hard buildings are to knock down: bullets barely chip them, blasts do extra. */
+const CITY_DAMAGE = { buildingBullet: 0.2, buildingBlast: 1.5 };
+
+/** A parked car blowing up: a blast that hurts everyone (it belongs to no team). */
+const CAR_BLAST_BULLET: Bullet = {
+  id: 0,
+  ownerId: -1,
+  ownerTeam: -1, // NO_TEAM
+  weapon: 'Car explosion',
+  ownerMechId: null,
+  kind: 'shell',
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  life: 0,
+  damage: 55,
+  splash: 64,
+  treeMultiplier: 1,
+  mechMultiplier: 1,
+  startHeight: 8,
+  aimDistance: 1,
+  endHeight: 8,
+  traveled: 0,
+  homing: false,
+  emp: 0,
+  fuse: 0,
+  stuckTo: null,
+};
 
 /** Who caused some damage: the pilot (for kill credit) and the weapon (for the kill feed). */
 interface DamageSource {
@@ -1299,9 +1329,10 @@ export class World {
     this.map.propIndex.forEachIn(mech.x - r - 8, mech.y - r - 8, mech.x + r + 8, mech.y + r + 8, (p) => touched.push(p));
     for (const p of touched) {
       const d = Math.hypot(p.x - mech.x, p.y - mech.y);
-      if (p.kind === PropKind.Tree && d < r + p.radius + 1.5) {
+      // Trees get pushed over; parked cars get crushed (and then blow up).
+      if ((p.kind === PropKind.Tree || p.kind === PropKind.Car) && propGap(p, mech.x, mech.y) < r + 1.5) {
         const toward = Math.cos(Math.atan2(p.y - mech.y, p.x - mech.x) - direction);
-        if (toward > 0.2) this.damageProp(p, mech.def.crush * dt, direction);
+        if (toward > 0.2) this.damageProp(p, mech.def.crush * dt * (p.kind === PropKind.Car ? 0.5 : 1), direction, mech.pilotId);
       } else if (p.kind === PropKind.Bush && mech.def.flattensBushes && d < r * 0.8) {
         removeProp(this.map, p);
         this.events.push({ type: 'propDestroyed', propId: p.id, x: p.x, y: p.y, angle: direction });
@@ -1409,7 +1440,7 @@ export class World {
       }
       if (wall) {
         if (b.splash <= 0) this.events.push({ type: 'impact', x: wall.x, y: wall.y, surface: wall.surface, height: IMPACT_HEIGHT });
-        if (wall.prop) this.damageProp(wall.prop, b.damage * b.treeMultiplier, Math.atan2(b.vy, b.vx));
+        if (wall.prop) this.damageProp(wall.prop, b.damage * b.treeMultiplier, Math.atan2(b.vy, b.vx), this.shooterPilot(b), b.splash > 0);
         this.detonate(b, wall.x, wall.y, h0 + (h1 - h0) * wall.t);
         this.bullets.splice(i, 1);
         continue;
@@ -1554,16 +1585,16 @@ export class World {
     }
     const trees: Prop[] = [];
     this.map.propIndex.forEachIn(x - r, y - r, x + r, y + r, (p) => {
-      if (p.maxHp > 0 && Math.hypot(p.x - x, p.y - y) < r + p.radius) trees.push(p);
+      if (p.maxHp > 0 && propGap(p, x, y) < r) trees.push(p);
     });
-    for (const p of trees) this.damageProp(p, b.damage * b.treeMultiplier * falloff(Math.hypot(p.x - x, p.y - y)), Math.atan2(p.y - y, p.x - x));
+    for (const p of trees) this.damageProp(p, b.damage * b.treeMultiplier * falloff(Math.max(0, propGap(p, x, y))), Math.atan2(p.y - y, p.x - x), this.shooterPilot(b), true);
   }
 
   /** First trunk, rock or map edge hit along a bullet's path this tick. */
   private traceWall(x0: number, y0: number, x1: number, y1: number): { t: number; x: number; y: number; surface: Surface; prop?: Prop } | null {
     let best: { t: number; surface: Surface; prop?: Prop } | null = null;
     const hit = traceProps(this.map, x0, y0, x1, y1);
-    if (hit) best = { t: hit.t, surface: hit.prop.kind === PropKind.Tree ? 'tree' : 'rock', prop: hit.prop };
+    if (hit) best = { t: hit.t, surface: hit.prop.kind === PropKind.Tree ? 'tree' : hit.prop.kind === PropKind.Car ? 'mech' : 'rock', prop: hit.prop };
     const W = mapPixelWidth(this.map);
     const H = mapPixelHeight(this.map);
     if (x1 < 0 || y1 < 0 || x1 > W || y1 > H) {
@@ -1647,6 +1678,15 @@ export class World {
       } else {
         if (isWater(t) || t === Terrain.Rock) continue;
         if (def.den === 'sand' && strict && t !== Terrain.Sand && t !== Terrain.Dirt) continue;
+        if (def.den === 'alley' && strict) {
+          // Rats nest on the pavement right up against a building.
+          if (t !== Terrain.Dirt) continue;
+          let wall = false;
+          this.map.propIndex.forEachIn(x - 40, y - 40, x + 40, y + 40, (p) => {
+            if (p.kind === PropKind.Building && propGap(p, x, y) < 30) wall = true;
+          });
+          if (!wall) continue;
+        }
         if (def.den === 'grove' && strict) {
           let trees = 0;
           this.map.propIndex.forEachIn(x - 170, y - 170, x + 170, y + 170, (p) => {
@@ -1971,8 +2011,8 @@ export class World {
     c.pounce = 0;
     c.targetId = null;
     this.creaturePaths.delete(c.id);
-    this.gainXp(source.pilotId, XP.creatureKilled);
-    this.giveCredits(source.pilotId, CREDITS.creatureKilled, c.species);
+    this.gainXp(source.pilotId, creatureXp(c.species));
+    this.giveCredits(source.pilotId, Math.round(CREDITS.creatureKilled * (def.reward ?? 1)), c.species);
     this.events.push({ type: 'destroyed', targetId: c.id, x: c.x, y: c.y });
     this.events.push({ type: 'creatureKilled', creatureId: c.id, species: c.species, killerId: source.pilotId, x: c.x, y: c.y });
   }
@@ -2031,7 +2071,7 @@ export class World {
   private clearBaseArea(x: number, y: number, radius: number): void {
     const doomed: Prop[] = [];
     this.map.propIndex.forEachIn(x - radius, y - radius, x + radius, y + radius, (p) => {
-      if (Math.hypot(p.x - x, p.y - y) < radius + p.radius) doomed.push(p);
+      if (propGap(p, x, y) < radius) doomed.push(p);
     });
     for (const p of doomed) removeProp(this.map, p);
     const ts = this.map.tileSize;
@@ -2588,9 +2628,14 @@ export class World {
 
   // ───────────────────────────── damage ─────────────────────────────
 
-  /** Damages a tree; when its health runs out it falls and no longer blocks anything. Rocks are indestructible. */
-  damageProp(prop: Prop, damage: number, fromAngle: number): void {
+  /**
+   * Damages a tree, building or car. Buildings shrug off bullets and take more from blasts. A car
+   * that is destroyed blows up (hurting everyone near it, chain reactions included), credited to
+   * whoever destroyed it.
+   */
+  damageProp(prop: Prop, damage: number, fromAngle: number, by: number | null = null, explosive = false): void {
     if (prop.maxHp <= 0 || !this.map.props.includes(prop)) return;
+    if (prop.kind === PropKind.Building) damage *= explosive ? CITY_DAMAGE.buildingBlast : CITY_DAMAGE.buildingBullet;
     const hp = (this.propHp.get(prop.id) ?? prop.maxHp) - damage;
     if (hp > 0) {
       const before = this.propHp.get(prop.id) ?? prop.maxHp;
@@ -2603,6 +2648,16 @@ export class World {
     this.felled.add(prop.id);
     removeProp(this.map, prop);
     this.events.push({ type: 'propDestroyed', propId: prop.id, x: prop.x, y: prop.y, angle: fromAngle });
+    if (prop.kind === PropKind.Car) {
+      const blast = {
+        ...CAR_BLAST_BULLET,
+        id: this.nextId++,
+        ownerId: by ?? -1,
+        x: prop.x,
+        y: prop.y,
+      };
+      this.detonate(blast, prop.x, prop.y, 8);
+    }
   }
 
   private sameTeam(a: number, b: number): boolean {

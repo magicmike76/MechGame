@@ -74,7 +74,7 @@ export class Fx {
   }
 
   setEnvironment(env: Environment): void {
-    this.leafColors = env === 'desert' ? [0x6d8f4a, 0xa89a62] : env === 'swamp' ? [0x3f5a2a, 0x8a9474] : env === 'snow' ? [0x2f5a40, 0xeef4f8] : [0x4f8a35, 0x77a84a];
+    this.leafColors = env === 'desert' ? [0x6d8f4a, 0xa89a62] : env === 'swamp' ? [0x3f5a2a, 0x8a9474] : env === 'snow' ? [0x2f5a40, 0xeef4f8] : env === 'city' ? [0x4a7a34, 0x8aa84e] : [0x4f8a35, 0x77a84a];
   }
 
   get objects(): Phaser.GameObjects.GameObject[] {
@@ -236,6 +236,28 @@ export class Fx {
         grow: 1,
         ...PLAIN,
       });
+    }
+  }
+
+  /** Concrete dust and chips knocked off a building. */
+  dust(x: number, y: number, size: number): void {
+    this.burst(x, y, 0xb4aea2, 4, 30, 0.7, 1.6 * size, { rise: 6, grow: 2.2, color2: 0x8a857c });
+    this.burst(x, y, 0x77726a, 3, 60, 0.5, 0.9, { gravity: 200, lift: 40 });
+  }
+
+  /** A building coming down: a wall of dust rolling out from the footprint, chunks flying, smoke rising. */
+  collapse(x: number, y: number, hw: number, hd: number, height: number): void {
+    const n = Math.round(Math.min(30, (hw + hd) / 6));
+    for (let i = 0; i < n; i++) {
+      const px = x + (Math.random() * 2 - 1) * hw;
+      const py = y + hd - Math.random() * hd * 2;
+      this.burst(px, py - Math.random() * height * 0.5, 0xb0a898, 3, 55, 1.6, 4.5, { rise: 10, grow: 3, color2: 0x7e776c, drag: 0.94 });
+      this.burst(px, py - height * 0.3, 0x5c5852, 2, 110, 0.9, 1.4, { gravity: 260, lift: 90, drag: 0.98 });
+    }
+    // Dust rolling outward along the ground at the foot of the walls.
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      this.burst(x + Math.cos(a) * hw, y + Math.sin(a) * hd, 0xc2baa9, 1, 90, 1.8, 5, { angle: a, spread: 0.3, rise: 4, grow: 3.5, drag: 0.92 });
     }
   }
 

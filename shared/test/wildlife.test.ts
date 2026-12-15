@@ -74,7 +74,7 @@ function around(world: World, den: { x: number; y: number }, dist: number): { x:
 
 describe('wildlife dens', () => {
   it('places the right species for each environment, away from the hangars', () => {
-    for (const [env, species, seed] of [['jungle', 'tiger', 5], ['desert', 'scorpion', 6], ['swamp', 'alligator', 7], ['snow', 'wolf', 8]] as const) {
+    for (const [env, species, seed] of [['jungle', 'tiger', 5], ['desert', 'scorpion', 6], ['swamp', 'alligator', 7], ['snow', 'wolf', 8], ['city', 'rat', 9]] as const) {
       const map = generateMap(env, seed);
       const world = new World(map);
       world.addWildlife('few');
@@ -102,6 +102,19 @@ describe('wildlife dens', () => {
 });
 
 describe('creatures', () => {
+  it('city rats nest against buildings, run fast and bite softly', () => {
+    const map = generateMap('city', 9);
+    const world = new World(map);
+    world.addWildlife('few');
+    expect(world.creatures.every((c) => c.species === 'rat')).toBe(true);
+    expect(CREATURES.rat.speed).toBeGreaterThan(CREATURES.tiger.speed);
+    expect(CREATURES.rat.damage).toBeLessThan(CREATURES.wolf.damage);
+    for (const den of world.dens) {
+      const wall = map.props.some((p) => p.kind === 3 && Math.hypot(p.x - den.x, p.y - den.y) < (p.box ? Math.hypot(p.box.hw, p.box.hd) + 40 : 0));
+      expect(wall).toBe(true);
+    }
+  });
+
   it('wolves hunt as a pack of three: hurt one and the whole pack comes for you', () => {
     const { world, pilot, c } = wildWorld('snow');
     const pack = world.creatures.filter((o) => o.denId === c.denId);

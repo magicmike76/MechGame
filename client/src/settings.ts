@@ -31,7 +31,7 @@ export function saveSettings(s: GameSettings): void {
   }
 }
 
-export const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp', snow: 'Snow' };
+export const ENV_NAMES: Record<Environment, string> = { jungle: 'Jungle', desert: 'Desert', swamp: 'Swamp', snow: 'Snow', city: 'City' };
 export const DIFFICULTY_NAMES: Record<BotDifficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 export const WILDLIFE_NAMES: Record<WildlifeLevel, string> = { off: 'Off', few: 'A few dens', many: 'Lots of dens' };
 export const MODE_NAMES: Record<MatchMode, string> = { deathmatch: 'Deathmatch', ctf: 'Capture the Flag', base: 'Base Defense', practice: 'Practice (no timer)' };

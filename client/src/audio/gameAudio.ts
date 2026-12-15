@@ -1,4 +1,4 @@
-import { type GameEvent, type Match, type MatchEvent, type MechClassId, type Pilot, type World } from '@mech/shared';
+import { type GameEvent, type Match, type MatchEvent, type MechClassId, type Pilot, PropKind, type World } from '@mech/shared';
 import { audio } from './engine.ts';
 import type { SoundName } from './sounds.ts';
 
@@ -105,7 +105,10 @@ export class GameAudio {
         return;
       case 'propDestroyed': {
         const kind = this.propKind(e.propId);
-        audio.play(kind === 2 ? 'rustle' : kind === 1 ? 'explosionSmall' : 'treeFall', at(e.x, e.y, kind === 1 ? 0.5 : 1));
+        // Bush, rock, building, car (whose blast plays its own explosion), tree.
+        if (kind === PropKind.Car) return;
+        const name = kind === PropKind.Bush ? 'rustle' : kind === PropKind.Rock ? 'explosionSmall' : kind === PropKind.Building ? 'collapse' : 'treeFall';
+        audio.play(name, at(e.x, e.y, kind === PropKind.Rock ? 0.5 : 1));
         return;
       }
       case 'boarded':

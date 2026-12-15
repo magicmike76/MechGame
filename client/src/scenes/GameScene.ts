@@ -74,11 +74,14 @@ import {
   siegeScale,
   upgradeCost,
   SUDDEN_DEATH_SECONDS,
+  HANGAR_CLEAR_TILES,
+  creatureXp,
 } from '@mech/shared';
 import { type FrameActions, KeyboardMouseInput } from '../input/actions.ts';
 import type { NetClient } from '../net/connection.ts';
 import { OnlinePlay } from '../net/onlinePlay.ts';
 import { propPrefix } from '../render/biomeArt.ts';
+import { CAR_ART_RES, buildingStage, carKey, paintBuilding, paintRubble } from '../render/cityArt.ts';
 import { Snowfall } from '../render/weather.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
@@ -115,6 +118,13 @@ const TERRAIN_NAMES: Record<number, string> = {
   [Terrain.Sand]: 'Sand',
   [Terrain.Rock]: 'Hangar pad',
   [Terrain.Ice]: 'Ice (slippery)',
+};
+
+/** Ground names that differ in the city (Rock is the road, except on a hangar pad). */
+const CITY_TERRAIN_NAMES: Record<number, string> = {
+  [Terrain.Grass]: 'Park',
+  [Terrain.Dirt]: 'Pavement',
+  [Terrain.Rock]: 'Road',
 };
 
 /** Ground names that differ in the snow. */
@@ -244,6 +254,9 @@ export class GameScene extends Phaser.Scene {
   private propSprites = new Map<number, Phaser.GameObjects.Image>();
   private propKinds = new Map<number, PropKindId>();
   private fadedProps = new Set<Phaser.GameObjects.Image>();
+  /** Buildings and cars by id (kept after they are destroyed, for the rubble and wreck), and each building's damage look. */
+  private boxProps = new Map<number, Prop>();
+  private buildingStages = new Map<number, number>();
   private targetSprites = new Map<number, Phaser.GameObjects.Image>();
   private mechViews = new Map<number, MechView>();
   private canopyOpenUntil = new Map<number, number>();
@@ -372,6 +385,9 @@ export class GameScene extends Phaser.Scene {
     this.propSprites.clear();
     this.propKinds.clear();
     this.fadedProps.clear();
+    for (const id of this.buildingStages.keys()) this.dropBuildingTexture(id);
+    this.boxProps.clear();
+    this.buildingStages.clear();
     this.targetSprites.clear();
     this.mechViews.clear();
     this.canopyOpenUntil.clear();
@@ -851,7 +867,8 @@ export class GameScene extends Phaser.Scene {
     const now = this.time.now;
     switch (event.type) {
       case 'propHit':
-        this.shakeTree(event.propId);
+        if (this.boxProps.has(event.propId)) this.hitBoxProp(event.propId);
+        else this.shakeTree(event.propId);
         break;
       case 'propDestroyed':
         this.removeProp(event.propId, event.angle);
@@ -1022,13 +1039,13 @@ export class GameScene extends Phaser.Scene {
           this.pushFeed(`You killed ${article(name)} ${name}`, true);
           const text = this.addWorld(
             this.add
-              .text(event.x, event.y - 24, `+${XP.creatureKilled} XP`, { fontFamily: FONT, fontSize: '9px', fontStyle: 'bold', color: '#c9f27a', stroke: '#000', strokeThickness: 2 })
+              .text(event.x, event.y - 24, `+${creatureXp(event.species)} XP`, { fontFamily: FONT, fontSize: '9px', fontStyle: 'bold', color: '#c9f27a', stroke: '#000', strokeThickness: 2 })
               .setOrigin(0.5)
               .setResolution(4)
               .setDepth(DEPTH_OVERLAY + 2),
           );
           this.floatAway(text);
-        } else if (event.killerId !== null) this.pushFeed(`${this.pilotName(event.killerId)} killed ${article(name)} ${name}`, false);
+        } else if (event.killerId !== null && event.species !== 'rat') this.pushFeed(`${this.pilotName(event.killerId)} killed ${article(name)} ${name}`, false);
         break;
       }
       case 'perkChosen':
@@ -1186,6 +1203,11 @@ export class GameScene extends Phaser.Scene {
       grade.saturate(-0.05);
       grade.multiply([0.97, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1.04, 0, 0.015, 0, 0, 0, 1, 0], true);
       grade.contrast(0.05, true);
+    } else if (env === 'city') {
+      // Slightly muted and contrasty, a little cool.
+      grade.saturate(-0.06);
+      grade.multiply([0.98, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1.03, 0, 0.005, 0, 0, 0, 1, 0], true);
+      grade.contrast(0.07, true);
     } else if (env === 'swamp') {
       grade.saturate(-0.12);
       grade.multiply([0.96, 0, 0, 0, 0, 0, 1.02, 0, 0, 0, 0, 0, 0.96, 0, 0.01, 0, 0, 0, 1, 0], true);
@@ -1328,8 +1350,22 @@ export class GameScene extends Phaser.Scene {
   private buildProps(): Phaser.GameObjects.GameObject[] {
     const objects: Phaser.GameObjects.GameObject[] = [];
     for (const p of this.map.props) {
-      const key = `${propPrefix(this.map.environment)}${PROP_TEXTURE[p.kind]}${p.variant}`;
-      const image = placeUpright(this.add.image(p.x, p.y, key), key).setScale(p.scale).setDepth(depthFor(p.y));
+      let image: Phaser.GameObjects.Image;
+      if (p.box) {
+        // Buildings and cars stand on the front edge of their footprint.
+        this.boxProps.set(p.id, p);
+        const front = p.y + p.box.hd;
+        if (p.kind === PropKind.Building) {
+          const key = this.buildingTexture(p, 0);
+          image = placeUpright(this.add.image(p.x, front, key), key).setDepth(depthFor(front));
+        } else {
+          const key = carKey(p);
+          image = placeUpright(this.add.image(p.x, front, key), key).setScale(1 / CAR_ART_RES).setDepth(depthFor(front));
+        }
+      } else {
+        const key = `${propPrefix(this.map.environment)}${PROP_TEXTURE[p.kind]}${p.variant}`;
+        image = placeUpright(this.add.image(p.x, p.y, key), key).setScale(p.scale).setDepth(depthFor(p.y));
+      }
       this.propSprites.set(p.id, image);
       this.propKinds.set(p.id, p.kind);
       objects.push(image);
@@ -1821,7 +1857,7 @@ export class GameScene extends Phaser.Scene {
   private syncCreatures(): void {
     const g = this.worldOverlay;
     const now = this.time.now;
-    const stride: Record<string, number> = { tiger: 7, scorpion: 4, alligator: 6, wolf: 6 };
+    const stride: Record<string, number> = { tiger: 7, scorpion: 4, alligator: 6, wolf: 6, rat: 3 };
     for (const c of this.world.creatures) {
       const v = this.creatureViews.get(c.id);
       if (!v) continue;
@@ -2050,6 +2086,18 @@ export class GameScene extends Phaser.Scene {
     this.fadedProps.delete(sprite);
     this.tweens.killTweensOf(sprite);
     sprite.setAlpha(1);
+    const box = this.boxProps.get(propId);
+    if (box && kind === PropKind.Building) {
+      this.collapseBuilding(box, sprite);
+      return;
+    }
+    if (box && kind === PropKind.Car) {
+      // Burnt-out wreck, lying flat under everything that walks over it.
+      const key = carKey(box, true);
+      placeUpright(sprite.setTexture(key), key).setDepth(DEPTH_SCORCH + 1);
+      this.minimapDirty = true;
+      return;
+    }
     const scale = sprite.scaleX;
     const x = sprite.x;
     const y = sprite.y;
@@ -2082,6 +2130,67 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Paints (once) the texture for a building at a damage stage. */
+  private buildingTexture(prop: Prop, stage: number): string {
+    const key = `bld${prop.id}_${stage}`;
+    if (!this.textures.exists(key)) {
+      const art = paintBuilding(prop, stage);
+      this.textures.addCanvas(key, art.canvas);
+      SPRITE_ORIGINS.set(key, { x: art.originX, y: art.originY });
+    }
+    this.buildingStages.set(prop.id, stage);
+    return key;
+  }
+
+  private dropBuildingTexture(id: number): void {
+    for (const stage of [0, 1, 2]) {
+      const key = `bld${id}_${stage}`;
+      if (this.textures.exists(key)) this.textures.remove(key);
+      SPRITE_ORIGINS.delete(key);
+    }
+    const rubble = `rubble${id}`;
+    if (this.textures.exists(rubble)) this.textures.remove(rubble);
+  }
+
+  /** A building or car was hit: dust off the wall, and a building shows more damage as it weakens. */
+  private hitBoxProp(propId: number): void {
+    const prop = this.boxProps.get(propId);
+    const sprite = this.propSprites.get(propId);
+    if (!prop || !sprite || prop.kind !== PropKind.Building) return;
+    const stage = buildingStage(this.world.propHealth(prop) / prop.maxHp);
+    if (stage > (this.buildingStages.get(propId) ?? 0)) {
+      const key = this.buildingTexture(prop, stage);
+      placeUpright(sprite.setTexture(key), key);
+      this.fx.dust(prop.x + (Math.random() * 2 - 1) * prop.box!.hw * 0.7, prop.y + prop.box!.hd - prop.height * 0.4, 2);
+      this.fx.dust(prop.x + (Math.random() * 2 - 1) * prop.box!.hw * 0.7, prop.y + prop.box!.hd - prop.height * 0.7, 2);
+    }
+  }
+
+  /** A destroyed building sinks into a cloud of dust and leaves a heap of rubble. */
+  private collapseBuilding(prop: Prop, sprite: Phaser.GameObjects.Image): void {
+    const hw = prop.box!.hw;
+    const hd = prop.box!.hd;
+    const front = prop.y + hd;
+    const key = `rubble${prop.id}`;
+    if (!this.textures.exists(key)) {
+      const art = paintRubble(prop);
+      this.textures.addCanvas(key, art.canvas);
+      SPRITE_ORIGINS.set(key, { x: art.originX, y: art.originY });
+    }
+    this.addWorld(placeUpright(this.add.image(prop.x, front, key), key).setDepth(DEPTH_SCORCH + 1));
+    this.fx.collapse(prop.x, prop.y, hw, hd, prop.height);
+    this.time.delayedCall(350, () => this.fx.collapse(prop.x, prop.y, hw * 0.8, hd * 0.8, prop.height * 0.5));
+    const view = this.cameras.main.worldView;
+    if (Phaser.Geom.Rectangle.Overlaps(view, new Phaser.Geom.Rectangle(prop.x - hw, prop.y - hd - prop.height, hw * 2, hd * 2 + prop.height))) {
+      this.cameras.main.shake(700, 0.006);
+    }
+    this.minimapDirty = true;
+    // It sinks straight down into its own footprint, shuddering, then fades into the dust.
+    this.tweens.add({ targets: sprite, scaleY: 0.12, duration: 1300, ease: 'Quad.easeIn' });
+    this.tweens.add({ targets: sprite, x: prop.x + 2, duration: 60, yoyo: true, repeat: 10 });
+    this.tweens.add({ targets: sprite, alpha: 0, delay: 900, duration: 500, onComplete: () => sprite.destroy() });
+  }
+
   private scorch(x: number, y: number, radius: number): void {
     const s = this.addWorld(this.add.image(x, y, 'scorch').setDepth(DEPTH_SCORCH).setScale(radius / 22, radius / 22));
     this.tweens.add({ targets: s, alpha: 0, delay: 12000, duration: 4000, onComplete: () => s.destroy() });
@@ -2091,8 +2200,17 @@ export class GameScene extends Phaser.Scene {
   private fadeCanopiesNear(x: number, y: number, alive: boolean): void {
     const nowFaded = new Set<Phaser.GameObjects.Image>();
     if (alive) {
-      this.map.propIndex.forEachIn(x - 70, y, x + 70, y + 150, (prop: Prop) => {
-        if (prop.kind === PropKind.Bush) return;
+      this.map.propIndex.forEachIn(x - 70, y, x + 70, y + 180, (prop: Prop) => {
+        if (prop.kind === PropKind.Bush || prop.kind === PropKind.Car) return;
+        if (prop.box) {
+          // Hidden behind a building: north of its footprint, within its height, and level with it.
+          const back = prop.y - prop.box.hd;
+          if (y < back && y > back - prop.height - 10 && Math.abs(x - prop.x) < prop.box.hw + 6) {
+            const sprite = this.propSprites.get(prop.id);
+            if (sprite) nowFaded.add(sprite);
+          }
+          return;
+        }
         const behind = y < prop.y && y > prop.y - prop.height - 6;
         if (!behind || Math.abs(x - prop.x) > prop.spread + 8) return;
         const sprite = this.propSprites.get(prop.id);
@@ -2369,7 +2487,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const here = terrainAtPoint(this.map, p.x, p.y);
-    let ground = (this.map.environment === 'snow' ? SNOW_TERRAIN_NAMES[here] : undefined) ?? TERRAIN_NAMES[here] ?? '';
+    const env = this.map.environment;
+    const onPad = here === Terrain.Rock && this.map.spawns.some((s) => Math.hypot(p.x - tileCenter(s.tx, this.map.tileSize), p.y - tileCenter(s.ty, this.map.tileSize)) < HANGAR_CLEAR_TILES * this.map.tileSize);
+    let ground = (env === 'snow' ? SNOW_TERRAIN_NAMES[here] : env === 'city' && !onPad ? CITY_TERRAIN_NAMES[here] : undefined) ?? TERRAIN_NAMES[here] ?? '';
     if (!mech && inBush(this.map, p.x, p.y)) ground += ' + bushes';
     if (mech && mech.altitude > 4) ground = 'Flying';
     const speed = mech ? Math.round((Math.hypot(mech.vx, mech.vy) / mech.def.speed) * 100) : Math.round(pilotSpeedFactor(this.map, p.x, p.y) * 100);
@@ -2704,7 +2824,7 @@ export class GameScene extends Phaser.Scene {
           ]
         : ['Destroy a mech with a pilot inside: +100.  Take down a pilot: +25.', 'Empty mechs score nothing.'];
     if (this.world.creatures.length > 0) {
-      const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water', snow: 'Wolves hunt in packs of three' }[this.map.environment];
+      const beast = { jungle: 'Tigers pounce', desert: 'Scorpions sting and spit poison', swamp: 'Alligators lurk in the water', snow: 'Wolves hunt in packs of three', city: 'Rats swarm out of the alleys' }[this.map.environment];
       rules.push(`${beast} and attack anyone near their dens.`, `Kill one for +${XP.creatureKilled} XP. They never enter a hangar.`);
       if (this.settings.mode === 'base') rules.push('Now and then a pack raids one of the bases.');
     }
