@@ -86,7 +86,7 @@ import { Snowfall } from '../render/weather.ts';
 import { placeDecor } from '../render/decor.ts';
 import { Fx } from '../render/fx.ts';
 import { GroundRenderer } from '../render/ground.ts';
-import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo } from '../render/mechArt.ts';
+import { ART_RES, type MechView as ArtView, WALK_FRAMES, mechArtInfo, wearFor, wearSuffix } from '../render/mechArt.ts';
 import { PILOT_ART, PILOT_ART_RES, PILOT_FRAMES } from '../render/pilotArt.ts';
 import { PICKUP_ART_RES, PICKUP_COLORS } from '../render/pickupArt.ts';
 import { FLAG_ART_RES, FLAG_FRAMES } from '../render/flagArt.ts';
@@ -96,7 +96,7 @@ import { type Column, Panel, type Section, type TableRow } from '../render/panel
 import { Minimap } from '../render/minimap.ts';
 import { TEAM_COLORS } from '../render/sprites.ts';
 import { DEPTH_GROUND_MARKINGS, DEPTH_OVERLAY, DEPTH_SCORCH, DEPTH_SHADOWS, DEPTH_WATER_FX, AIM_HEIGHT, GUN_HEIGHT, depthFor } from '../render/view.ts';
-import { SPRITE_ORIGINS } from './BootScene.ts';
+import { SPRITE_ORIGINS, wearReady } from './BootScene.ts';
 import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES, fitTeamsToMode, loadSettings, pilotName, resolveEnvironment } from '../settings.ts';
 
 const ZOOM_MIN = 0.6;
@@ -168,7 +168,17 @@ interface MechView {
   recoil: number;
   /** When the last white hit flash started (ms), so steady fire doesn't strobe. */
   flashAt: number;
+  /** Lean into the walk (radians), smoothed. */
+  lean: number;
+  /** Which footfall of the walk cycle came last (for dust and thuds). */
+  lastStep: number;
+  /** Seconds until the next burst of steam, and how long the current one lasts. */
+  steamIn: number;
+  steamFor: number;
 }
+
+/** How heavy each mech moves: deeper footfalls, more sway, slower settling. */
+const MECH_WEIGHT: Record<string, number> = { scout: 0.6, striker: 0.8, warden: 1, breaker: 1.1, titan: 1.4 };
 
 /** A short scripted move of a pilot sprite: climbing down from a cockpit or being thrown out. */
 interface PilotAnim {
@@ -877,7 +887,7 @@ export class GameScene extends Phaser.Scene {
         this.scorch(event.x, event.y, event.radius);
         break;
       case 'shot':
-        this.kickBack(event.ownerId, event.kind);
+        this.kickBack(event);
         break;
       case 'hit':
         this.onHit(event);
@@ -1218,15 +1228,37 @@ export class GameScene extends Phaser.Scene {
     cam.postFX.addVignette(0.5, 0.5, 0.9, 0.28);
   }
 
-  /** Weapon recoil on the mech that fired. */
-  private kickBack(ownerId: number, kind: string): void {
+  /** Weapon recoil on the mech that fired, spent shell casings, and a shove you feel when it's your mech's big gun. */
+  private kickBack(event: Extract<GameEvent, { type: 'shot' }>): void {
+    const kind = event.kind;
     const amount = kind === 'shell' || kind === 'rail' ? 4 : kind === 'rocket' || kind === 'grenade' || kind === 'plasma' || kind === 'emp' ? 2.5 : kind === 'bullet' ? 1.2 : 0;
     if (!amount) return;
     for (const m of this.world.mechs) {
-      if (m.pilotId !== ownerId && m.id !== ownerId) continue;
+      if (m.pilotId !== event.ownerId && m.id !== event.ownerId) continue;
       const v = this.mechViews.get(m.id);
       if (v) v.recoil = Math.min(5, v.recoil + amount);
+      if (kind === 'bullet' || kind === 'shell') {
+        // Casings fly out of the side of the gun, behind the muzzle, and drop to the ground.
+        const back = event.angle + Math.PI;
+        const x = event.x + Math.cos(back) * 10;
+        const y = event.y + Math.sin(back) * 10 - event.height;
+        this.fx.casing(x, y, Math.cos(event.angle) < 0 ? 1 : -1, kind === 'shell' ? 1.8 : 1);
+      }
+      if (kind === 'shell' && m.pilotId === this.player.id) this.cameras.main.shake(90, 0.0025);
       return;
+    }
+  }
+
+  /** A foot coming down: a puff of dust, and a heavy mech close to you shakes the screen a little. */
+  private footfall(m: Mech, view: ArtView, dir: number, step: number, weight: number): void {
+    if (terrainAtPoint(this.map, m.x, m.y) === Terrain.DeepWater) return;
+    const r = m.def.radius;
+    const footX = view === 'side' ? m.x + dir * (step % 2 ? r * 0.3 : -r * 0.2) : m.x + (step % 2 ? r * 0.45 : -r * 0.45);
+    this.fx.footDust(footX, m.y + 1, weight, this.map.environment);
+    if (weight >= 1.1) {
+      const focus = this.cameraTarget;
+      const d = Math.hypot(m.x - focus.x, m.y - focus.y);
+      if (d < 260) this.cameras.main.shake(70, 0.0012 * weight * (1 - d / 260));
     }
   }
 
@@ -1469,6 +1501,10 @@ export class GameScene extends Phaser.Scene {
       wadeTimer: 0,
       recoil: 0,
       flashAt: -1e9,
+      lean: 0,
+      lastStep: 0,
+      steamIn: 1 + Math.random() * 4,
+      steamFor: 0,
     };
     this.mechViews.set(m.id, view);
     return [view.shadow, view.body, view.trim, view.arm, view.armTrim, view.tag];
@@ -1536,18 +1572,38 @@ export class GameScene extends Phaser.Scene {
       const onGround = lift < 2;
       const wading = onGround && terrainAtPoint(this.map, m.x, m.y) === Terrain.DeepWater;
       v.sink += ((wading ? m.def.height * 0.2 : 0) - v.sink) * Math.min(1, dt * 5);
-      const frame = m.moving && onGround ? Math.floor(m.stride / (m.def.radius * 0.45)) % WALK_FRAMES : 0;
-      const bob = m.moving && onGround ? Math.abs(Math.sin((m.stride / (m.def.radius * 0.9)) * Math.PI * 0.5)) * 1.2 : 0;
+      const walking = m.moving && onGround;
+      const cycle = m.stride / (m.def.radius * 0.45 * WALK_FRAMES); // walk cycles so far
+      const frame = walking ? Math.floor(cycle * WALK_FRAMES) % WALK_FRAMES : 0;
+      // Heavy walking: the body drops onto each footfall and rises between them, rolls a little
+      // from foot to foot and leans into the direction it's going.
+      const weight = MECH_WEIGHT[m.classId] ?? 1;
+      const a = cycle * Math.PI * 2;
+      const impact = walking ? Math.abs(Math.sin(a)) ** 6 : 0;
+      const bob = walking ? (impact * 1.9 - (1 - impact) * 0.5) * weight : 0;
+      const roll = walking ? Math.sin(a) * 0.022 * weight : 0;
+      const speed = Math.hypot(m.vx, m.vy) / m.def.speed;
+      const leanTo = view === 'side' && onGround ? dir * Math.min(1, speed) * 0.04 : 0;
+      v.lean += (leanTo - v.lean) * Math.min(1, dt * (4 / weight));
+      const rot = v.lean + (view === 'side' ? roll * 0.4 : roll);
+      const step = walking ? Math.floor(a / Math.PI + 0.5) : v.lastStep;
+      if (walking && step !== v.lastStep) this.footfall(m, view, dir, step, weight);
+      v.lastStep = step;
+      // Battle wear: worn below 70% armour, battered below 35% (once those textures are painted).
+      let wear = wearFor(m.hp / m.maxHp);
+      while (wear > 0 && !wearReady.has(`${m.classId}${wearSuffix(wear)}`)) wear--;
+      const ws = wearSuffix(wear);
       const open = this.canopyOpen(m) && !m.moving && view !== 'back';
-      const key = open ? `mech_${m.classId}_${view}_open` : `mech_${m.classId}_${view}_${frame}`;
+      const key = open ? `mech_${m.classId}_${view}_open${ws}` : `mech_${m.classId}_${view}_${frame}${ws}`;
       v.recoil = Math.max(0, v.recoil - dt * 40);
-      // Big guns shove the whole body back a little in the front/back views (the arm kicks in the side view).
-      const kick = view === 'side' ? 0 : v.recoil * 0.35;
-      const bodyY = m.y - lift - bob + v.sink + (view === 'front' ? -kick : kick);
+      // Firing shoves the whole body back a little (and the arm kicks in the side view).
+      const kick = v.recoil * (view === 'side' ? 0.25 : 0.35);
+      const bodyX = m.x - (view === 'side' ? dir * kick : 0);
+      const bodyY = m.y - lift + bob + v.sink + (view === 'front' ? -kick : view === 'back' ? kick : 0);
       const pilot = this.world.pilotById(m.pilotId);
       const team = pilot ? hexToNumber(teamColor(pilot.team)) : 0x9aa1a8;
-      v.body.setTexture(key).setPosition(m.x, bodyY).setFlipX(facingLeft).setDepth(depthFor(m.y));
-      v.trim.setTexture(`${key}_trim`).setPosition(m.x, bodyY).setFlipX(facingLeft).setDepth(depthFor(m.y) + 0.001).setTint(team);
+      v.body.setTexture(key).setPosition(bodyX, bodyY).setFlipX(facingLeft).setRotation(rot).setDepth(depthFor(m.y));
+      v.trim.setTexture(`${key}_trim`).setPosition(bodyX, bodyY).setFlipX(facingLeft).setRotation(rot).setDepth(depthFor(m.y) + 0.001).setTint(team);
       // A glowing outline in the pilot's colour, so you can tell whose mech it is at a glance.
       const glow = pilot ? team : -1;
       if (glow !== v.glowColor && v.body.preFX) {
@@ -1583,8 +1639,15 @@ export class GameScene extends Phaser.Scene {
         const aimingUp = Math.sin(m.aim) < -0.25;
         const armDepth = depthFor(m.y) + (aimingUp ? -0.01 : 0.01);
         const back = v.recoil;
-        v.arm.setPosition(m.x + dir * info.shoulder.x - Math.cos(m.aim) * back, bodyY - info.shoulder.y - Math.sin(m.aim) * back * 0.7).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth);
-        v.armTrim.setPosition(v.arm.x, v.arm.y).setRotation(m.aim).setFlipY(facingLeft).setDepth(armDepth + 0.001).setTint(team);
+        // The shoulder moves with the body's lean and roll; heavy guns also jerk the arm up a little.
+        const sx = dir * info.shoulder.x;
+        const sy = -info.shoulder.y;
+        const shoulderX = bodyX + sx * Math.cos(rot) - sy * Math.sin(rot);
+        const shoulderY = bodyY + sx * Math.sin(rot) + sy * Math.cos(rot);
+        const jerk = -dir * back * 0.03;
+        const armKey = `arm_${m.classId}${ws}`;
+        v.arm.setTexture(armKey).setPosition(shoulderX - Math.cos(m.aim) * back, shoulderY - Math.sin(m.aim) * back * 0.7).setRotation(m.aim + jerk).setFlipY(facingLeft).setDepth(armDepth);
+        v.armTrim.setTexture(`${armKey}_trim`).setPosition(v.arm.x, v.arm.y).setRotation(m.aim + jerk).setFlipY(facingLeft).setDepth(armDepth + 0.001).setTint(team);
       }
       const shadowScale = Math.max(0.5, 1 - lift / 80);
       const w = ((m.def.radius * 2.6) / 64) * shadowScale;
@@ -1605,6 +1668,20 @@ export class GameScene extends Phaser.Scene {
       if (m.boosting && Math.random() < dt * 60) {
         const back = Math.atan2(-m.vy, -m.vx);
         this.fx.boost(m.x + dir * info.thruster.x, bodyY - info.thruster.y, m.y, back, m.def.radius / 14);
+      }
+      // Steam venting from the back in short bursts: more often after firing, all the time when badly hurt.
+      v.steamIn -= dt * (v.recoil > 0.5 ? 3 : 1);
+      if (v.steamIn <= 0) {
+        v.steamFor = 0.4 + Math.random() * 0.5;
+        v.steamIn = m.hp < m.maxHp * 0.35 ? 1 + Math.random() : 3 + Math.random() * 5;
+      }
+      if (v.steamFor > 0) {
+        v.steamFor -= dt;
+        if (Math.random() < dt * 30) {
+          const vx = view === 'side' ? bodyX + dir * info.thruster.x : bodyX + (Math.random() < 0.5 ? -1 : 1) * m.def.radius * 0.35;
+          const vy = bodyY - (view === 'side' ? info.thruster.y + 4 : m.def.height * 0.75);
+          this.fx.steam(vx, vy, view === 'side' ? -dir : 0, m.def.radius / 14);
+        }
       }
       // Sparks of repair on the home hangar pad.
       if (m.repairing && Math.random() < dt * 10) {

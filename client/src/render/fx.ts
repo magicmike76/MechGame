@@ -261,6 +261,24 @@ export class Fx {
     }
   }
 
+  /** Dust kicked up by a mech's foot coming down (snow powder in the snow, spray off wet ground looks the same). */
+  footDust(x: number, y: number, weight: number, env: Environment): void {
+    const color = env === 'snow' ? 0xeef3f8 : env === 'desert' ? 0xd2b482 : env === 'city' ? 0xa9a49a : 0x9a8a6a;
+    const n = Math.round(3 + weight * 3);
+    this.burst(x, y - 1, color, n, 34 * weight, 0.55, 1.4 + weight, { spread: Math.PI, rise: 3, grow: 2.2, drag: 0.88 });
+  }
+
+  /** A puff of steam from a vent, drifting up and back (dir = -1 left, 1 right, 0 straight up). */
+  steam(x: number, y: number, dir: number, size: number): void {
+    const angle = dir === 0 ? -Math.PI / 2 : dir > 0 ? -0.5 : Math.PI + 0.5;
+    this.burst(x, y, 0xf0f3f5, 1, 22, 1, 1.4 * size, { angle, spread: 0.35, rise: 18, grow: 2.6, drag: 0.95, color2: 0xc9cfd4 });
+  }
+
+  /** A spent shell casing thrown out of a gun, tumbling down to the ground. */
+  casing(x: number, y: number, dir: number, size: number): void {
+    this.burst(x, y, 0xe0b85a, 1, 70, 0.45, 0.8 * size, { angle: dir > 0 ? -1.1 : Math.PI + 1.1, spread: 0.35, gravity: 420, drag: 0.98, grow: 0, color2: 0x9a7432 });
+  }
+
   /** Wood chips and dust at the base when a tree breaks. */
   splinters(x: number, y: number): void {
     this.burst(x, y - 4, 0xc9a777, 10, 70, 0.5, 1.2);
