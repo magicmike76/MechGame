@@ -2300,7 +2300,9 @@ export class GameScene extends Phaser.Scene {
       const extra = d.jetpack ? ' · Jetpack' : d.thrusters ? ' · Thrusters' : '';
       this.promptText.setText(`Press E to climb into the ${d.name.toUpperCase()} (${d.heightFt} ft)\n${d.role}\n${weapons}${extra}`).setVisible(true);
     } else if (mech && mech.repairing) {
-      this.promptText.setText(`Repairing in your hangar…  ${Math.round((mech.hp / mech.maxHp) * 100)}%`).setVisible(true);
+      this.promptText.setText(`Repairing in your home base…  ${Math.round((mech.hp / mech.maxHp) * 100)}%`).setVisible(true);
+    } else if (!mech && p.alive && p.hp < p.maxHp && this.world.inHomeBase(p.slot, p.x, p.y)) {
+      this.promptText.setText(`Healing in your home base…  ${Math.round((p.hp / p.maxHp) * 100)}%`).setVisible(true);
     } else if (mech && mech.altitude <= 2 && now % 6000 < 3000 && mech.hp === mech.maxHp && !mech.moving) {
       this.promptText.setText('Press E to climb out').setVisible(true);
     } else if (!mech && p.alive && farFromHome) {

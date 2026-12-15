@@ -42,8 +42,8 @@ export const TRAINING_TARGET = {
 export const HANGAR_REPAIR = {
   mechPerSecond: 0.12,
   pilotPerSecond: 0.25,
-  /** Seconds since the last hit before repairs start. */
-  calmSeconds: 2,
+  /** The home base reaches this many tiles beyond the hangar pad. */
+  marginTiles: 5,
 } as const;
 
 /** Capture the Flag. */

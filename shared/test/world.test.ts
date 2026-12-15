@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HANGAR_PAD,
   EJECT_HP,
   MECH_COOLDOWN_SECONDS,
   MECHS,
@@ -448,7 +449,7 @@ describe('getting home and healing', () => {
     scout.pilotId = p.id;
     p.mechId = scout.id;
     scout.hp = 50;
-    run(world, new Map(), HANGAR_REPAIR.calmSeconds + 1);
+    run(world, new Map(), 1);
     expect(scout.hp).toBeGreaterThan(50);
     run(world, new Map(), 12);
     expect(scout.hp).toBe(scout.maxHp);
@@ -461,6 +462,27 @@ describe('getting home and healing', () => {
     other.y = spawn.y + 40;
     run(world, new Map(), 5);
     expect(other.hp).toBe(50);
+  });
+
+  it('home base repairs keep going while moving, flying and under fire', () => {
+    const world = new World(openMap(100));
+    const p = world.addPilot(0, 'P');
+    const scout = world.addHangarRoster(0)[0];
+    scout.pilotId = p.id;
+    p.mechId = scout.id;
+    const spawn = world.spawnPoint(0);
+    // Just off the pad, still inside the home base.
+    scout.x = spawn.x;
+    scout.y = spawn.y + (HANGAR_PAD.halfHeight + 1.5) * world.map.tileSize;
+    expect(world.onHangarPad(0, scout.x, scout.y)).toBe(false);
+    expect(world.inHomeBase(0, scout.x, scout.y)).toBe(true);
+    scout.hp = 50;
+    for (let i = 0; i < 60; i++) {
+      scout.lastHitAgo = 0; // being shot at
+      world.step(SIM_DT, new Map([[p.id, input({ moveX: i % 30 < 15 ? 1 : -1, jet: true })]]));
+    }
+    expect(scout.altitude).toBeGreaterThan(2);
+    expect(scout.hp).toBeGreaterThan(50 + scout.maxHp * HANGAR_REPAIR.mechPerSecond * 0.8);
   });
 
   it('health pods heal half or full, then reappear somewhere else', () => {

@@ -52,7 +52,7 @@ export function createMatch(settings: GameSettings, environment: Environment, se
       brain.ctfRole = (n % 2 === 0) === firstDefends ? 'defend' : 'attack';
     }
   }
-  world.addTrainingTargets(0, 6);
+  if (settings.mode === 'practice') world.addTrainingTargets(0, 6);
   world.addHealthPods();
   world.addPickups();
   world.addWildlife(settings.wildlife);

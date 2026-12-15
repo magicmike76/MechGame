@@ -389,6 +389,14 @@ export class World {
     return Math.abs(x - spawn.x) <= (HANGAR_PAD.halfWidth + 0.5) * ts && Math.abs(y - spawn.y) <= (HANGAR_PAD.halfHeight + 0.5) * ts;
   }
 
+  /** Inside a slot's home base (its hangar pad and a little around it), where repairs happen. */
+  inHomeBase(slot: number, x: number, y: number): boolean {
+    const spawn = this.spawnPoint(slot);
+    const ts = this.map.tileSize;
+    const m = HANGAR_REPAIR.marginTiles;
+    return Math.abs(x - spawn.x) <= (HANGAR_PAD.halfWidth + 0.5 + m) * ts && Math.abs(y - spawn.y) <= (HANGAR_PAD.halfHeight + 0.5 + m) * ts;
+  }
+
   /** A pilot on foot on their own hangar pad is safe (no spawn camping). */
   isSafeInHangar(pilot: Pilot): boolean {
     return pilot.mechId === null && this.onHangarPad(pilot.slot, pilot.x, pilot.y);
@@ -511,8 +519,8 @@ export class World {
 
     pilot.fireCooldown = Math.max(0, pilot.fireCooldown - dt);
     pilot.throwCooldown = Math.max(0, pilot.throwCooldown - dt);
-    // Resting on your own hangar pad heals you.
-    if (this.onHangarPad(pilot.slot, pilot.x, pilot.y) && pilot.lastHitAgo > HANGAR_REPAIR.calmSeconds) {
+    // Your home base always heals you.
+    if (this.inHomeBase(pilot.slot, pilot.x, pilot.y)) {
       pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * HANGAR_REPAIR.pilotPerSecond * (this.hasPerk(pilot, 'mechanic') ? 2 : 1) * dt);
     }
     // A med kit kicks in when badly hurt.
@@ -910,8 +918,8 @@ export class World {
     const carrying = this.flags.length > 0 && this.flags.some((f) => f.carrierId === mech.id);
     const driver = this.pilotById(mech.pilotId);
     this.reloadAmmo(mech, dt);
-    // Repairs on its own hangar pad, once it's out of the fight for a moment.
-    mech.repairing = mech.hp < mech.maxHp && mech.lastHitAgo > HANGAR_REPAIR.calmSeconds && mech.altitude < 2 && this.onHangarPad(mech.homeSlot, mech.x, mech.y);
+    // Always repairs in its own home base (moving, flying or under fire).
+    mech.repairing = mech.hp < mech.maxHp && this.inHomeBase(mech.homeSlot, mech.x, mech.y);
     if (mech.repairing) mech.hp = Math.min(mech.maxHp, mech.hp + mech.maxHp * HANGAR_REPAIR.mechPerSecond * (this.hasPerk(driver, 'mechanic') ? 2 : 1) * dt);
 
     let mx = input?.moveX ?? 0;
