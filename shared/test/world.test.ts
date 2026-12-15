@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   HANGAR_PAD,
-  EJECT_HP,
   MECH_COOLDOWN_SECONDS,
   MECHS,
   NO_INPUT,
@@ -302,7 +301,7 @@ describe('mechs and the hangar', () => {
     for (let t = 0; t < 20 && striker.alive; t += SIM_DT) world.step(SIM_DT, firing);
     expect(striker.alive).toBe(false);
     expect(pilot.mechId).toBeNull();
-    expect(pilot.hp).toBeLessThanOrEqual(EJECT_HP);
+    expect(pilot.hp).toBe(pilot.maxHp); // thrown out at full health
     expect(world.mechCooldown(striker)).toBeGreaterThan(MECH_COOLDOWN_SECONDS - 1);
     // can't pick it again until the cooldown is over
     run(world, new Map(), MECH_COOLDOWN_SECONDS);

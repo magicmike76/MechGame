@@ -208,9 +208,6 @@ export const BOARDING_SECONDS = 0.8;
 /** How close a pilot must be to a mech's edge to climb in. */
 export const BOARD_REACH = 16;
 
-/** HP a pilot has after their mech is destroyed and they're thrown out. */
-export const EJECT_HP = 25;
-
 /** Movement speed multipliers for mechs. Mechs are tall enough to wade through deep water, slowly. */
 export const TERRAIN_SPEED_MECH: Record<number, number> = {
   [Terrain.Grass]: 1,

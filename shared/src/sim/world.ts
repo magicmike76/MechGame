@@ -30,7 +30,6 @@ import { type GameMap, type Prop, PropKind, TERRAIN_COUNT, Terrain, inBounds, ma
 import {
   BOARD_REACH,
   BOARDING_SECONDS,
-  EJECT_HP,
   MECH_COOLDOWN_SECONDS,
   MECH_ORDER,
   MECHS,
@@ -2723,7 +2722,7 @@ export class World {
     this.events.push({ type: 'killed', victimId: pilot.id, killerId: killer, weapon: source.weapon, x: pilot.x, y: pilot.y });
   }
 
-  /** A destroyed mech explodes and throws its pilot out, hurt. That mech type is on cooldown for its hangar. */
+  /** A destroyed mech explodes and throws its pilot out at full health. That mech type is on cooldown for its hangar. */
   private destroyMech(mech: Mech, source: DamageSource): void {
     const pilot = this.pilots.find((p) => p.id === mech.pilotId);
     if (pilot) {
@@ -2731,7 +2730,7 @@ export class World {
       const spot = this.freeSpotAround(mech.x, mech.y, mech.def.radius + pilot.radius + 6, pilot.radius, this.rng.float(0, Math.PI * 2));
       pilot.x = spot.x;
       pilot.y = spot.y;
-      pilot.hp = Math.min(pilot.hp, EJECT_HP);
+      pilot.hp = pilot.maxHp;
     }
     for (const p of this.pilots) if (p.boarding?.mechId === mech.id) p.boarding = null;
     // Only a mech with someone inside counts (no farming points off empty mechs).

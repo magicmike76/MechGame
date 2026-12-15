@@ -29,7 +29,7 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 - **Mech Bay / Hangar**: each team's spawn has a row of 5 parked mechs. Walk up to one, press **E**, and the pilot climbs in (short animation). This is the mech-selection screen, done inside the world instead of in a menu.
 - **Eject**: press E inside a mech to hop out. An empty mech stays on the field and **any pilot (friend or enemy) can climb in and take it**.
 - **Mech roster & cooldowns**: each player has their own roster of all 5 mechs in the hangar, but pilots only one at a time. No AI drones: unused mechs just sit in the hangar as options. When a player's mech is **destroyed**, that mech type goes on a **cooldown for that player** and can't be picked again until it's ready. The hangar shows a countdown over it. The player can take any other ready mech in the meantime. **The cooldown is the same for every mech type** (10 s, one setting that can be tuned in playtesting). Ejecting voluntarily or having the mech stolen doesn't trigger a cooldown.
-- **Mech destroyed**: the pilot is ejected with low health. They can run back to the hangar or get picked off. This makes on-foot combat matter.
+- **Mech destroyed**: the pilot is thrown out at full health and can run back to the hangar for another mech. Pilots on foot score nothing, so bots leave them alone unless they're in the way (within 150 px) or about to climb into a mech.
 - **Pilot killed**: respawns at the team hangar after 5 s, with 2 s of spawn protection.
 - **Hangars are safe**: a pilot on foot on their own hangar pad can't be hurt, and empty mechs parked on their home pad can't be damaged. This stops spawn camping.
 - **No friendly fire**: teammates' shots pass through each other.

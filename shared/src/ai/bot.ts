@@ -9,6 +9,11 @@ import { type PlayerInput, NO_INPUT, type BuildSpot, type Mech, type Pickup, typ
 import { NO_TEAM, type World } from '../sim/world.ts';
 import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav.ts';
 
+/** Pilots on foot score nothing, so bots only shoot one this close (in the way)... */
+const PILOT_IN_THE_WAY = 150;
+/** ...or this close to the edge of an empty mech (about to climb in). */
+const PILOT_NEAR_MECH = 70;
+
 /**
  * A computer opponent. Each tick it picks a behaviour (state) and turns it into PlayerInput,
  * exactly like a human player, so it plays by the same rules.
@@ -16,7 +21,7 @@ import { type Mover, type Point, mechMover, navGridFor, pilotMover } from './nav
  * On foot:  getMech → run to a mech (own hangar first) and climb in
  *           heal    → grab a nearby health pod when hurt
  *           goHome  → far from home with nothing to drive: double-tap home
- *           defend  → every mech on cooldown: guard the hangar, shoot enemy pilots
+ *           defend  → every mech on cooldown: guard the hangar, shoot enemy pilots who get close
  * In a mech: fight  → enemy in sight: keep a good range, strafe, shoot, dodge
  *           hunt    → an enemy is known but out of sight or behind rocks: go after it
  *           retreat → badly hurt: head for a health pod or the home hangar
@@ -734,7 +739,8 @@ export class BotBrain {
     for (const p of world.pilots) {
       if (!p.alive || p.mechId !== null || p.team === me.team || p.spawnShield > 0 || world.isSafeInHangar(p)) continue;
       const d = Math.hypot(p.x - x, p.y - y);
-      if (d < bestD) {
+      // Pilots on foot are worth nothing: only shoot one that's in the way or about to climb into a mech.
+      if (d < bestD && (d < PILOT_IN_THE_WAY || this.aboutToBoard(world, p))) {
         bestD = d;
         best = { id: p.id, x: p.x, y: p.y, vx: 0, vy: 0, altitude: p.altitude, height: PILOT.height, isMech: false };
       }
@@ -763,6 +769,16 @@ export class BotBrain {
       }
     }
     return best;
+  }
+
+  /** A pilot on foot who is climbing into a mech, or standing right by an empty one out in the field. */
+  private aboutToBoard(world: World, p: Pilot): boolean {
+    if (p.boarding) return true;
+    for (const m of world.mechs) {
+      if (!m.alive || m.pilotId !== null || world.isParkedInHangar(m)) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) < m.def.radius + PILOT_NEAR_MECH) return true;
+    }
+    return false;
   }
 
   /** Aims at the middle of the target's body, a little ahead if it's moving, with a human-like wobble. */
