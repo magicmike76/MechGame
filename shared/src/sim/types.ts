@@ -12,6 +12,12 @@ export interface PlayerInput {
   aimAngle: number;
   /** Distance on the ground to the aim point (lobbed grenades land there). */
   aimDistance: number;
+  /**
+   * How high above that ground point the shot should arrive. Left out by players: the cursor
+   * points at a spot on the screen, and the game works out the body (or ground) under it. Bots
+   * and turrets set it, as they aim at a body directly.
+   */
+  aimHeight?: number;
   fire: boolean;
   /** Secondary weapon (right mouse button). */
   fire2: boolean;
@@ -124,7 +130,7 @@ export interface Mech {
   primaryCooldown: number;
   secondaryCooldown: number;
   /** Remaining shots of salvos in progress. */
-  salvos: { weapon: WeaponDef; remaining: number; timer: number; aimDistance: number }[];
+  salvos: { weapon: WeaponDef; remaining: number; timer: number; aimDistance: number; aimHeight: number }[];
   moving: boolean;
   /** Walk cycle distance, for leg animation. */
   stride: number;
@@ -159,6 +165,8 @@ export interface Bullet {
   /** Drawn height: starts at the barrel and drops toward the aim point. */
   startHeight: number;
   aimDistance: number;
+  /** Height above the ground at the aim point (the middle of a body, or AIM_HEIGHT over open ground). */
+  endHeight: number;
   traveled: number;
   /** Steers toward enemy mechs. */
   homing: boolean;

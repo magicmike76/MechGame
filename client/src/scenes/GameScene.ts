@@ -64,6 +64,7 @@ import {
   CORE_UPGRADES,
   CORE_ARMOR_PER_LEVEL,
   CREDITS,
+  PILOT,
   EMP_PLATE,
   SIEGE,
   STRUCTURES,
@@ -768,8 +769,10 @@ export class GameScene extends Phaser.Scene {
     const team = this.player.team;
     const range = 650;
     const candidates: { x: number; y: number }[] = [];
-    for (const p of this.world.pilots) if (p.alive && p.mechId === null && p.team !== team) candidates.push(p);
-    for (const m of this.world.mechs) if (m.alive && m.pilotId !== null && this.world.mechTeam(m) !== team) candidates.push(m);
+    // The aim point sits on the middle of a body as drawn (the shot then goes for that body).
+    const body = (x: number, y: number, alt: number, height: number) => ({ x, y: y - alt - height * 0.5 + AIM_HEIGHT });
+    for (const p of this.world.pilots) if (p.alive && p.mechId === null && p.team !== team) candidates.push(body(p.x, p.y, p.altitude, PILOT.height));
+    for (const m of this.world.mechs) if (m.alive && m.pilotId !== null && this.world.mechTeam(m) !== team) candidates.push(body(m.x, m.y, m.altitude, m.def.height));
     for (const c of this.world.creatures) if (c.alive) candidates.push(c);
     for (const t of this.world.targets) if (t.alive) candidates.push(t);
     for (const st of this.world.structures) if (st.alive && st.maxHp > 0 && st.team !== team) candidates.push(st);

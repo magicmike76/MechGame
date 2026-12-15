@@ -1,6 +1,5 @@
 import { PILOT } from '../constants.ts';
 import { type MechClassId, MECH_ORDER } from '../mechs/defs.ts';
-import { AIM_HEIGHT } from '../sim/flight.ts';
 import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from '../map/types.ts';
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
@@ -189,6 +188,7 @@ export class BotBrain {
       if (big?.isMech && this.rng.chance(0.08)) {
         input.aimAngle = Math.atan2(big.y - me.y, big.x - me.x);
         input.aimDistance = Math.hypot(big.x - me.x, big.y - me.y);
+        input.aimHeight = undefined;
         input.throw = true;
       }
     }
@@ -770,10 +770,11 @@ export class BotBrain {
     const d = Math.hypot(e.x - x, e.y - y);
     const t = Math.min(1.2, d / Math.max(100, shotSpeed)) * this.opts.lead;
     const ax = e.x + e.vx * t;
-    // The ground point under the middle of the body, lifted by the height shots come down to there.
-    const ay = e.y + e.vy * t - e.altitude - e.height * 0.5 + AIM_HEIGHT;
+    // Where it will stand, and the height of the middle of its body there.
+    const ay = e.y + e.vy * t;
     input.aimAngle = Math.atan2(ay - y, ax - x) + this.wobble;
     input.aimDistance = Math.hypot(ax - x, ay - y);
+    input.aimHeight = e.altitude + e.height * 0.5;
   }
 
   private nearestPod(world: World, x: number, y: number, range: number): Point | undefined {

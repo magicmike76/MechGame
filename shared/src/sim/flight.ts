@@ -5,7 +5,8 @@ export const AIM_HEIGHT = 12;
 
 /**
  * How high above the ground a projectile is drawn. It leaves the barrel and drops toward the
- * aim point, so shots visibly go where the cursor is. Rockets and grenades come down to the
+ * aim point (the body under the cursor, or chest height over open ground), so shots visibly go
+ * where the cursor is. Rockets and grenades come down to the
  * ground there (grenades in an arc).
  */
 export function bulletHeight(b: Bullet): number {
@@ -17,10 +18,10 @@ export function bulletHeight(b: Bullet): number {
     return b.startHeight * (1 - t) + 2 + 4 * 22 * t * (1 - t);
   }
   // Homing missiles fly level, sinking only a little.
-  if (b.homing) return Math.max(AIM_HEIGHT, b.startHeight * (1 - t * 0.5));
+  if (b.homing) return Math.max(b.endHeight, b.startHeight * (1 - t * 0.5));
   if (b.kind === 'grenade') return b.startHeight * (1 - t) + 4 * 40 * t * (1 - t);
   // Scorpion venom: a short, low lob.
   if (b.kind === 'venom') return b.startHeight * (1 - t) + 4 * 10 * t * (1 - t) + 4 * t;
-  if (b.kind === 'rocket') return b.startHeight * (1 - t) + 3 * t;
-  return b.startHeight + (AIM_HEIGHT - b.startHeight) * t;
+  if (b.kind === 'rocket') return b.startHeight * (1 - t) + Math.max(3, b.endHeight - AIM_HEIGHT) * t;
+  return b.startHeight + (b.endHeight - b.startHeight) * t;
 }

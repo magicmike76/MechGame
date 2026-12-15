@@ -454,6 +454,7 @@ export class World {
   /** Advances the game by dt seconds. inputs is keyed by pilot id. */
   step(dt: number, inputs: ReadonlyMap<number, PlayerInput>): void {
     this.time += dt;
+    inputs = this.resolveAims(inputs);
     for (const pilot of this.pilots) this.updatePilot(pilot, inputs.get(pilot.id), dt);
     for (const mech of this.mechs) {
       if (!mech.alive) continue;
@@ -468,6 +469,59 @@ export class World {
     this.updateCreatures(dt);
     if (this.bases.length > 0) this.updateBases(dt);
     this.updateCooldowns(dt);
+  }
+
+  /**
+   * Players aim at a point on the screen. In the three-quarter view that point is drawn over a
+   * whole line of ground spots at different heights, so it is turned into a real target here: the
+   * body drawn under the cursor (its ground spot, at the height the cursor points to on it), or
+   * else the ground at chest height. Aiming at the body's own ground spot keeps a fight fair from
+   * every side: a hovering mech is drawn higher on the screen, and treating it as a spot further
+   * up the map made it closer to shooters above it and further from those below.
+   */
+  private resolveAims(inputs: ReadonlyMap<number, PlayerInput>): ReadonlyMap<number, PlayerInput> {
+    let out: Map<number, PlayerInput> | null = null;
+    for (const [id, input] of inputs) {
+      if (input.aimHeight !== undefined || !(input.fire || input.fire2)) continue;
+      const pilot = this.pilotById(id);
+      if (!pilot?.alive) continue;
+      const from = this.mechById(pilot.mechId) ?? pilot;
+      const aim = this.aimOnScreen(pilot.team, from.x, from.y, input.aimAngle, input.aimDistance);
+      out ??= new Map(inputs);
+      out.set(id, { ...input, ...aim });
+    }
+    return out ?? inputs;
+  }
+
+  /** The target under a cursor aimed from (ox, oy) by angle and distance (see resolveAims). */
+  aimOnScreen(team: number, ox: number, oy: number, angle: number, distance: number): { aimAngle: number; aimDistance: number; aimHeight: number } {
+    const cx = ox + Math.cos(angle) * distance;
+    const groundY = oy + Math.sin(angle) * distance;
+    const sy = groundY - AIM_HEIGHT;
+    let best: { y: number; height: number } | null = null;
+    const check = (x: number, y: number, alt: number, r: number, height: number) => {
+      if (Math.abs(cx - x) > r + 3) return;
+      const feet = y - alt;
+      if (sy > feet + r || sy < feet - height - 3) return;
+      // Bodies further down the screen are drawn in front.
+      if (best && y <= best.y) return;
+      best = { y, height: alt + Math.max(2, Math.min(height - 2, feet - sy)) };
+    };
+    for (const p of this.pilots) if (p.alive && p.mechId === null && !this.sameTeam(team, p.team)) check(p.x, p.y, p.altitude, p.radius, PILOT.height);
+    for (const m of this.mechs) {
+      if (!m.alive || this.sameTeam(team, this.mechTeam(m))) continue;
+      // In Base Defense shots fly past the empty mechs parked in front of a hangar.
+      if (this.bases.length > 0 && this.isParkedInHangar(m)) continue;
+      check(m.x, m.y, m.altitude, m.def.radius, m.def.height);
+    }
+    for (const c of this.creatures) if (c.alive) check(c.x, c.y, 0, c.radius, c.submerged ? c.radius : c.height);
+    for (const st of this.structures) {
+      if (!st.alive || st.maxHp <= 0 || this.sameTeam(team, st.team)) continue;
+      for (const k of st.blocks) check(k.x, k.y, 0, st.radius, st.height);
+    }
+    const hit = best as { y: number; height: number } | null;
+    if (!hit || Math.abs(hit.y - oy) + Math.abs(cx - ox) < 4) return { aimAngle: angle, aimDistance: distance, aimHeight: AIM_HEIGHT };
+    return { aimAngle: Math.atan2(hit.y - oy, cx - ox), aimDistance: Math.hypot(cx - ox, hit.y - oy), aimHeight: hit.height };
   }
 
   /** Returns and clears the events that happened since the last call (for sounds/effects). */
@@ -605,6 +659,7 @@ export class World {
         mechMultiplier: gun.mechDamageScale,
         startHeight: PILOT.gunHeight,
         aimDistance: input.aimDistance,
+        endHeight: input.aimHeight,
       });
       this.events.push({ type: 'shot', ownerId: pilot.id, x, y, angle, kind: 'bullet', height: PILOT.gunHeight });
     }
@@ -1009,7 +1064,7 @@ export class World {
     if (input && !stunned) {
       if (input.fire && mech.primaryCooldown <= 0) {
         mech.primaryCooldown = def.primary.interval;
-        this.startSalvo(mech, def.primary, input.aimDistance);
+        this.startSalvo(mech, def.primary, input.aimDistance, input.aimHeight);
       }
       const sec = def.secondary;
       if (input.fire2 && mech.special && mech.secondaryCooldown <= 0) {
@@ -1017,7 +1072,7 @@ export class World {
         const w = SPECIAL_WEAPONS[mech.special.id];
         const mount = sec?.mount ?? def.primary.mount;
         mech.secondaryCooldown = w.interval;
-        this.startSalvo(mech, { ...w, mount }, input.aimDistance);
+        this.startSalvo(mech, { ...w, mount }, input.aimDistance, input.aimHeight);
         mech.special.shots--;
         if (mech.special.shots <= 0) {
           mech.special = null;
@@ -1030,7 +1085,7 @@ export class World {
           mech.secondaryAmmo--;
           mech.ammoRegenWait = sec.ammo.delay;
         }
-        this.startSalvo(mech, sec, input.aimDistance);
+        this.startSalvo(mech, sec, input.aimDistance, input.aimHeight);
       }
     }
     for (let i = mech.salvos.length - 1; i >= 0; i--) {
@@ -1041,7 +1096,7 @@ export class World {
       }
       s.timer -= dt;
       while (s.timer <= 0 && s.remaining > 0) {
-        this.fireWeapon(mech, s.weapon, s.aimDistance);
+        this.fireWeapon(mech, s.weapon, s.aimDistance, s.aimHeight);
         s.remaining--;
         s.timer += s.weapon.salvoGap;
       }
@@ -1070,11 +1125,11 @@ export class World {
     }
   }
 
-  private startSalvo(mech: Mech, weapon: WeaponDef, aimDistance: number): void {
-    mech.salvos.push({ weapon, remaining: weapon.salvo, timer: 0, aimDistance });
+  private startSalvo(mech: Mech, weapon: WeaponDef, aimDistance: number, aimHeight = AIM_HEIGHT): void {
+    mech.salvos.push({ weapon, remaining: weapon.salvo, timer: 0, aimDistance, aimHeight });
   }
 
-  private fireWeapon(mech: Mech, w: WeaponDef, aimDistance: number): void {
+  private fireWeapon(mech: Mech, w: WeaponDef, aimDistance: number, aimHeight = AIM_HEIGHT): void {
     if (w.kind === 'mine') {
       // Mines drop on the ground behind the mech.
       const back = mech.facing + Math.PI;
@@ -1127,6 +1182,7 @@ export class World {
         mechMultiplier: 1,
         startHeight: height,
         aimDistance,
+        endHeight: aimHeight,
         homing: w.homing,
         emp: w.empSeconds,
       });
@@ -1151,6 +1207,8 @@ export class World {
     mechMultiplier: number;
     startHeight: number;
     aimDistance: number;
+    /** Height at the aim point (default: chest height over the ground). */
+    endHeight?: number;
     /** Lifetime in seconds (default: range / speed). */
     life?: number;
     homing?: boolean;
@@ -1175,6 +1233,7 @@ export class World {
       mechMultiplier: b.mechMultiplier,
       startHeight: b.startHeight,
       aimDistance: Math.max(1, b.aimDistance),
+      endHeight: b.endHeight ?? AIM_HEIGHT,
       traveled: 0,
       homing: b.homing ?? false,
       emp: b.emp ?? 0,
@@ -1246,15 +1305,14 @@ export class World {
       const y0 = b.y;
       const x1 = x0 + b.vx * step;
       const y1 = y0 + b.vy * step;
-      // Where the shot is drawn (lifted by its flight height): bodies are hit where you see them,
-      // which is the same from every direction (testing the ground position instead let shots
-      // fired downward the screen reach a body a whole mech-height early).
+      // Shots fly in 3D: a spot on the ground plus a height. A body is hit when the shot passes
+      // over its feet at a height between its feet and its head, which is the same from every
+      // side (testing where things are drawn on the screen favoured one side when a body rose
+      // or sank while a shot was on the way).
       const h0 = bulletHeight(b);
       b.life -= step;
       b.traveled += Math.hypot(x1 - x0, y1 - y0);
       const h1 = bulletHeight(b);
-      const sy0 = y0 - h0;
-      const sy1 = y1 - h1;
       const lobbed = b.kind === 'grenade';
 
       // Earliest of: wall hit, pilot/mech/target hit. Lobbed grenades fly over everything.
@@ -1269,10 +1327,10 @@ export class World {
             victim = { entity, t };
           }
         };
-        // Pilots and mechs can be hit anywhere on their drawn body (see columnHit).
+        // Pilots and mechs can be hit anywhere on their body (see bodyHit).
         for (const p of this.pilots) {
           if (!p.alive || p.mechId !== null || p.id === b.ownerId || this.sameTeam(b.ownerTeam, p.team)) continue;
-          const t = columnHit(x0, sy0, x1, sy1, p.x, p.y - p.altitude, p.radius, PILOT.height);
+          const t = bodyHit(x0, y0, h0, x1, y1, h1, p.x, p.y, p.radius, p.altitude, PILOT.height);
           if (t >= 0 && t < hitT) {
             hitT = t;
             victim = { entity: p, t };
@@ -1282,7 +1340,7 @@ export class World {
           if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
           // In Base Defense shots fly past the empty mechs parked in front of a hangar (they can't be hurt anyway).
           if (this.bases.length > 0 && this.isParkedInHangar(m)) continue;
-          const t = columnHit(x0, sy0, x1, sy1, m.x, m.y - m.altitude, m.def.radius, m.def.height);
+          const t = bodyHit(x0, y0, h0, x1, y1, h1, m.x, m.y, m.def.radius, m.altitude, m.def.height);
           if (t >= 0 && t < hitT) {
             hitT = t;
             victim = { entity: m, t };
@@ -1293,7 +1351,7 @@ export class World {
           for (const s of this.structures) {
             if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
             for (const k of s.blocks) {
-              const t = columnHit(x0, sy0, x1, sy1, k.x, k.y, s.radius, s.height);
+              const t = bodyHit(x0, y0, h0, x1, y1, h1, k.x, k.y, s.radius, 0, s.height);
               if (t >= 0 && t < hitT) {
                 hitT = t;
                 victim = { entity: s, t };
@@ -1304,7 +1362,7 @@ export class World {
         if (b.kind !== 'venom') {
           for (const c of this.creatures) {
             if (!c.alive) continue;
-            const t = columnHit(x0, sy0, x1, sy1, c.x, c.y, c.radius, c.submerged ? c.radius : c.height);
+            const t = bodyHit(x0, y0, h0, x1, y1, h1, c.x, c.y, c.radius, 0, c.submerged ? c.radius : c.height);
             if (t >= 0 && t < hitT) {
               hitT = t;
               victim = { entity: c, t };
@@ -1322,14 +1380,14 @@ export class World {
         this.damage(hitVictim.entity, b.damage * (isMech ? b.mechMultiplier : 1), hx, hy, { pilotId: this.shooterPilot(b), weapon: b.weapon });
         if (b.kind === 'venom' && 'slot' in hitVictim.entity) hitVictim.entity.poisoned = Math.max(hitVictim.entity.poisoned, CREATURES.scorpion.poison?.seconds ?? 0);
         if (isMech) this.events.push({ type: 'impact', x: hx, y: hy, surface: 'mech', height: IMPACT_HEIGHT + 10 });
-        this.detonate(b, hx, hy, sy0 + (sy1 - sy0) * hitVictim.t);
+        this.detonate(b, hx, hy, h0 + (h1 - h0) * hitVictim.t);
         this.bullets.splice(i, 1);
         continue;
       }
       if (wall) {
         if (b.splash <= 0) this.events.push({ type: 'impact', x: wall.x, y: wall.y, surface: wall.surface, height: IMPACT_HEIGHT });
         if (wall.prop) this.damageProp(wall.prop, b.damage * b.treeMultiplier, Math.atan2(b.vy, b.vx));
-        this.detonate(b, wall.x, wall.y, wall.y - (h0 + (h1 - h0) * wall.t));
+        this.detonate(b, wall.x, wall.y, h0 + (h1 - h0) * wall.t);
         this.bullets.splice(i, 1);
         continue;
       }
@@ -1361,7 +1419,9 @@ export class World {
       bestD = d;
     }
     if (!best) return;
-    const want = Math.atan2(best.y - best.def.height * 0.4 - best.altitude - b.y, best.x - b.x);
+    // Steer for the mech's own ground spot and rise or sink to the middle of its body.
+    const want = Math.atan2(best.y - b.y, best.x - b.x);
+    b.endHeight = best.altitude + best.def.height * 0.5;
     const turn = Math.max(-3.5 * dt, Math.min(3.5 * dt, angleDiff(want, heading)));
     const speed = Math.hypot(b.vx, b.vy);
     b.vx = Math.cos(heading + turn) * speed;
@@ -1395,12 +1455,15 @@ export class World {
       const step = Math.min(dt, b.life);
       const x1 = b.x + b.vx * step;
       const y1 = b.y + b.vy * step;
+      const h0 = bulletHeight(b);
       b.life -= step;
+      b.traveled += Math.hypot(x1 - b.x, y1 - b.y);
+      const h1 = bulletHeight(b);
       let hit: Mech | null = null;
       let hitT = 2;
       for (const m of this.mechs) {
         if (!m.alive || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
-        const t = columnHit(b.x, b.y, x1, y1, m.x, m.y - m.altitude, m.def.radius + 2, m.def.height);
+        const t = bodyHit(b.x, b.y, h0, x1, y1, h1, m.x, m.y, m.def.radius + 2, m.altitude, m.def.height);
         if (t >= 0 && t < hitT) {
           hitT = t;
           hit = m;
@@ -1418,7 +1481,6 @@ export class World {
         b.y = wall.y - Math.sin(Math.atan2(b.vy, b.vx)) * 3;
         b.life = 0;
       } else {
-        b.traveled += Math.hypot(x1 - b.x, y1 - b.y);
         b.x = x1;
         b.y = y1;
       }
@@ -1429,11 +1491,8 @@ export class World {
   }
 
   /** Explosive rounds damage everything in their blast radius (less at the edge). */
-  /**
-   * A blast at ground point (x, y). sy is where it is drawn (y lifted by the shot's height): bodies
-   * are measured from there, so a blast counts the same whichever side the shot came from.
-   */
-  private detonate(b: Bullet, x: number, y: number, sy = y - bulletHeight(b)): void {
+  /** A blast at ground point (x, y), h above the ground: bodies are measured from there in 3D. */
+  private detonate(b: Bullet, x: number, y: number, h = bulletHeight(b)): void {
     if (b.splash <= 0) return;
     this.events.push({ type: 'explosion', x, y, radius: b.splash });
     const r = b.splash;
@@ -1441,12 +1500,12 @@ export class World {
     const source = { pilotId: this.shooterPilot(b), weapon: b.weapon };
     for (const p of this.pilots) {
       if (!p.alive || p.mechId !== null || this.sameTeam(b.ownerTeam, p.team)) continue;
-      const d = columnDistance(x, sy, p.x, p.y - p.altitude, PILOT.height);
+      const d = bodyDistance(x, y, h, p.x, p.y, p.altitude, PILOT.height);
       if (d < r + p.radius) this.damage(p, b.damage * falloff(d), p.x, p.y, source);
     }
     for (const m of this.mechs) {
       if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
-      const d = columnDistance(x, sy, m.x, m.y - m.altitude, m.def.height);
+      const d = bodyDistance(x, y, h, m.x, m.y, m.altitude, m.def.height);
       if (d >= r + m.def.radius) continue;
       this.damage(m, b.damage * b.mechMultiplier * falloff(Math.max(0, d - m.def.radius)), m.x, m.y, source);
       if (b.emp > 0 && m.alive && !this.isParkedInHangar(m)) {
@@ -1467,7 +1526,7 @@ export class World {
     }
     for (const s of this.structures) {
       if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
-      const d = Math.min(...s.blocks.map((k) => columnDistance(x, sy, k.x, k.y, s.height)));
+      const d = Math.min(...s.blocks.map((k) => bodyDistance(x, y, h, k.x, k.y, 0, s.height)));
       if (d < r + s.radius) this.damage(s, b.damage * b.mechMultiplier * falloff(Math.max(0, d - s.radius)), s.x, s.y, source);
     }
     const trees: Prop[] = [];
@@ -2288,11 +2347,10 @@ export class World {
       return;
     }
     // Shots leave the muzzle and fly at the middle of the target's body.
-    const bodyY = ay - target.altitude - target.height * 0.5 + AIM_HEIGHT;
-    const angle = Math.atan2(bodyY - st.y, ax - st.x) + this.rng.float(-t.spread, t.spread);
+    const angle = Math.atan2(ay - st.y, ax - st.x) + this.rng.float(-t.spread, t.spread);
     const mx = st.x + Math.cos(st.aim) * st.radius;
     const my = st.y + Math.sin(st.aim) * st.radius;
-    const aimDistance = Math.hypot(ax - st.x, bodyY - st.y);
+    const aimDistance = Math.hypot(ax - st.x, ay - st.y);
     const kind = t.projectile === 'bullet' ? 'bullet' : t.projectile === 'rocket' ? 'rocket' : 'shell';
     this.spawnBullet({
       ownerId: st.ownerId ?? st.id,
@@ -2311,6 +2369,7 @@ export class World {
       mechMultiplier: t.mechScale,
       startHeight: t.muzzle,
       aimDistance,
+      endHeight: target.altitude + target.height * 0.5,
     });
     this.events.push({ type: 'shot', ownerId: st.id, x: mx, y: my, angle, kind, height: t.muzzle });
   }
@@ -2660,25 +2719,48 @@ export class World {
   }
 }
 
+/** How far a shot may pass above a head or below the feet and still count. */
+const HIT_SLACK = Number(process.env.HIT_SLACK ?? 4);
+/** How much deeper than wide a body's footprint is, as a share of its height (see bodyHit). */
+const BODY_DEPTH = Number(process.env.BODY_DEPTH ?? 0.4);
+
 /**
- * In the three-quarter view a standing figure is drawn above (north of) its feet, and players aim
- * at what they see. So a pilot or mech can be hit anywhere on its body: the hit area is a column
- * of circles from the feet (cx, cy) up to the top of the body. Returns the earliest hit along the
- * segment (0..1), or -1.
+ * When a shot moving from (x0, y0) at height h0 to (x1, y1) at height h1 passes through an upright
+ * body: feet at (cx, cy), radius r, from alt up to alt + height. Returns the earliest moment along
+ * the segment (0..1), or -1.
  */
-function columnHit(x0: number, y0: number, x1: number, y1: number, cx: number, cy: number, r: number, height: number): number {
-  const reach = Math.max(0, height - r);
-  // Quick reject: the segment's box must touch the column's box.
-  if (Math.max(x0, x1) < cx - r || Math.min(x0, x1) > cx + r || Math.max(y0, y1) < cy - reach - r || Math.min(y0, y1) > cy + r) return -1;
-  const step = Math.max(3, r * 0.9);
-  let best = -1;
-  for (let h = 0; ; h += step) {
-    const up = Math.min(h, reach);
-    const t = segmentCircleHit(x0, y0, x1, y1, cx, cy - up, r);
-    if (t >= 0 && (best < 0 || t < best)) best = t;
-    if (up >= reach) break;
+function bodyHit(x0: number, y0: number, h0: number, x1: number, y1: number, h1: number, cx: number, cy: number, r: number, alt: number, height: number): number {
+  // The footprint is an oval, deeper up and down the map than across: in this view a body stands
+  // up over the ground behind it, so a shot passing just behind (or in front of) it looks like a hit.
+  const squash = r / (r + height * BODY_DEPTH);
+  const dx = x1 - x0;
+  const dy = (y1 - y0) * squash;
+  const fx = x0 - cx;
+  const fy = (y0 - cy) * squash;
+  const a = dx * dx + dy * dy;
+  const c = fx * fx + fy * fy - r * r;
+  let tIn = 0;
+  let tOut = 1;
+  if (a === 0) {
+    if (c > 0) return -1;
+  } else {
+    const b = 2 * (fx * dx + fy * dy);
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return -1;
+    const sq = Math.sqrt(disc);
+    tIn = Math.max(0, (-b - sq) / (2 * a));
+    tOut = Math.min(1, (-b + sq) / (2 * a));
+    if (tIn > tOut) return -1;
   }
-  return best;
+  const lo = alt - HIT_SLACK;
+  const hi = alt + height + HIT_SLACK;
+  const dh = h1 - h0;
+  if (Math.abs(dh) < 1e-9) return h0 >= lo && h0 <= hi ? tIn : -1;
+  let ta = (lo - h0) / dh;
+  let tb = (hi - h0) / dh;
+  if (ta > tb) [ta, tb] = [tb, ta];
+  const start = Math.max(tIn, ta);
+  return start <= Math.min(tOut, tb) ? start : -1;
 }
 
 const CREATURE_MOVERS = new Map<Species, Mover>();
@@ -2707,9 +2789,9 @@ function angleDiff(a: number, b: number): number {
   return d;
 }
 
-/** Distance from a point to a body's column (feet at (cx, cy), reaching up by height). */
-function columnDistance(px: number, py: number, cx: number, cy: number, height: number): number {
-  const top = cy - height * 0.85;
-  const ny = py < top ? top : py > cy ? cy : py;
-  return Math.hypot(px - cx, py - ny);
+/** 3D distance from a point (px, py) at height h to a body (feet at (cx, cy), from alt up to alt + height). */
+function bodyDistance(px: number, py: number, h: number, cx: number, cy: number, alt: number, height: number): number {
+  const top = alt + height * 0.85;
+  const dz = h < alt ? alt - h : h > top ? h - top : 0;
+  return Math.hypot(px - cx, py - cy, dz);
 }

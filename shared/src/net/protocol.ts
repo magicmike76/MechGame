@@ -99,6 +99,7 @@ export function sanitizeInput(raw: unknown): PlayerInput {
     moveY: num(r.moveY, -1, 1),
     aimAngle: num(r.aimAngle, -100, 100),
     aimDistance: num(r.aimDistance, 0, 5000),
+    ...(typeof r.aimHeight === 'number' ? { aimHeight: num(r.aimHeight, 0, 400) } : {}),
     fire: r.fire === true,
     fire2: r.fire2 === true,
     jet: r.jet === true,
