@@ -1,4 +1,4 @@
-import type { MechClassId } from '@mech/shared';
+import { type MechClassId, Rng } from '@mech/shared';
 import { type SpriteArt, shade } from './sprites.ts';
 
 /**
@@ -43,6 +43,15 @@ export interface MechArtInfo {
   cockpit: { x: number; y: number };
 }
 
+/** How mechs are painted: surface detail on or off, and how worn they look. */
+export interface MechStyle {
+  detail: boolean;
+  wear: number;
+}
+export const MECH_STYLE: MechStyle = { detail: true, wear: 0 };
+/** Wear levels a mech can show (0 = factory fresh .. 2 = battered). */
+export const WEAR_LEVELS = 3;
+
 const STEEL = { light: '#a9b0b6', mid: '#6d747b', dark: '#3c4146', darker: '#22262a' };
 const INK = 'rgba(12,12,10,0.7)';
 /** Colour of the trim on the body layer (hidden under the tinted trim layer in the game). */
@@ -55,9 +64,18 @@ const NEUTRAL_TRIM = '#9aa1a8';
 class Pen {
   readonly ctx: Ctx;
   readonly trimPass: boolean;
-  constructor(ctx: Ctx, trimPass: boolean) {
+  /** Surface detail (bevels, seams, grain, weathering) and battle wear 0 (clean) .. 2 (battered). */
+  readonly detail: boolean;
+  readonly wear: number;
+  /** Seed for this mech and view; each part drawn gets the next number, so a part's marks stay put from frame to frame. */
+  readonly seed: number;
+  part = 0;
+  constructor(ctx: Ctx, trimPass: boolean, style: MechStyle = MECH_STYLE, seed = 1) {
     this.ctx = ctx;
     this.trimPass = trimPass;
+    this.detail = style.detail;
+    this.wear = style.wear;
+    this.seed = seed;
   }
   /** Before drawing a normal part. */
   solid(): Ctx {
@@ -93,14 +111,257 @@ function path(ctx: Ctx, pts: Pt[]): void {
   ctx.closePath();
 }
 
-function poly(pen: Pen, pts: Pt[], fill: string | CanvasGradient, stroke: string | null = INK, width = 0.7): void {
+function poly(pen: Pen, pts: Pt[], fill: string | CanvasGradient, stroke: string | null = INK, width = 0.7, finish = true): void {
   const ctx = pen.solid();
   path(ctx, pts);
   ctx.fillStyle = fill;
   ctx.fill();
+  if (finish) surface(pen, () => path(ctx, pts), bounds(pts));
   if (stroke) {
+    ctx.globalCompositeOperation = pen.trimPass ? 'destination-out' : 'source-over';
+    path(ctx, pts);
     ctx.strokeStyle = stroke;
     ctx.lineWidth = width;
+    ctx.stroke();
+  }
+}
+
+type Bounds = { x0: number; y0: number; x1: number; y1: number };
+
+/**
+ * Makes a flat painted part look like a real armour plate: bevelled edges (lit upper left, shadowed
+ * lower right), panel seams with rivets, a metallic sheen, occlusion toward its bottom, grain and
+ * grime. With battle wear: paint chipped to bare metal along the edges, scratches, then bullet
+ * dents, scorch and rust streaks. Everything is clipped to the part and seeded by the part, so the
+ * marks move with it from frame to frame.
+ */
+function surface(pen: Pen, shape: () => void, b: Bounds, kind: 'armor' | 'trim' = 'armor'): void {
+  const id = pen.part++;
+  if (!pen.detail) return;
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  if (w < 1.2 || h < 1.2) return;
+  const ctx = pen.ctx;
+  const rng = new Rng(pen.seed * 131 + id * 7919);
+  const area = w * h;
+  const pick = () => [rng.float(b.x0, b.x1), rng.float(b.y0, b.y1)] as Pt;
+  // Chips get their own sequence so the body and team-colour layers chip in the same places.
+  // Wear gathers on edges and corners, where things knock against the plate.
+  const chipRng = new Rng(pen.seed * 131 + id * 7919 + 17);
+  const chipAt = (): Pt => {
+    const e = Math.min(1.6, w * 0.3, h * 0.3);
+    switch (chipRng.int(0, 4)) {
+      case 0:
+        return [chipRng.float(b.x0, b.x1), b.y0 + chipRng.float(0, e)];
+      case 1:
+        return [chipRng.float(b.x0, b.x1), b.y1 - chipRng.float(0, e)];
+      case 2:
+        return [b.x0 + chipRng.float(0, e), chipRng.float(b.y0, b.y1)];
+      case 3:
+        return [b.x1 - chipRng.float(0, e), chipRng.float(b.y0, b.y1)];
+      default:
+        return [chipRng.float(b.x0, b.x1), chipRng.float(b.y0, b.y1)];
+    }
+  };
+  const chipCount = pen.wear === 0 ? 0 : Math.round((2 * (w + h)) / (pen.wear === 1 ? 9 : 4));
+  ctx.save();
+  shape();
+  ctx.clip();
+  if (pen.trimPass) {
+    // The team-colour layer loses its paint where the body below shows chips.
+    if (kind === 'trim' && chipCount > 0) {
+      ctx.globalCompositeOperation = 'destination-out';
+      chips(ctx, chipRng, chipAt, chipCount, true);
+    }
+    ctx.restore();
+    return;
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // Thin parts (paint stripes, slats) only get a fine lit edge: bevels would swallow their colour.
+  if (Math.min(w, h) < 3.5) {
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(b.x0, b.y0, w, Math.min(0.5, h * 0.3));
+  } else {
+    plate(ctx, rng, shape, b, kind === 'armor');
+  }
+  // Occlusion low on the part.
+  const g = ctx.createLinearGradient(0, b.y0, 0, b.y1);
+  g.addColorStop(0.45, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.2)');
+  ctx.fillStyle = g;
+  ctx.fillRect(b.x0, b.y0, w, h);
+  // Grain and grime.
+  for (let i = 0; i < area / 5; i++) {
+    const [x, y] = pick();
+    ctx.fillStyle = rng.chance(0.5) ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+    ctx.fillRect(x, y, 0.5, 0.5);
+  }
+  if (h > 4) {
+    // Dirt run down from the top edge.
+    for (let i = 0; i < w / 6; i++) {
+      const x = rng.float(b.x0, b.x1);
+      const len = rng.float(h * 0.2, h * 0.7);
+      const s = ctx.createLinearGradient(0, b.y0, 0, b.y0 + len);
+      s.addColorStop(0, 'rgba(40,32,24,0.16)');
+      s.addColorStop(1, 'rgba(40,32,24,0)');
+      ctx.fillStyle = s;
+      ctx.fillRect(x, b.y0, rng.float(0.4, 1.2), len);
+    }
+  }
+  // A few faint old scratches even on a fresh mech.
+  scratches(ctx, rng, pick, Math.round(area / 160), 0.25);
+  if (pen.wear >= 1) {
+    chips(ctx, chipRng, chipAt, chipCount, false);
+    scratches(ctx, rng, pick, Math.round(area / (pen.wear === 1 ? 45 : 22)), 0.5);
+  }
+  if (pen.wear >= 2) {
+    // Bullet dents: dark pits lit on their lower-right rim.
+    for (let i = 0; i < area / 80; i++) {
+      const [x, y] = pick();
+      const r = rng.float(0.5, 1.1);
+      ctx.fillStyle = 'rgba(10,10,10,0.6)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 0.35;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0.1, 1.6);
+      ctx.stroke();
+    }
+    // Scorch and rust streaks.
+    for (let i = 0; i < Math.max(1, area / 150); i++) {
+      const [x, y] = pick();
+      const r = rng.float(2.5, 6);
+      const sc = ctx.createRadialGradient(x, y, 0, x, y, r);
+      sc.addColorStop(0, 'rgba(18,14,10,0.55)');
+      sc.addColorStop(1, 'rgba(18,14,10,0)');
+      ctx.fillStyle = sc;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < area / 90; i++) {
+      const [x, y] = pick();
+      const len = rng.float(2, 7);
+      const rs = ctx.createLinearGradient(0, y, 0, y + len);
+      rs.addColorStop(0, 'rgba(126,62,24,0.5)');
+      rs.addColorStop(1, 'rgba(126,62,24,0)');
+      ctx.fillStyle = rs;
+      ctx.fillRect(x, y, rng.float(0.4, 0.9), len);
+    }
+  }
+  ctx.restore();
+}
+
+/** Bevels, panel seams with rivets, a stencil now and then, and a metallic sheen (inside the part's clip). */
+function plate(ctx: Ctx, rng: Rng, shape: () => void, b: Bounds, seamsToo: boolean): void {
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const area = w * h;
+  ctx.lineWidth = 1.3;
+  ctx.translate(0.6, 0.7);
+  shape();
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.stroke();
+  ctx.translate(-1.2, -1.4);
+  shape();
+  ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+  ctx.stroke();
+  ctx.translate(0.6, 0.7);
+  if (seamsToo && area > 50) {
+    for (let k = 0; k < (area > 250 ? 2 : 1); k++) {
+      const across = w > h ? rng.chance(0.75) : rng.chance(0.25);
+      const seam = (x0: number, y0: number, x1: number, y1: number, dx: number, dy: number) => {
+        ctx.lineWidth = 0.4;
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.beginPath();
+        ctx.moveTo(x0 + dx, y0 + dy);
+        ctx.lineTo(x1 + dx, y1 + dy);
+        ctx.stroke();
+      };
+      if (across) {
+        const x = b.x0 + w * rng.float(0.3, 0.7);
+        seam(x, b.y0, x, b.y1, 0.45, 0);
+        for (let y = b.y0 + 1.6; y < b.y1 - 1; y += 2.6) rivet(ctx, x - 1, y);
+      } else {
+        const y = b.y0 + h * rng.float(0.35, 0.7);
+        seam(b.x0, y, b.x1, y, 0, 0.45);
+        for (let x = b.x0 + 1.6; x < b.x1 - 1; x += 2.6) rivet(ctx, x, y - 1);
+      }
+    }
+    // Now and then a small stencil marking (a serial number or warning plate).
+    if (area > 120 && rng.chance(0.4)) {
+      const x = b.x0 + w * rng.float(0.15, 0.5);
+      const y = b.y0 + h * rng.float(0.2, 0.5);
+      ctx.fillStyle = 'rgba(240,236,220,0.5)';
+      for (let k = 0; k < 4; k++) ctx.fillRect(x + k * 1.1, y, 0.7, rng.chance(0.5) ? 1.1 : 0.7);
+      ctx.fillRect(x, y + 1.6, 3.5, 0.35);
+    }
+  }
+  const hl = ctx.createRadialGradient(b.x0 + w * 0.3, b.y0 + h * 0.25, 0, b.x0 + w * 0.3, b.y0 + h * 0.25, Math.max(w, h) * 0.55);
+  hl.addColorStop(0, 'rgba(255,255,255,0.16)');
+  hl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hl;
+  ctx.fillRect(b.x0, b.y0, w, h);
+}
+
+function rivet(ctx: Ctx, x: number, y: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(x + 0.15, y + 0.2, 0.55, 0.55);
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.fillRect(x, y, 0.5, 0.5);
+}
+
+/** Paint chipped down to bare steel: a dull grey fleck with a dark lower edge. erase = cut holes instead. */
+function chips(ctx: Ctx, rng: Rng, pick: () => Pt, n: number, erase: boolean): void {
+  for (let i = 0; i < n; i++) {
+    const [x, y] = pick();
+    const r = rng.float(0.35, 1.1);
+    const pts: Pt[] = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + rng.float(-0.3, 0.3);
+      const rr = r * rng.float(0.5, 1.2);
+      pts.push([x + Math.cos(a) * rr * 1.4, y + Math.sin(a) * rr]);
+    }
+    const tone = rng.chance(0.6);
+    if (erase) {
+      ctx.fillStyle = '#000';
+      path(ctx, pts);
+      ctx.fill();
+      continue;
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    path(ctx, pts.map(([px, py]) => [px + 0.3, py + 0.4] as Pt));
+    ctx.fill();
+    ctx.fillStyle = tone ? 'rgba(150,154,158,0.9)' : 'rgba(112,116,120,0.9)';
+    path(ctx, pts);
+    ctx.fill();
+  }
+}
+
+/** Thin bright scratches with a dark groove beside them. */
+function scratches(ctx: Ctx, rng: Rng, pick: () => Pt, n: number, strength: number): void {
+  ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const [x, y] = pick();
+    const a = rng.float(-0.6, 0.6) + (rng.chance(0.3) ? Math.PI / 2 : 0);
+    const len = rng.float(1.5, 5);
+    const x1 = x + Math.cos(a) * len;
+    const y1 = y + Math.sin(a) * len;
+    ctx.lineWidth = 0.35;
+    ctx.strokeStyle = `rgba(0,0,0,${0.4 * strength})`;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 0.35);
+    ctx.lineTo(x1, y1 + 0.35);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(230,234,238,${0.8 * strength})`;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
   }
 }
@@ -123,6 +384,13 @@ function box(pen: Pen, x: number, y: number, w: number, h: number, light: string
   ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
   ctx.fillStyle = lin(ctx, x, y, x + w * 0.3, y + h, [light, dark]);
   ctx.fill();
+  const shape = () => {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+  };
+  surface(pen, shape, { x0: x, y0: y, x1: x + w, y1: y + h });
+  ctx.globalCompositeOperation = pen.trimPass ? 'destination-out' : 'source-over';
+  shape();
   ctx.strokeStyle = INK;
   ctx.lineWidth = 0.7;
   ctx.stroke();
@@ -168,6 +436,13 @@ function limb(pen: Pen, x0: number, y0: number, x1: number, y1: number, w: numbe
   ctx.roundRect(-w * 0.3, -w / 2, len + w * 0.6, w, w * 0.35);
   ctx.fillStyle = lin(ctx, 0, -w / 2, 0, w / 2, [light, dark]);
   ctx.fill();
+  const shape = () => {
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.3, -w / 2, len + w * 0.6, w, w * 0.35);
+  };
+  surface(pen, shape, { x0: -w * 0.3, y0: -w / 2, x1: len + w * 0.3, y1: w / 2 });
+  ctx.globalCompositeOperation = pen.trimPass ? 'destination-out' : 'source-over';
+  shape();
   ctx.strokeStyle = INK;
   ctx.lineWidth = 0.7;
   ctx.stroke();
@@ -209,6 +484,9 @@ function trim(pen: Pen, pts: Pt[]): void {
   path(ctx, pts);
   ctx.fillStyle = pen.trimPass ? lin(ctx, 0, b.y0, 0, b.y1, ['#ffffff', '#b9b9b9']) : lin(ctx, 0, b.y0, 0, b.y1, [shade(NEUTRAL_TRIM, 1.15), shade(NEUTRAL_TRIM, 0.75)]);
   ctx.fill();
+  surface(pen, () => path(ctx, pts), b, 'trim');
+  ctx.globalCompositeOperation = 'source-over';
+  path(ctx, pts);
   ctx.strokeStyle = pen.trimPass ? 'rgba(60,60,60,0.9)' : INK;
   ctx.lineWidth = 0.5;
   ctx.stroke();
@@ -242,8 +520,27 @@ function glass(pen: Pen, pts: Pt[], tint: 'blue' | 'smoke' | 'gold'): void {
   const b = bounds(pts);
   const stops =
     tint === 'blue' ? ['#c9f0ff', '#3f97cf', '#0f2b44'] : tint === 'gold' ? ['#fff1b8', '#b98d2e', '#4a3508'] : ['#9fb4bd', '#33464f', '#0d1418'];
-  poly(pen, pts, lin(pen.ctx, b.x0, b.y0, b.x1, b.y1, stops), 'rgba(8,12,16,0.85)', 0.7);
+  poly(pen, pts, lin(pen.ctx, b.x0, b.y0, b.x1, b.y1, stops), 'rgba(8,12,16,0.85)', 0.7, false);
   if (pen.trimPass) return;
+  if (pen.detail && pen.wear >= 2) {
+    // Cracked glass.
+    const ctx = pen.ctx;
+    ctx.save();
+    path(ctx, pts);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(230,245,255,0.7)';
+    ctx.lineWidth = 0.3;
+    const cx = b.x0 + (b.x1 - b.x0) * 0.65;
+    const cy = b.y0 + (b.y1 - b.y0) * 0.55;
+    for (let k = 0; k < 5; k++) {
+      const a = k * 1.3 + 0.4;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * 4, cy + Math.sin(a) * 3);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   const ctx = pen.ctx;
   ctx.save();
   path(ctx, pts);
@@ -874,31 +1171,85 @@ export function mechArtInfo(classId: MechClassId): MechArtInfo {
  * One body texture: a view, a walk frame (or the canopy-open pose), facing right in the side view.
  * Origin = between the feet. trim = the team-colour layer instead of the body.
  */
-export function paintMechBody(classId: MechClassId, view: MechView, frame: number, open: boolean, trimLayer: boolean): SpriteArt {
+export function paintMechBody(classId: MechClassId, view: MechView, frame: number, open: boolean, trimLayer: boolean, style: MechStyle = MECH_STYLE): SpriteArt {
   const p = PAINTERS[classId];
   const k = ART_SCALE[classId];
   const [c, ctx] = canvas(p.info.width * k, p.info.height * k);
   ctx.scale(k, k);
-  const pen = new Pen(ctx, trimLayer);
+  const seed = MECH_ORDER_SEED[classId] * 10 + (view === 'side' ? 1 : view === 'front' ? 2 : 3);
+  const pen = new Pen(ctx, trimLayer, style, seed);
   const bx = p.info.width / 2;
   const by = p.info.height - 3;
   if (view === 'side') p.side(pen, frame, open, bx, by);
   else if (view === 'front') p.front(pen, frame, open, bx, by);
   else p.back(pen, frame, bx, by);
   ctx.globalCompositeOperation = 'source-over';
+  if (style.detail && !trimLayer) lightPass(c, p.info.height * k, 3 * k);
   return { canvas: c, originX: bx / p.info.width, originY: by / p.info.height };
 }
 
 /** Side-view weapon arm pointing right. Origin = the shoulder pivot. */
-export function paintMechArm(classId: MechClassId, trimLayer: boolean): SpriteArt {
+export function paintMechArm(classId: MechClassId, trimLayer: boolean, style: MechStyle = MECH_STYLE): SpriteArt {
   const [c, ctx] = canvas(64, 24);
-  const size = PAINTERS[classId].arm(new Pen(ctx, trimLayer));
+  const size = PAINTERS[classId].arm(new Pen(ctx, trimLayer, style, MECH_ORDER_SEED[classId] * 10 + 4));
   ctx.globalCompositeOperation = 'source-over';
+  if (style.detail && !trimLayer) lightPass(c, 0, 0);
   const k = ART_SCALE[classId];
   const [out, octx] = canvas(size.width * k, size.height * k);
   octx.setTransform(1, 0, 0, 1, 0, 0);
   octx.drawImage(c, 0, 0, size.width * ART_RES, size.height * ART_RES, 0, 0, out.width, out.height);
   return { canvas: out, originX: size.pivotX / size.width, originY: size.pivotY / size.height };
+}
+
+const MECH_ORDER_SEED: Record<MechClassId, number> = { scout: 1, striker: 2, warden: 3, breaker: 4, titan: 5 };
+
+/**
+ * Lighting over the finished sprite: a bright rim where the silhouette faces the light (upper
+ * left), a dark edge where it faces away, a touch more contrast, and dust on the lower legs and
+ * feet. height / foot (world px) say where the feet are; 0 = no dust (arms).
+ */
+function lightPass(c: HTMLCanvasElement, height: number, foot: number): void {
+  const ctx = c.getContext('2d')!;
+  const W = c.width;
+  const H = c.height;
+  const img = ctx.getImageData(0, 0, W, H);
+  const d = img.data;
+  const a = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) a[i] = d[i * 4 + 3];
+  const alphaAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : a[y * W + x]);
+  const dustTop = height > 0 ? H - ((height * 0.3 + foot) * H) / height : H;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (a[i] < 100) continue;
+      const o = i * 4;
+      let r = d[o];
+      let g = d[o + 1];
+      let b = d[o + 2];
+      if (alphaAt(x - 2, y - 2) < 60 || alphaAt(x - 1, y - 2) < 60) {
+        r += (255 - r) * 0.28;
+        g += (255 - g) * 0.28;
+        b += (255 - b) * 0.26;
+      } else if (alphaAt(x + 2, y + 2) < 60 || alphaAt(x + 2, y + 1) < 60) {
+        r *= 0.72;
+        g *= 0.72;
+        b *= 0.74;
+      }
+      r = 128 + (r - 128) * 1.08;
+      g = 128 + (g - 128) * 1.08;
+      b = 128 + (b - 128) * 1.08;
+      if (y > dustTop) {
+        const k = Math.min(1, (y - dustTop) / (H - dustTop)) * 0.35;
+        r += (118 - r) * k;
+        g += (102 - g) * k;
+        b += (80 - b) * k;
+      }
+      d[o] = r;
+      d[o + 1] = g;
+      d[o + 2] = b;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 /** Soft ground shadow (drawn separately so it stays on the ground while flying). */
