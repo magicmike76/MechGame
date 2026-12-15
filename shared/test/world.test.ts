@@ -588,3 +588,44 @@ describe('hit areas', () => {
     expect(mech.hp).toBe(mech.maxHp);
   });
 });
+
+describe('fair shots', () => {
+  // The view is three-quarter: a hovering mech is drawn higher up the screen than where it stands.
+  // Aiming at it on the screen must work the same from above it as from below it.
+  it('a hovering mech takes the same damage shot at from above and from below', () => {
+    const damageFrom = (above: boolean) => {
+      const world = new World(openMap());
+      const a = world.addPilot(0, 'A', { team: 0 });
+      const b = world.addPilot(1, 'B', { team: 1 });
+      world.addHangarRoster(0);
+      world.addHangarRoster(1);
+      const cx = 40 * 16;
+      const cy = 40 * 16;
+      const put = (p: typeof a, slot: number, y: number) => {
+        const m = world.mechs.find((m) => m.homeSlot === slot && m.classId === 'scout')!;
+        Object.assign(m, { x: cx, y, pilotId: p.id });
+        Object.assign(p, { mechId: m.id, x: cx, y, spawnShield: 0 });
+        return m;
+      };
+      const shooter = put(a, 0, above ? cy - 220 : cy + 220);
+      const target = put(b, 1, cy);
+      target.maxHp = target.hp = 1e9;
+      let dealt = 0;
+      for (let t = 0; t < 3; t += SIM_DT) {
+        shooter.altitude = 40;
+        target.altitude = 60;
+        // The cursor sits on the middle of the target as drawn.
+        const cursorGroundY = target.y - target.altitude - target.def.height * 0.5 + 12;
+        const aim = input({ fire: true, aimAngle: Math.atan2(cursorGroundY - shooter.y, 0), aimDistance: Math.abs(cursorGroundY - shooter.y) });
+        const before = target.hp;
+        world.step(SIM_DT, new Map([[a.id, aim]]));
+        dealt += before - target.hp;
+      }
+      return dealt;
+    };
+    const fromAbove = damageFrom(true);
+    const fromBelow = damageFrom(false);
+    expect(fromAbove).toBeGreaterThan(0);
+    expect(Math.abs(fromAbove - fromBelow) / fromAbove).toBeLessThan(0.05);
+  });
+});

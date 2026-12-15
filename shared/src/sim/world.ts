@@ -2720,9 +2720,9 @@ export class World {
 }
 
 /** How far a shot may pass above a head or below the feet and still count. */
-const HIT_SLACK = Number(process.env.HIT_SLACK ?? 4);
+const HIT_SLACK = 4;
 /** How much deeper than wide a body's footprint is, as a share of its height (see bodyHit). */
-const BODY_DEPTH = Number(process.env.BODY_DEPTH ?? 0.4);
+const BODY_DEPTH = 0.4;
 
 /**
  * When a shot moving from (x0, y0) at height h0 to (x1, y1) at height h1 passes through an upright

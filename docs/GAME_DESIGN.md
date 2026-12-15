@@ -257,7 +257,7 @@ Tuned with headless bot-vs-bot simulations (hard bots, all three environments): 
 - **Mechs:** Striker tougher (500 armour) with a stronger gun and faster missiles; Warden 720 armour with a shotgun that's worth using; the Breaker got its own heavier, shorter-ranged rotary gun so it no longer simply outclasses the Warden; Titan trimmed (1050 armour, rockets 42, cannon 85); Scout's damage trimmed (it was the most efficient mech).
 - **Capture the Flag:** bots almost never scored (0.1 captures a match, most matches stuck in endless sudden death). Bot defenders now join the attack when it's safe, carriers move at 90%, flags stand a bit further out, and sudden death has a 3-minute limit.
 - **Flak turret** also fires at ground targets (40% damage) when nothing flies, instead of sitting idle.
-- Known leftover: a mech hovering on a jetpack is a little easier to hit from above than from below (its drawn body is closer to a shooter higher on the screen).
+- **Second fairness fix (hovering mechs):** a mech hovering on a jetpack was easier to hit from above than from below (in Scout mirror duels the upper side won ~90%). Shots now fly in 3D: aiming at a body on the screen sends the shot to that body's own ground spot at the height you pointed to, and a hit needs the shot to pass over its footprint (an oval, a little deeper up and down the map than across) between its feet and head. Upper vs lower side is now even (top spawns won 106 vs 94 in 200 free-for-alls); fights last ~10% longer. A test checks a hovering mech takes the same damage from above and below. Still being watched: in those matches the two left-hand spawns won a little more often (119 vs 81), not yet confirmed as a real bias.
 
 ## 8. Technology (Recommendation)
 
