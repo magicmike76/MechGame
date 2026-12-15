@@ -44,21 +44,21 @@ Items marked **[DECIDE]** are still open. Decisions made by the project owner ar
 | 1 | **Scout** | 20 ft | ★★★★★ | ★ | Twin machine guns | Rocket pods (limited ammo) | **Jetpack**: hover over water/obstacles, short burst |
 | 2 | **Striker** | 28 ft | ★★★★ | ★★ | Heavy machine gun | Light missiles | **Jetpack** (shorter) |
 | 3 | **Warden** | 35 ft | ★★★ | ★★★ | Rotary machine gun | Shotgun burst | Ground thrusters; shield bubble (later) |
-| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Rotary machine gun (long range) | Grenade launcher | Ground thrusters; stomp (later) |
+| 4 | **Breaker** | 42 ft | ★★ | ★★★★ | Heavy rotary gun (hits harder, sprays more) | Grenade launcher | Ground thrusters; stomp (later) |
 | 5 | **Titan** | 50 ft | ★ | ★★★★★ | Rocket launcher (salvo) | Cannon | Ground thrusters; crushes trees, immune to mud slow |
 
 - Small mechs are fast and fragile; big mechs are slow tanks.
-- **Current numbers** (in `shared/src/mechs/defs.ts`, tuned in playtesting):
+- **Current numbers** (in `shared/src/mechs/defs.ts`, tuned in playtesting and in bot-vs-bot simulations, see §7f):
 
 | Mech | Height | Armour | Speed (px/s) | Primary (LMB) | Secondary (RMB) | Special |
 |---|---|---|---|---|---|---|
-| Scout | 20 ft | 300 | 165 | Twin machine guns | Rocket pods: 8 rounds, hit ~4x harder, reload one every 0.9 s | Jetpack (3 s fuel) |
-| Striker | 28 ft | 420 | 135 | Heavy machine gun | Light missiles (2-rocket salvo) | Jetpack (2 s fuel) |
-| Warden | 35 ft | 620 | 116 | Rotary machine gun (same as the Breaker) | Shotgun burst | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
-| Breaker | 34 ft | 820 | 103 | Rotary machine gun (long range, high rate) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
-| Titan | 40 ft | 1150 | 82 | Rocket salvo (4 rockets) | Heavy cannon | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
+| Scout | 20 ft | 300 | 165 | Twin machine guns (7 dmg) | Rocket pods (27 dmg): 8 rounds, reload one every 0.9 s | Jetpack (3 s fuel) |
+| Striker | 28 ft | 500 | 135 | Heavy machine gun (14 dmg) | Light missiles (2-rocket salvo every 1.5 s) | Jetpack (2 s fuel) |
+| Warden | 35 ft | 720 | 116 | Rotary machine gun (accurate, long range) | Shotgun burst (8 pellets, 300 px) | Thrusters ×1.7 (2.5 s fuel), flattens bushes |
+| Breaker | 34 ft | 820 | 103 | Heavy rotary gun (13 dmg, shorter range, more spread) | Grenade launcher (lobbed) | Thrusters ×1.75 (2.2 s), pushes trees over |
+| Titan | 40 ft | 1050 | 82 | Rocket salvo (4 × 42 dmg) | Heavy cannon (85 dmg) | Thrusters ×1.8 (2 s), crushes trees, ignores mud |
 
-- **Hit area = the whole body**: shots hit a pilot or mech anywhere on its drawn figure, from the feet to the top, not just at the feet.
+- **Hit area = the whole body**: shots hit a pilot or mech anywhere on its drawn figure, from the feet to the top, not just at the feet. Shots are tested where they are drawn (lifted by their flight height), so a body is equally easy to hit from above or below on the screen, and a blast counts the same whichever side it came from.
 - Breaker and Titan were scaled down 20% from their first size.
 - Rockets and grenades come down where you aim; bullets and shells fly on until they hit something.
 - **Deep water**: every mech can wade through it at half speed (the legs disappear under the surface). Jetpack mechs can also fly over it. Pilots on foot swim slowly.
@@ -105,7 +105,7 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 ### 5.1 Deathmatch (timed)
 - Any team setup across the 4 slots: free-for-all (1v1v1v1), 2v2, 3v1, 2v1v1, etc. The host assigns teams in the lobby.
 - Destroy a mech **with a pilot inside**: +100 points (empty parked mechs score nothing). Kill a pilot: +25. Death: no penalty. Team score is the sum of its members' scores.
-- Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death (the next point scored wins).
+- Timer: default 10 minutes, configurable 5/10/15/20. Highest score wins and ties go to sudden death (the next point scored wins; after 3 minutes still tied, it's a draw).
 - **Match flow (built, single player):** lobby (mode, environment or random, time limit, team setup, bot difficulty; remembered between visits) → 3-2-1 countdown → match with clock, score, place and "+100" pop-ups → results screen (victory/defeat/draw, team standings, per-pilot score, kills, mechs, deaths, damage) → play again on a new map or back to the lobby. Esc pauses, with options to end the match early (results shown) or leave.
 - Team setups offered for now (you are always slot 1): free-for-all, 2v2, 1v3, 3v1, 2v1v1. Bots are named after their team colour.
 - **Practice** mode: no clock and no winner; N/M/B and 1/2/3 work for testing maps and bots.
@@ -116,7 +116,7 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - The carrier is slowed (and **cannot use a jetpack**). If the carrier dies, the flag drops. A teammate touching a dropped flag returns it home. An untouched dropped flag auto-returns after 30 s.
 - **Only mechs can carry a flag.** Pilots on foot cannot pick it up.
 - Win by first to N captures (default 3) or most captures when the timer ends (default 15 min).
-- **Built (single player):** pick Capture the Flag in the lobby, then the teams (1v1, 2v2, 1v3, 3v1), captures to win (1/3/5) and the time limit. Each team's flag stand sits about 11 tiles out from the first hangar of that team, toward the middle of the map. Pick-up and return are by touch (mechs flying high on a jetpack can't grab a flag). A carrier moves at 80% speed. A tie when time runs out goes to sudden death (next capture wins). XP: +20 for taking a flag, +30 for returning one, +150 for a capture.
+- **Built (single player):** pick Capture the Flag in the lobby, then the teams (1v1, 2v2, 1v3, 3v1), captures to win (1/3/5) and the time limit. Each team's flag stand sits about 16 tiles out from the first hangar of that team, toward the middle of the map. Pick-up and return are by touch (mechs flying high on a jetpack can't grab a flag). A carrier moves at 90% speed. A tie when time runs out goes to sudden death (next capture wins; a draw after 3 minutes). Bot defenders join the attack while nobody threatens their flag. XP: +20 for taking a flag, +30 for returning one, +150 for a capture.
 - The HUD shows the team score, "first to N" and where both flags are; arrows at the screen edge point to flags that are away from home (and to your own stand while you carry). The scoreboard and results show captures (Caps) and returns (Ret).
 - Bots get a role: on your team the first bot defends and you are expected to attack; on the other team the first bot attacks. Attackers push to the enemy flag (fighting only what blocks them), escort a teammate who carries, and carry the flag home; defenders guard the stand and fight anything that comes near; everyone chases whoever carries their flag and returns a dropped one.
 
@@ -135,7 +135,7 @@ All modes allow killing mechs and pilots, with respawning. Up to 4 players. Any 
 - Lobby mode **Base Defense** with the two-team layouts (1v1, 2v2, 1v3, 3v1); no time limit.
 - Each team's first hangar is its base. A **hangar building** (5000 HP, a long hall about 280 px wide) stands along the back edge of the pad, the edge away from the middle of the map, with the mech bays in front of it (bases at the bottom of the map are turned round: bays and building at the bottom of the pad). **10 build pads** ring the pad just outside its edge (4 across the front, 1 on each side, 4 behind), so turrets and traps can cover it from every side. The **hangar terminal** stands on the open half of the pad. The ground around is cleared and dried. In Base Defense shots fly past the empty mechs parked in the bays (they can't be hurt anyway), so they don't shield the building, and raiding wildlife may step onto the pad it's raiding.
 - **Credits:** 300 to start, +2 a second, +40 a pilot kill, +100 a mech destroyed, +20 a creature, +60 an enemy structure destroyed, +15 a pickup, and 0.1 per point of damage to the enemy hangar.
-- Stand on one of your pads (on foot **or in a mech** on the ground) and press **1–7** to build: machine-gun turret (150), rocket turret (250), flak turret (180, only shoots things flying on a jetpack), tesla coil (300, lightning that jumps to 2 more targets and knocks mechs out briefly), mine field (120, re-lays its mines), tar pit (100, slows enemies), EMP plate (160, knocks out a mech that steps on it, then recharges). On a built pad, **1** upgrades (to level 3: more HP and +30% damage a level, wider tar, more mines, longer EMP) and **2** sells it (half of what was spent, less if damaged). At the terminal, **1** buys hangar armour (−10% damage a level) and **2** a recharging hangar shield (400 / 800 / 1200).
+- Stand on one of your pads (on foot **or in a mech** on the ground) and press **1–7** to build: machine-gun turret (150), rocket turret (250), flak turret (180, goes for things flying on a jetpack; with nothing flying it shoots ground targets for 40% damage), tesla coil (300, lightning that jumps to 2 more targets and knocks mechs out briefly), mine field (120, re-lays its mines), tar pit (100, slows enemies), EMP plate (160, knocks out a mech that steps on it, then recharges). On a built pad, **1** upgrades (to level 3: more HP and +30% damage a level, wider tar, more mines, longer EMP) and **2** sells it (half of what was spent, less if damaged). At the terminal, **1** buys hangar armour (−10% damage a level) and **2** a recharging hangar shield (400 / 800 / 1200).
 - Turrets pick the nearest enemy in range and in line of sight (trees and rocks block), turn toward it and fire; their kills count for whoever built them. Friendly bullets pass through your own structures; a pilot's sidearm barely scratches them.
 - **Siege:** so a match can't stall forever, from 6 minutes on hangars take more damage: +35% for each minute after that. (Not a timer: nothing ends the match except a hangar falling, or the host.)
 - **Wildlife raids:** with wildlife on, every 75 s (first after 90 s) a pack of 2 (4 with lots of dens) leaves its dens and marches on one of the base hangars (the bases take turns), attacking defenders and anything built in its way.
@@ -248,6 +248,16 @@ Map creation options:
 - **Mechs** flash white when hit (at most every 0.2 s, so steady fire doesn't strobe), then glow red briefly. Weapons kick back when fired: the arm in side view, the whole body in front and back views. Walk cycles have 8 frames.
 - **A destroyed mech** blows up, then has 2–3 more blasts as its ammo cooks off. The wreck burns for a few seconds and smokes until it fades.
 - **Screen**: each biome has a light colour grade (warm desert, muted swamp, lush jungle) and a soft vignette. Damage shows as soft red edges, brightest toward where the hit came from.
+
+## 7f. Balance
+
+Tuned with headless bot-vs-bot simulations (hard bots, all three environments): hundreds of 10-minute matches per mode, plus thousands of 1-on-1 mech duels, measuring damage dealt vs taken, kills, survival time and wins by slot and team.
+
+- **Fairness fix:** shots and blasts used to be tested against the ground position, which let shots fired *down* the screen reach a body a whole mech-height early. The top-left player (slot 0, the human in single player) won ~40% of 4-player free-for-alls instead of 25%. Now ~25% each.
+- **Mechs:** Striker tougher (500 armour) with a stronger gun and faster missiles; Warden 720 armour with a shotgun that's worth using; the Breaker got its own heavier, shorter-ranged rotary gun so it no longer simply outclasses the Warden; Titan trimmed (1050 armour, rockets 42, cannon 85); Scout's damage trimmed (it was the most efficient mech).
+- **Capture the Flag:** bots almost never scored (0.1 captures a match, most matches stuck in endless sudden death). Bot defenders now join the attack when it's safe, carriers move at 90%, flags stand a bit further out, and sudden death has a 3-minute limit.
+- **Flak turret** also fires at ground targets (40% damage) when nothing flies, instead of sitting idle.
+- Known leftover: a mech hovering on a jetpack is a little easier to hit from above than from below (its drawn body is closer to a shooter higher on the screen).
 
 ## 8. Technology (Recommendation)
 

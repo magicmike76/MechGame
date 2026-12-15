@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COUNTDOWN_SECONDS, Match, SCORE, World } from '../src/index.ts';
+import { COUNTDOWN_SECONDS, SUDDEN_DEATH_SECONDS, Match, SCORE, World } from '../src/index.ts';
 import { emptyMap } from './helpers.ts';
 
 function setup(teams = [0, 1, 2, 3], minutes = 5) {
@@ -65,6 +65,18 @@ describe('deathmatch', () => {
     expect(match.phase).toBe('over');
     expect(match.endReason).toBe('suddenDeath');
     expect(match.winner()).toBe(3);
+  });
+
+  it('sudden death ends in a draw if still tied after its time', () => {
+    const { match } = setup();
+    tick(match, COUNTDOWN_SECONDS + 5 * 60 + 1);
+    expect(match.phase).toBe('suddenDeath');
+    tick(match, SUDDEN_DEATH_SECONDS - 3);
+    expect(match.phase).toBe('suddenDeath');
+    tick(match, 3);
+    expect(match.phase).toBe('over');
+    expect(match.endReason).toBe('time');
+    expect(match.winner()).toBe(null);
   });
 
   it('the player can end the match early', () => {

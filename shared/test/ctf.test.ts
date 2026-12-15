@@ -59,7 +59,7 @@ describe('flags', () => {
       const s = world.spawnPoint(i);
       const ts = world.map.tileSize;
       expect(world.onHangarPad(i, flag.homeX, flag.homeY)).toBe(false);
-      expect(Math.hypot(flag.homeX - s.x, flag.homeY - s.y)).toBeLessThan(14 * ts);
+      expect(Math.hypot(flag.homeX - s.x, flag.homeY - s.y)).toBeLessThan((FLAG.standTiles + 3) * ts);
       expect(flag.state).toBe('home');
       expect(HANGAR_PAD.halfHeight).toBeLessThan(FLAG.standTiles);
     }

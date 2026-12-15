@@ -20,6 +20,8 @@ export type MatchPhase = 'countdown' | 'playing' | 'suddenDeath' | 'over';
 export const SCORE = { mechDestroyed: 100, pilotKilled: 25 } as const;
 export const MATCH_MINUTES = [5, 10, 15, 20] as const;
 export const COUNTDOWN_SECONDS = 3;
+/** Sudden death lasts at most this long; still tied after that, the match is a draw. */
+export const SUDDEN_DEATH_SECONDS = 180;
 
 export interface MatchOptions {
   mode: MatchMode;
@@ -46,7 +48,7 @@ export class Match {
   readonly mode: MatchMode;
   readonly duration: number;
   phase: MatchPhase;
-  /** Seconds left in the countdown, then on the clock. */
+  /** Seconds left in the countdown, then on the clock (in sudden death: of the sudden death). */
   countdownLeft: number;
   timeLeft: number;
   /** Why it ended: the clock, sudden death, or the player stopped it. */
@@ -102,9 +104,16 @@ export class Match {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft > 0) return;
       if (this.leaders().length === 1) this.finish('time');
-      else this.setPhase('suddenDeath');
+      else {
+        // The clock now counts down the sudden death.
+        this.timeLeft = SUDDEN_DEATH_SECONDS;
+        this.setPhase('suddenDeath');
+      }
     } else if (this.leaders().length === 1) {
       this.finish('suddenDeath');
+    } else {
+      this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0) this.finish('time');
     }
   }
 

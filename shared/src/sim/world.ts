@@ -65,6 +65,7 @@ import { Rng } from '../rng.ts';
 import { CREATURES, type CreatureDef, SPECIES_FOR, type Species, WILDLIFE, type WildlifeLevel } from '../wildlife/defs.ts';
 import { type Mover, navGridFor } from '../ai/nav.ts';
 import type { Base, BuildSpot, Bullet, Creature, Den, Flag, GameEvent, HealthPod, Mech, Pickup, Pilot, PilotStats, PlayerInput, Structure, TrainingTarget } from './types.ts';
+import { AIM_HEIGHT, bulletHeight } from './flight.ts';
 
 type Surface = 'tree' | 'rock' | 'edge';
 type Damageable = Pilot | Mech | TrainingTarget | Creature | Structure;
@@ -1229,8 +1230,15 @@ export class World {
       const y0 = b.y;
       const x1 = x0 + b.vx * step;
       const y1 = y0 + b.vy * step;
+      // Where the shot is drawn (lifted by its flight height): bodies are hit where you see them,
+      // which is the same from every direction (testing the ground position instead let shots
+      // fired downward the screen reach a body a whole mech-height early).
+      const h0 = bulletHeight(b);
       b.life -= step;
       b.traveled += Math.hypot(x1 - x0, y1 - y0);
+      const h1 = bulletHeight(b);
+      const sy0 = y0 - h0;
+      const sy1 = y1 - h1;
       const lobbed = b.kind === 'grenade';
 
       // Earliest of: wall hit, pilot/mech/target hit. Lobbed grenades fly over everything.
@@ -1248,7 +1256,7 @@ export class World {
         // Pilots and mechs can be hit anywhere on their drawn body (see columnHit).
         for (const p of this.pilots) {
           if (!p.alive || p.mechId !== null || p.id === b.ownerId || this.sameTeam(b.ownerTeam, p.team)) continue;
-          const t = columnHit(x0, y0, x1, y1, p.x, p.y - p.altitude, p.radius, PILOT.height);
+          const t = columnHit(x0, sy0, x1, sy1, p.x, p.y - p.altitude, p.radius, PILOT.height);
           if (t >= 0 && t < hitT) {
             hitT = t;
             victim = { entity: p, t };
@@ -1258,7 +1266,7 @@ export class World {
           if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
           // In Base Defense shots fly past the empty mechs parked in front of a hangar (they can't be hurt anyway).
           if (this.bases.length > 0 && this.isParkedInHangar(m)) continue;
-          const t = columnHit(x0, y0, x1, y1, m.x, m.y - m.altitude, m.def.radius, m.def.height);
+          const t = columnHit(x0, sy0, x1, sy1, m.x, m.y - m.altitude, m.def.radius, m.def.height);
           if (t >= 0 && t < hitT) {
             hitT = t;
             victim = { entity: m, t };
@@ -1269,7 +1277,7 @@ export class World {
           for (const s of this.structures) {
             if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
             for (const k of s.blocks) {
-              const t = columnHit(x0, y0, x1, y1, k.x, k.y, s.radius, s.height);
+              const t = columnHit(x0, sy0, x1, sy1, k.x, k.y, s.radius, s.height);
               if (t >= 0 && t < hitT) {
                 hitT = t;
                 victim = { entity: s, t };
@@ -1280,7 +1288,7 @@ export class World {
         if (b.kind !== 'venom') {
           for (const c of this.creatures) {
             if (!c.alive) continue;
-            const t = columnHit(x0, y0, x1, y1, c.x, c.y, c.radius, c.submerged ? c.radius : c.height);
+            const t = columnHit(x0, sy0, x1, sy1, c.x, c.y, c.radius, c.submerged ? c.radius : c.height);
             if (t >= 0 && t < hitT) {
               hitT = t;
               victim = { entity: c, t };
@@ -1298,14 +1306,14 @@ export class World {
         this.damage(hitVictim.entity, b.damage * (isMech ? b.mechMultiplier : 1), hx, hy, { pilotId: this.shooterPilot(b), weapon: b.weapon });
         if (b.kind === 'venom' && 'slot' in hitVictim.entity) hitVictim.entity.poisoned = Math.max(hitVictim.entity.poisoned, CREATURES.scorpion.poison?.seconds ?? 0);
         if (isMech) this.events.push({ type: 'impact', x: hx, y: hy, surface: 'mech', height: IMPACT_HEIGHT + 10 });
-        this.detonate(b, hx, hy);
+        this.detonate(b, hx, hy, sy0 + (sy1 - sy0) * hitVictim.t);
         this.bullets.splice(i, 1);
         continue;
       }
       if (wall) {
         if (b.splash <= 0) this.events.push({ type: 'impact', x: wall.x, y: wall.y, surface: wall.surface, height: IMPACT_HEIGHT });
         if (wall.prop) this.damageProp(wall.prop, b.damage * b.treeMultiplier, Math.atan2(b.vy, b.vx));
-        this.detonate(b, wall.x, wall.y);
+        this.detonate(b, wall.x, wall.y, wall.y - (h0 + (h1 - h0) * wall.t));
         this.bullets.splice(i, 1);
         continue;
       }
@@ -1405,7 +1413,11 @@ export class World {
   }
 
   /** Explosive rounds damage everything in their blast radius (less at the edge). */
-  private detonate(b: Bullet, x: number, y: number): void {
+  /**
+   * A blast at ground point (x, y). sy is where it is drawn (y lifted by the shot's height): bodies
+   * are measured from there, so a blast counts the same whichever side the shot came from.
+   */
+  private detonate(b: Bullet, x: number, y: number, sy = y - bulletHeight(b)): void {
     if (b.splash <= 0) return;
     this.events.push({ type: 'explosion', x, y, radius: b.splash });
     const r = b.splash;
@@ -1413,12 +1425,12 @@ export class World {
     const source = { pilotId: this.shooterPilot(b), weapon: b.weapon };
     for (const p of this.pilots) {
       if (!p.alive || p.mechId !== null || this.sameTeam(b.ownerTeam, p.team)) continue;
-      const d = columnDistance(x, y, p.x, p.y - p.altitude, PILOT.height);
+      const d = columnDistance(x, sy, p.x, p.y - p.altitude, PILOT.height);
       if (d < r + p.radius) this.damage(p, b.damage * falloff(d), p.x, p.y, source);
     }
     for (const m of this.mechs) {
       if (!m.alive || m.id === b.ownerMechId || this.sameTeam(b.ownerTeam, this.mechTeam(m))) continue;
-      const d = columnDistance(x, y, m.x, m.y - m.altitude, m.def.height);
+      const d = columnDistance(x, sy, m.x, m.y - m.altitude, m.def.height);
       if (d >= r + m.def.radius) continue;
       this.damage(m, b.damage * b.mechMultiplier * falloff(Math.max(0, d - m.def.radius)), m.x, m.y, source);
       if (b.emp > 0 && m.alive && !this.isParkedInHangar(m)) {
@@ -1439,7 +1451,7 @@ export class World {
     }
     for (const s of this.structures) {
       if (!s.alive || s.maxHp <= 0 || this.sameTeam(b.ownerTeam, s.team)) continue;
-      const d = Math.min(...s.blocks.map((k) => columnDistance(x, y, k.x, k.y, s.height)));
+      const d = Math.min(...s.blocks.map((k) => columnDistance(x, sy, k.x, k.y, s.height)));
       if (d < r + s.radius) this.damage(s, b.damage * b.mechMultiplier * falloff(Math.max(0, d - s.radius)), s.x, s.y, source);
     }
     const trees: Prop[] = [];
@@ -2188,9 +2200,8 @@ export class World {
   }
 
   /** Something a turret can shoot at. */
-  private turretTargets(st: Structure, t: TurretDef): { id: number; x: number; y: number; vx: number; vy: number; altitude: number; height: number; radius: number; entity: Damageable }[] {
+  private turretTargets(st: Structure, t: TurretDef, air = t.targets === 'air'): { id: number; x: number; y: number; vx: number; vy: number; altitude: number; height: number; radius: number; entity: Damageable }[] {
     const out: ReturnType<World['turretTargets']> = [];
-    const air = t.targets === 'air';
     const fits = (altitude: number) => (air ? altitude > AIR_ALTITUDE : altitude <= AIR_ALTITUDE);
     for (const p of this.pilots) {
       if (!p.alive || p.mechId !== null || p.boarding || this.sameTeam(st.team, p.team) || p.spawnShield > 0 || this.isSafeInHangar(p) || !fits(p.altitude)) continue;
@@ -2214,7 +2225,7 @@ export class World {
   private updateTurret(st: Structure, t: TurretDef, dt: number): void {
     st.cooldown = Math.max(0, st.cooldown - dt);
     const range = t.range;
-    const targets = this.turretTargets(st, t);
+    let targets = this.turretTargets(st, t);
     const visible = (e: (typeof targets)[number]) => Math.hypot(e.x - st.x, e.y - st.y) < range + e.radius && !traceProps(this.map, st.x, st.y, e.x, e.y);
     // Keep the current target while it's in range; otherwise the nearest one.
     let target = targets.find((e) => e.id === st.targetId && visible(e));
@@ -2228,6 +2239,20 @@ export class World {
         }
       }
     }
+    // Flak: nothing flying in range, so take on the ground (for less damage).
+    let scale = 1;
+    if (!target && t.groundScale) {
+      targets = this.turretTargets(st, t, false);
+      let bestD = Infinity;
+      for (const e of targets) {
+        const d = Math.hypot(e.x - st.x, e.y - st.y);
+        if (d < bestD && visible(e)) {
+          bestD = d;
+          target = e;
+        }
+      }
+    }
+    if (target && t.groundScale && target.altitude <= AIR_ALTITUDE) scale = t.groundScale;
     st.targetId = target?.id ?? null;
     if (!target) return;
     const dist = Math.hypot(target.x - st.x, target.y - st.y);
@@ -2240,14 +2265,14 @@ export class World {
     if (Math.abs(angleDiff(want, st.aim)) > 0.15 || st.cooldown > 0) return;
     st.cooldown = t.interval;
     st.firedAgo = 0;
-    const damage = t.damage * levelScale(st.kind, st.level);
+    const damage = t.damage * levelScale(st.kind, st.level) * scale;
     const name = STRUCTURES[st.kind].name;
     if (t.projectile === 'tesla') {
       this.fireTesla(st, t, target, targets, damage, name);
       return;
     }
     // Shots leave the muzzle and fly at the middle of the target's body.
-    const bodyY = ay - target.altitude - target.height * 0.4;
+    const bodyY = ay - target.altitude - target.height * 0.5 + AIM_HEIGHT;
     const angle = Math.atan2(bodyY - st.y, ax - st.x) + this.rng.float(-t.spread, t.spread);
     const mx = st.x + Math.cos(st.aim) * st.radius;
     const my = st.y + Math.sin(st.aim) * st.radius;

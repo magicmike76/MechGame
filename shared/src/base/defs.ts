@@ -39,6 +39,8 @@ export interface TurretDef {
   chain?: number;
   chainRange?: number;
   emp?: number;
+  /** Air turrets: with nothing flying in range, shoot at ground targets for this share of the damage. */
+  groundScale?: number;
 }
 
 export interface StructureDef {
@@ -98,14 +100,14 @@ export const STRUCTURES: Record<StructureKind, StructureDef> = {
   flakTurret: {
     kind: 'flakTurret',
     name: 'Flak turret',
-    blurb: 'Shoots down anything flying on a jetpack',
+    blurb: 'Shoots down anything flying on a jetpack (and fires at the ground when nothing flies)',
     cost: 180,
     upgrade: [140, 200],
     hp: [400, 550, 700],
     radius: 11,
     solid: true,
     perLevel: 0.3,
-    turret: { range: 500, damage: 28, interval: 0.6, targets: 'air', projectile: 'shell', speed: 760, splash: 26, spread: 0.02, turn: 4, muzzle: 18, mechScale: 1 },
+    turret: { range: 500, damage: 28, interval: 0.6, targets: 'air', projectile: 'shell', speed: 760, splash: 26, spread: 0.02, turn: 4, muzzle: 18, mechScale: 1, groundScale: 0.4 },
   },
   tesla: {
     kind: 'tesla',

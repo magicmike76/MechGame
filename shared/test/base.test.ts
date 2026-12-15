@@ -165,7 +165,7 @@ describe('base defense', () => {
     expect(a.credits).toBeGreaterThan(1000 - STRUCTURES.mgTurret.cost + CREDITS.pilotKilled - 1);
   });
 
-  it('flak only shoots at things in the air', () => {
+  it('flak goes for things in the air, and shoots at the ground for less damage when nothing flies', () => {
     const { world, a, b } = baseWorld();
     const spot = world.baseOf(0)!.spots[0];
     a.credits = 1000;
@@ -173,13 +173,19 @@ describe('base defense', () => {
     Object.assign(a, { x: world.spawnPoint(0).x, y: world.spawnPoint(0).y });
     const flak = world.structureById(spot.structureId)!;
     expect(flak.kind).toBe('flakTurret');
-    Object.assign(b, { x: flak.x + 200, y: flak.y, spawnShield: 0 });
-    let shots = 0;
-    run(world, new Map(), 2, (ev) => (shots += ev.filter((e) => e.type === 'shot' && e.ownerId === flak.id).length));
-    expect(shots).toBe(0);
-    // Hovering on the jetpack.
-    run(world, new Map([[b.id, { ...NO_INPUT, jet: true }]]), 1.5, (ev) => (shots += ev.filter((e) => e.type === 'shot' && e.ownerId === flak.id).length));
-    expect(shots).toBeGreaterThan(0);
+    Object.assign(b, { x: flak.x + 200, y: flak.y, spawnShield: 0, maxHp: 1e6, hp: 1e6 });
+    const hits = () => {
+      const out: number[] = [];
+      return { out, take: (ev: GameEvent[]) => ev.forEach((e) => e.type === 'hit' && e.targetId === b.id && out.push(e.damage)) };
+    };
+    const ground = hits();
+    run(world, new Map(), 3, ground.take);
+    expect(ground.out.length).toBeGreaterThan(0);
+    // Hovering on the jetpack: full damage.
+    const air = hits();
+    run(world, new Map([[b.id, { ...NO_INPUT, jet: true }]]), 3, air.take);
+    expect(air.out.length).toBeGreaterThan(0);
+    expect(Math.max(...air.out)).toBeGreaterThan(Math.max(...ground.out) * 2);
   });
 
   it('the tesla coil chains to several targets and knocks out mechs', () => {

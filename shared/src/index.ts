@@ -9,6 +9,7 @@ export * from './map/biomes.ts';
 export * from './map/generate.ts';
 export * from './mechs/defs.ts';
 export * from './sim/types.ts';
+export * from './sim/flight.ts';
 export { NO_TEAM, SPAWN_SHIELD_SECONDS, WILD_TEAM, World } from './sim/world.ts';
 export * from './wildlife/defs.ts';
 export * from './base/defs.ts';

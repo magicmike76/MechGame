@@ -72,6 +72,7 @@ import {
   levelScale,
   siegeScale,
   upgradeCost,
+  SUDDEN_DEATH_SECONDS,
 } from '@mech/shared';
 import { type FrameActions, KeyboardMouseInput } from '../input/actions.ts';
 import type { NetClient } from '../net/connection.ts';
@@ -1261,7 +1262,7 @@ export class GameScene extends Phaser.Scene {
       const start = this.settings.mode === 'practice' ? 'Practice: no clock, play as long as you like' : this.settings.mode === 'base' ? 'Destroy the enemy hangar!\nBuild defences at the pads around yours' : 'FIGHT!';
       this.showBanner(start, '#f5c542', this.settings.mode === 'base' ? 3500 : 1500);
     }
-    else if (event.phase === 'suddenDeath') this.showBanner("SUDDEN DEATH\nTied at the buzzer: the next point wins", '#ff6b5e', 4000);
+    else if (event.phase === 'suddenDeath') this.showBanner(`SUDDEN DEATH\nTied at the buzzer: the next point wins (${SUDDEN_DEATH_SECONDS / 60} min, then a draw)`, '#ff6b5e', 4000);
     else if (event.phase === 'over') {
       this.showScoreboard = false;
       this.banner = null;
@@ -2129,7 +2130,7 @@ export class GameScene extends Phaser.Scene {
       this.scoreText.setText(`${label(own, 'YOUR HANGAR')}${' '.repeat(18)}${label(theirs, 'ENEMY HANGAR')}`);
     } else if (this.settings.mode === 'ctf') {
       const standings = [...match.standings()].sort((a, b) => a.team - b.team);
-      const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
+      const clock = match.phase === 'suddenDeath' ? `SUDDEN DEATH ${formatClock(match.timeLeft)}` : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
       const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
       this.matchText.setText(clock).setColor(low ? '#ff6b5e' : '#e8eedd').setVisible(true);
       const score = standings.map((t) => `${TEAM_NAMES[t.team].toUpperCase()} ${t.score}`).join('   –   ');
@@ -2137,7 +2138,7 @@ export class GameScene extends Phaser.Scene {
     } else if (match.timed) {
       const place = match.placeOf(p.team);
       const of = match.standings().length;
-      const clock = match.phase === 'suddenDeath' ? 'SUDDEN DEATH' : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
+      const clock = match.phase === 'suddenDeath' ? `SUDDEN DEATH ${formatClock(match.timeLeft)}` : formatClock(match.phase === 'countdown' ? match.duration : match.timeLeft);
       const low = match.phase === 'suddenDeath' || (match.phase === 'playing' && match.timeLeft <= 30);
       this.matchText.setText(clock).setColor(low ? '#ff6b5e' : '#e8eedd').setVisible(true);
       this.scoreText.setText(`${scoreLine}   ·   ${ordinal(place)} of ${of}   ·   Kills ${stats.kills}   ·   Mechs ${stats.mechsDestroyed}   ·   Deaths ${stats.deaths}`);
@@ -2673,6 +2674,8 @@ export class GameScene extends Phaser.Scene {
     else if (winner === null) title = 'DRAW';
     else if (winner === mine) (title = 'VICTORY!'), (color = '#5be37d');
     else (title = 'DEFEAT'), (color = '#ff6b5e');
+    // After a sudden death the clock was counting that down instead.
+    const overtime = m.endReason === 'suddenDeath' || (m.endReason === 'time' && winner === null);
     const why =
       m.endReason === 'suddenDeath'
         ? 'won in sudden death'
@@ -2681,10 +2684,12 @@ export class GameScene extends Phaser.Scene {
           : m.endReason === 'core'
             ? 'hangar destroyed'
           : m.endReason === 'time'
-            ? "time's up"
+            ? overtime
+              ? 'still tied after sudden death'
+              : "time's up"
             : 'match ended early';
     const sub = winner !== null ? `${this.teamLabel(winner)} ${this.teamLabel(winner) === 'You' ? 'win' : 'wins'}  ·  ${why}` : m.competitive ? `No winner  ·  ${why}` : '';
-    const played = m.timed ? formatClock(m.duration - m.timeLeft) : m.competitive ? formatClock(this.world.time) : '';
+    const played = m.timed ? formatClock(overtime ? m.duration + SUDDEN_DEATH_SECONDS - m.timeLeft : m.duration - m.timeLeft) : m.competitive ? formatClock(this.world.time) : '';
     return [
       { type: 'title', text: title, color, size: 34 },
       ...(sub ? [{ type: 'text' as const, text: sub }] : []),

@@ -1,5 +1,6 @@
 import { PILOT } from '../constants.ts';
 import { type MechClassId, MECH_ORDER } from '../mechs/defs.ts';
+import { AIM_HEIGHT } from '../sim/flight.ts';
 import { PropKind, Terrain, mapPixelHeight, mapPixelWidth, terrainAtPoint } from '../map/types.ts';
 import { traceProps } from '../physics.ts';
 import { Rng } from '../rng.ts';
@@ -423,7 +424,9 @@ export class BotBrain {
         return true;
       }
     }
-    if (this.ctfRole === 'attack') {
+    // Defenders join the attack while nobody threatens our flag (and hurry back when someone does).
+    const attacking = this.ctfRole === 'attack' || (own.state === 'home' && this.nearestThreat(world, me, own.homeX, own.homeY) > 1400 && hp > 0.6);
+    if (attacking) {
       const carrier = theirs.state === 'carried' ? world.mechById(theirs.carrierId) : undefined;
       if (carrier) {
         // A teammate has their flag: stay close and keep enemies off it.
@@ -714,6 +717,17 @@ export class BotBrain {
 
   // ───────────────────────────── helpers ─────────────────────────────
 
+  /** Distance from (x, y) to the nearest enemy pilot or piloted mech, anywhere on the map. */
+  private nearestThreat(world: World, me: Pilot, x: number, y: number): number {
+    let best = Infinity;
+    for (const p of world.pilots) {
+      if (!p.alive || p.team === me.team) continue;
+      const m = p.mechId !== null ? world.mechById(p.mechId) : null;
+      best = Math.min(best, Math.hypot((m ?? p).x - x, (m ?? p).y - y));
+    }
+    return best;
+  }
+
   private nearestEnemy(world: World, me: Pilot, x: number, y: number, range: number, includeMechs: boolean): Enemy | null {
     let best: Enemy | null = null;
     let bestD = range;
@@ -756,7 +770,8 @@ export class BotBrain {
     const d = Math.hypot(e.x - x, e.y - y);
     const t = Math.min(1.2, d / Math.max(100, shotSpeed)) * this.opts.lead;
     const ax = e.x + e.vx * t;
-    const ay = e.y + e.vy * t - e.altitude - e.height * 0.4;
+    // The ground point under the middle of the body, lifted by the height shots come down to there.
+    const ay = e.y + e.vy * t - e.altitude - e.height * 0.5 + AIM_HEIGHT;
     input.aimAngle = Math.atan2(ay - y, ax - x) + this.wobble;
     input.aimDistance = Math.hypot(ax - x, ay - y);
   }
