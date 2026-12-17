@@ -103,6 +103,8 @@ import { DIFFICULTY_NAMES, ENV_NAMES, type GameSettings, MODE_NAMES, TEAM_NAMES,
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 4;
 const ZOOM_ON_FOOT = 2.5;
+/** Player names over mechs and pilots: this tall on screen (px) at any zoom. */
+const PLAYER_TAG_PX = 14;
 /** Trees and rocks you are standing behind become this see-through. */
 const CANOPY_FADE_ALPHA = 0.4;
 /** How long the canopy stays open after someone climbs out (ms). */
@@ -1552,6 +1554,37 @@ export class GameScene extends Phaser.Scene {
       .setVisible(false);
   }
 
+  /**
+   * A name over a mech or a pilot on foot: white on a plate in the team's colour, so it reads on
+   * any ground and shows the team at a glance. Kept the same size on screen at every zoom.
+   */
+  private playerTag(): Phaser.GameObjects.Text {
+    return this.add
+      .text(0, 0, '', { fontFamily: FONT, fontSize: `${PLAYER_TAG_PX}px`, fontStyle: 'bold', color: '#ffffff', padding: { x: 5, y: 2 } })
+      .setOrigin(0.5, 1)
+      .setResolution(2)
+      .setShadow(1, 1, '#000000', 2)
+      .setDepth(DEPTH_OVERLAY - 2)
+      .setVisible(false);
+  }
+
+  /** Shows a player's name at (x, y) (the bottom of the tag). The plate is only repainted when the team changes. */
+  private showPlayerTag(tag: Phaser.GameObjects.Text, name: string, team: number, x: number, y: number): void {
+    if (tag.getData('team') !== team) {
+      const c = hexToNumber(teamColor(team));
+      // A little darker than the team colour, so white text stands out.
+      const r = Math.round(((c >> 16) & 255) * 0.72);
+      const g = Math.round(((c >> 8) & 255) * 0.72);
+      const b = Math.round((c & 255) * 0.72);
+      tag.setBackgroundColor(`rgba(${r}, ${g}, ${b}, 0.85)`).setData('team', team);
+    }
+    tag
+      .setText(name)
+      .setScale(1 / Math.max(0.1, this.cameras.main.zoom))
+      .setPosition(x, y)
+      .setVisible(true);
+  }
+
   private buildMechView(m: Mech): Phaser.GameObjects.GameObject[] {
     const bodyKey = `mech_${m.classId}_front_0`;
     const armKey = `arm_${m.classId}`;
@@ -1562,7 +1595,7 @@ export class GameScene extends Phaser.Scene {
       arm: placeUpright(this.add.image(m.x, m.y, armKey), armKey).setScale(1 / ART_RES),
       armTrim: placeUpright(this.add.image(m.x, m.y, `${armKey}_trim`), `${armKey}_trim`).setScale(1 / ART_RES),
       glowColor: -1,
-      tag: this.nameTag(),
+      tag: this.playerTag(),
       sink: 0,
       wadeTimer: 0,
       recoil: 0,
@@ -1582,7 +1615,7 @@ export class GameScene extends Phaser.Scene {
       shadow: this.add.image(p.x, p.y, 'shadow').setDepth(DEPTH_SHADOWS).setScale(0.24, 0.26),
       body: placeUpright(this.add.image(p.x, p.y, bodyKey), bodyKey).setScale(1 / PILOT_ART_RES),
       gun: placeUpright(this.add.image(p.x, p.y, 'gun'), 'gun').setScale(1.2),
-      tag: this.nameTag(),
+      tag: this.playerTag(),
       anim: null,
     };
     this.pilotViews.set(p.id, view);
@@ -1789,7 +1822,7 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(f > 0.5 ? 0x5bbf5a : f > 0.25 ? 0xf5a524 : 0xe5484d, 1).fillRect(m.x - w2 / 2, top, w2 * f, 2);
       }
       if (pilot && pilot.id !== this.player.id) {
-        v.tag.setText(pilot.name).setColor(teamColor(pilot.team)).setPosition(m.x, top - 2).setVisible(true);
+        this.showPlayerTag(v.tag, pilot.name, pilot.team, m.x, top - 2);
       }
     }
     for (const bay of this.bays) {
@@ -1881,8 +1914,9 @@ export class GameScene extends Phaser.Scene {
       }
       // Names over other pilots on foot.
       const showTag = visible && p.id !== this.player.id && !p.boarding;
-      v.tag.setVisible(showTag);
-      if (showTag) v.tag.setText(p.name).setColor(teamColor(p.team)).setPosition(x, y - lift - 31);
+      // Above the health bar (drawn 40 up when hurt).
+      if (showTag) this.showPlayerTag(v.tag, p.name, p.team, x, y - lift - 42);
+      else v.tag.setVisible(false);
       if (visible && p.id !== this.player.id && !p.boarding && p.hp < p.maxHp) {
         g.fillStyle(0x000000, 0.6).fillRect(x - 7, y - lift - 40, 14, 3);
         g.fillStyle(0xe5484d, 1).fillRect(x - 6, y - lift - 39.5, (12 * p.hp) / p.maxHp, 2);
